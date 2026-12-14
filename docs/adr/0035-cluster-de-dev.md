@@ -1,6 +1,6 @@
 # ADR 0035 : TwakePhone sur les clusters de la dev : images sur Harbor, pile SIP et média sur le cluster média
 
-Date : 2026-11-02. Révisé : 2026-11-14, 2026-11-19. État : proposée. Remplacé par : aucun.
+Date : 2026-11-02. Révisé : 2026-11-14, 2026-11-19, 2026-12-14. État : proposée. Remplacé par : aucun.
 
 ## Contexte
 
@@ -13,7 +13,7 @@ Le kit pilote (0012) tient parce que tout partage la boucle de la machine : MI d
 
 ## Décision
 
-- Images : le job `pilot` de `.github/workflows/ci.yml` publie sur `harbor.linagora.com/twake-workplace/twake-phone-{web,gateway,opensips,rtpengine}` les images qu'il vient de jouer, taguées par le commit, `latest` sur main, jamais sur une PR. L'image d'OpenSIPS embarque `subscriber.sql`, rejouable.
+- Images : le job `pilot` de `.github/workflows/ci.yml` publie sur `harbor.linagora.com/twake-workplace/twake-phone-{web,gateway,opensips,rtpengine}` les images qu'il vient de jouer, taguées par le commit, `latest` sur main, `X.Y.Z` sur un tag Git `vX.Y.Z`, jamais sur une PR. L'image d'OpenSIPS embarque `subscriber.sql`, rejouable.
 - Sur le cluster média, un pod en réseau de l'hôte, épinglé à un nœud (rtpengine, OpenSIPS, passerelle, app) : MI et contrôle de rtpengine sur la boucle. Le trunk et la plage RTP sur l'adresse du nœud. L'app, la passerelle et le WebSocket d'OpenSIPS sur une adresse interne, jamais sur l'adresse publique du nœud ni sur `0.0.0.0`. Le pare-feu du nœud n'ouvre que le trunk, l'entrée TLS et la plage RTP.
 - L'app ne sert que du HTTPS : elle pourrait aller sur un cluster applicatif. Le chart la garde dans le pod pour l'instant.
 - Sans Wazo ni LiveKit SIP. SSO : client OIDC public avec PKCE, jeton JWT, `AUTH_MODE=jwt`.
