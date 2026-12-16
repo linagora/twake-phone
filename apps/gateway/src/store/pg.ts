@@ -1759,7 +1759,9 @@ export class PgStore implements ReplicaStore {
     return hit?.valid ? { tenantId: hit.tenant_id, userId: hit.user_id } : null
   }
 
-  async allowRate(key: string, count: number, limit: number, windowMs: number) {
+  async allowRate(rawKey: string, count: number, limit: number, windowMs: number) {
+    // PostgreSQL text holds no NUL, which the Gateway's keys carry (ownerKey): encoded, one key still one row key.
+    const key = encodeURIComponent(rawKey)
     // The key's lock makes the count and the insert one step: two Gateways never both see room for the last event.
     return this.inTransaction(async client => {
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`rate|${key}`])
