@@ -74,6 +74,8 @@ export interface OperatorSyncOptions {
   store: Store
   /** The operator of each tenant that has one (step 10b: OVHcloud, for the organisation of the pilot). */
   operators: ReadonlyMap<string, OperatorProvider>
+  /** Reads the operators of the tenants from where they are kept, before each round over them (a schedule). */
+  refresh?: () => Promise<void>
   /** Whether this Gateway runs the rounds (WebhookHub.leading: one Gateway reads for all); always by default. */
   leading?: () => boolean
   everyMs?: number
@@ -428,6 +430,7 @@ export class OperatorSync {
   tick(): Promise<void> {
     if (this.stopped || !this.leads) return Promise.resolve()
     this.ticking ??= (async () => {
+      if (this.options.refresh) await this.options.refresh().catch((err: unknown) => this.options.logger?.warn({ err }, 'operator: configurations not read'))
       for (const tenantId of this.options.operators.keys()) {
         if (this.stopped) return
         await this.round(tenantId).catch((err: unknown) => this.options.logger?.warn({ err, tenantId }, 'operator: round not done'))
@@ -443,6 +446,7 @@ export class OperatorSync {
   /** The rounds other Gateways were asked (review 10b, n°8), run by the one that leads. */
   async answerAsked() {
     if (this.stopped || !this.leads) return
+    if (this.options.refresh) await this.options.refresh().catch(() => undefined)
     for (const tenantId of this.options.operators.keys()) {
       const asked = (await this.options.store.getOperatorState(tenantId, 'sync').catch(() => undefined)) as { id?: string } | undefined
       if (!asked?.id) continue
