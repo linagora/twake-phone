@@ -43,6 +43,7 @@ const nearOrder = (a: Pick<HistoryEntry, 'startedAt' | 'callId' | 'userId'>, b: 
 /** In-memory store for tests and single-process development. Same contract as PgStore. */
 export class MemoryStore implements Store {
   private providers: ProviderRecord[] = []
+  private integrations = new Map<string, TenantIntegration>()
   private mappings = new Map<string, UserMapping>()
   private history = new Map<string, HistoryEntry>()
   private conferences = new Map<string, ConferenceRecord>()
@@ -94,6 +95,22 @@ export class MemoryStore implements Store {
     const site = record.site ?? 'default'
     this.providers = this.providers.filter(p => !(p.tenantId === record.tenantId && (p.site ?? 'default') === site))
     this.providers.push({ ...record, site })
+  }
+
+  async getTenantIntegration(tenantId: string, kind: IntegrationKind) {
+    return this.integrations.get(`${tenantId}\u0000${kind}`)
+  }
+
+  async listTenantIntegrations(kind: IntegrationKind) {
+    return [...this.integrations.values()].filter(i => i.kind === kind)
+  }
+
+  async upsertTenantIntegration(record: TenantIntegration) {
+    this.integrations.set(`${record.tenantId}\u0000${record.kind}`, { ...record })
+  }
+
+  async deleteTenantIntegration(tenantId: string, kind: IntegrationKind) {
+    return this.integrations.delete(`${tenantId}\u0000${kind}`)
   }
 
   async getMappingByUser(tenantId: string, userId: string) {
