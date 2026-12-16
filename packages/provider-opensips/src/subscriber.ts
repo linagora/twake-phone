@@ -402,13 +402,12 @@ export class SubscriberProvisioner implements SecretProvisioner {
    */
   async claimDomain(tenantId: string) {
     const domain = this.domain.toLowerCase()
-    const { rows } = (await this.pool.query(
+    const res = (await this.pool.query(
       `INSERT INTO sip_domains (domain, tenant_id) VALUES ($1, $2)
-       ON CONFLICT (domain) DO UPDATE SET updated_at = now() WHERE sip_domains.tenant_id = EXCLUDED.tenant_id
-       RETURNING tenant_id`,
+       ON CONFLICT (domain) DO UPDATE SET updated_at = now() WHERE sip_domains.tenant_id = EXCLUDED.tenant_id`,
       [domain, tenantId]
-    )) as { rows: unknown[] }
-    if (!rows.length) throw new Error(`SIP domain ${domain} is another tenant's: not given to tenant ${tenantId}`)
+    )) as { rowCount?: number | null } | undefined
+    if (res?.rowCount === 0) throw new Error(`SIP domain ${domain} is another tenant's: not given to tenant ${tenantId}`)
     await this.pool.query('DELETE FROM sip_domains WHERE tenant_id = $1 AND domain <> $2', [tenantId, domain])
   }
 
