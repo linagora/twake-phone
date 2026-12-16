@@ -1934,7 +1934,11 @@ export class PgStore implements ReplicaStore {
     return iso(rows[0]!.now)
   }
 
+  private closing: Promise<unknown> | undefined
+
+  /** Once, however many ask: the Gateway closes the store it was given, and so may whoever made it. */
   async close() {
-    await Promise.all([this.pool.end(), this.leasePool.end()])
+    this.closing ??= Promise.all([this.pool.end(), this.leasePool.end()])
+    await this.closing
   }
 }

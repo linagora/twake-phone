@@ -103,6 +103,11 @@ export class PgEventBus extends EventBus {
     super()
   }
 
+  /** Whether what is published here reaches the other replicas now. */
+  get connected() {
+    return this.client !== null
+  }
+
   async start() {
     await this.connect()
     this.heartbeat = setInterval(() => this.announce(), HEARTBEAT_MS)
@@ -190,7 +195,9 @@ export class PgEventBus extends EventBus {
     if (this.client) this.notify(this.client, message).catch((err: unknown) => this.log('event not shared with the other replicas', err))
   }
 
-  /** On the one connection: its NOTIFYs leave, and arrive, in the order they were asked. */
+  /** The NOTIFYs asked, one after the other on the one connection: they leave, and arrive, in that order. */
+  private sending: Promise<unknown> = Promise.resolve()
+
   private notify(client: pg.Client, message: Message) {
     const text = JSON.stringify({ ...message, o: this.id })
     let payloads = ['w' + text]
@@ -200,7 +207,11 @@ export class PgEventBus extends EventBus {
       const n = Math.ceil(data.length / PIECE)
       payloads = Array.from({ length: n }, (_, i) => 'p' + JSON.stringify({ o: this.id, id, i, n, d: data.slice(i * PIECE, (i + 1) * PIECE) }))
     }
-    return Promise.all(payloads.map(p => client.query('SELECT pg_notify($1, $2)', [CHANNEL, p])))
+    const sent = this.sending.then(async () => {
+      for (const p of payloads) await client.query('SELECT pg_notify($1, $2)', [CHANNEL, p])
+    })
+    this.sending = sent.catch(() => undefined)
+    return sent
   }
 
   private receive(payload: string) {

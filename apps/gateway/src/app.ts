@@ -16,7 +16,7 @@ import { MAX_CONTACT_ID, MAX_FAVORITES, MAX_QUERY, MAX_SEARCH, RateLimiter, type
 import { CALL_ROOM, GATEWAY_ROOM } from './conference-sweep.js'
 import { StoreDirectory, seedUserMap, type UserDirectory } from './directory.js'
 import { HOLDER_RECORD, VOICEMAIL_HELD, holderIdOf, type DirectorySync, type HolderRecord } from './directory-sync.js'
-import { EventBus } from './events.js'
+import { EventBus, PgEventBus } from './events.js'
 import { historyEntryFor } from './history.js'
 import { ENDED_TTL_SEC, MISSED_TTL_SEC, type PushMessage, type WebPush } from './push.js'
 import type { ProviderRegistry } from './registry.js'
@@ -303,6 +303,8 @@ export interface BuildOptions {
   voicemailAccessCacheMs?: number
   /** How long the lease of the mailboxes of a tenant is taken for (VoicemailLeases): 45 s by default (tests). */
   voicemailLeaseMs?: number
+  /** How long the lease of the events of a tenant's provider is taken for, with a bus shared by replicas: 45 s by default (tests). */
+  providerLeaseMs?: number
   /** How often the Gateway that writes the mailboxes looks for a change of holders another Gateway marked: 2 s. */
   voicemailChangeMs?: number
   /** How long the synchronisation of the mailboxes fails before the administrators are told (an alert): 15 minutes. */
@@ -718,8 +720,9 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       // A message of this holder gone (step 11b): its transcription goes and the bot's notice is withdrawn, by the
       // Gateway that writes the mailboxes (the others: nothing; a mailbox moved meanwhile: the reconciliation).
       if (event.type === 'voicemail.deleted') void transcripts.deleted(tenantId, holder, event.payload.id).catch((err: unknown) => app.log.error({ err, tenantId }, 'voicemail transcription not erased'))
+      // Every Gateway hears the voicemail server: each tells the screens it holds, never through the shared bus.
       if (event.type !== 'voicemail.created') {
-        bus.publish(tenantId, userId, event)
+        bus.publishHere(tenantId, userId, event)
         return
       }
       // A new message (step 11b): its screens told its transcription is on its way, the subscribers told of it (once,
@@ -727,7 +730,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       // mailboxes.
       const v = event.payload.voicemail
       const transcript = transcripts.initial(v)
-      bus.publish(tenantId, userId, transcript ? { ...event, payload: { voicemail: { ...v, transcript } } } : event)
+      bus.publishHere(tenantId, userId, transcript ? { ...event, payload: { voicemail: { ...v, transcript } } } : event)
       void publish(tenantId, {
         id: eventId(tenantId, 'voicemail.created', v.id, holder),
         type: 'voicemail.created',
@@ -1561,6 +1564,44 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
     // Extensions given to someone else, or to nobody: what was heard of them before is forgotten.
     void checkedPresences(tenantId).catch((err: unknown) => app.log.error({ err, tenantId }, 'presences not checked against the directory'))
   })
+  /** The tenants whose provider this Gateway listens to now. */
+  const listened = new Set<string>()
+  const listenTo = (tenantId: string, provider: TelephonyProvider) => {
+    if (listened.has(tenantId)) return
+    listened.add(tenantId)
+    void (async () => {
+      for await (const { extension, event } of provider.subscribe()) {
+        // The lease lost (another Gateway listens now): this one stops, and never tells an event twice.
+        if (providerLeases && !providerLeases.mayWrite(tenantId)) break
+        try {
+          await deliver(tenantId, extension, event)
+        } catch (err) {
+          app.log.error({ err, tenantId, type: event.type }, 'provider event not delivered')
+        }
+      }
+    })()
+      .catch(err => app.log.error({ err }, 'provider event stream failed'))
+      .finally(() => listened.delete(tenantId))
+  }
+  // With a bus shared by replicas, one Gateway listens to each provider (ADR 0011): the holder of its lease, which
+  // publishes on the bus for all of them. Only a Gateway whose bus reaches the others takes it.
+  const sharedBus = bus instanceof PgEventBus ? bus : undefined
+  const providerLeases = sharedBus
+    ? new VoicemailLeases({
+        store,
+        holder: voicemailHolder,
+        ...(options.providerLeaseMs !== undefined ? { ms: options.providerLeaseMs } : {}),
+        role: tenantId => `provider:${tenantId}`,
+        label: 'provider events',
+        tenants: () => [...started.keys()].map(tenantId => [tenantId, sharedBus.connected ? 1 : undefined] as const),
+        onLead: tenantId => {
+          const provider = started.get(tenantId)
+          if (provider) listenTo(tenantId, provider)
+        },
+        logger: app.log
+      })
+    : undefined
+  providerLeases?.start()
   registry.onCreate = (tenantId, provider) => {
     started.set(tenantId, provider)
     void restorePresences(tenantId, provider)
@@ -1570,15 +1611,8 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
     if (options.voicemail?.(tenantId)) void voicemailLeases.renew()
     void restoreTrunks(tenantId, provider)
     void restoreOutbound(tenantId, provider)
-    void (async () => {
-      for await (const { extension, event } of provider.subscribe()) {
-        try {
-          await deliver(tenantId, extension, event)
-        } catch (err) {
-          app.log.error({ err, tenantId, type: event.type }, 'provider event not delivered')
-        }
-      }
-    })().catch(err => app.log.error({ err }, 'provider event stream failed'))
+    if (providerLeases) void providerLeases.renew()
+    else listenTo(tenantId, provider)
   }
   // The alerts past their retention go every hour (and once at start), whoever they belong to (step 6b). With them,
   // what erasures and changes of hands keep past OPERATOR_KEPT_MS, with an operator or not (third review 10b, n°3).
@@ -1697,6 +1731,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
     // A transcription or a notice under way ends first: nothing written after (and nothing under a lease given back).
     await transcripts.stop()
     await voicemailLeases.stop()
+    await providerLeases?.stop()
     // A round of the mailboxes under way ends first, its write in the SIP server's database included: none after.
     await Promise.all([...syncingVoicemail.values()].map(s => s.ended))
     trunkWatch?.stop()

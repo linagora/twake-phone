@@ -34,6 +34,10 @@ export interface VoicemailLeaseOptions {
   onLead: (tenantId: string) => void
   logger: { info(obj: object, msg: string): void; warn(obj: object, msg: string): void; error(obj: object, msg: string): void }
   now?: () => number
+  /** The role of the lease of a tenant (voicemailRole by default): the same machinery leads other work, one Gateway each. */
+  role?: (tenantId: string) => string
+  /** What the logs call the work led ('mailboxes' by default). */
+  label?: string
 }
 
 /** The leases of the mailboxes, one per tenant, held by this Gateway or not. */
@@ -48,10 +52,14 @@ export class VoicemailLeases {
   private timer: ReturnType<typeof setInterval> | undefined
   private renewal: Promise<void> | undefined
   private closed = false
+  private readonly role: (tenantId: string) => string
+  private readonly label: string
 
   constructor(private readonly options: VoicemailLeaseOptions) {
     this.ms = options.ms ?? 45_000
     this.now = options.now ?? Date.now
+    this.role = options.role ?? voicemailRole
+    this.label = options.label ?? 'mailboxes'
   }
 
   /** The store's clock as this Gateway reckons it. */
@@ -95,7 +103,7 @@ export class VoicemailLeases {
     clearTimeout(this.timers.get(tenantId))
     this.timers.delete(tenantId)
     if (!this.held.delete(tenantId)) return
-    await this.options.store.takeWebhookLease(voicemailRole(tenantId), this.options.holder, 0).catch(() => undefined)
+    await this.options.store.takeWebhookLease(this.role(tenantId), this.options.holder, 0).catch(() => undefined)
   }
 
   /** Takes or renews the leases (one renewal at a time), reading the store's clock again. */
@@ -113,7 +121,7 @@ export class VoicemailLeases {
       this.skew = db - (before + after) / 2
       this.skewError = (after - before) / 2
     } catch (err) {
-      this.options.logger.error({ err }, 'mailboxes: the clock of the store not read, the leases of the mailboxes not renewed')
+      this.options.logger.error({ err }, `${this.label}: the clock of the store not read, the leases of the mailboxes not renewed`)
       this.held.clear()
       return
     }
@@ -124,7 +132,7 @@ export class VoicemailLeases {
       if (weight === undefined || this.closed) continue
       seen.add(tenantId)
       try {
-        const lease = await this.options.store.takeWebhookLease(voicemailRole(tenantId), this.options.holder, this.ms, weight)
+        const lease = await this.options.store.takeWebhookLease(this.role(tenantId), this.options.holder, this.ms, weight)
         const had = this.held.has(tenantId)
         // Stopped meanwhile: a lease taken is kept for stop() to give back, nothing more.
         if (this.closed) {
@@ -132,18 +140,18 @@ export class VoicemailLeases {
           return
         }
         if (!lease) {
-          if (had) this.options.logger.warn({ tenantId }, 'mailboxes: another Gateway writes them now')
+          if (had) this.options.logger.warn({ tenantId }, `${this.label}: another Gateway writes them now`)
           this.held.delete(tenantId)
           continue
         }
         this.held.set(tenantId, { writeFrom: Date.parse(lease.writeFrom), writeUntil: Date.parse(lease.writeUntil), generation: lease.generation })
         if (!had) {
-          this.options.logger.info({ tenantId, from: lease.writeFrom, weight }, 'mailboxes: written by this Gateway')
+          this.options.logger.info({ tenantId, from: lease.writeFrom, weight }, `${this.label}: written by this Gateway`)
           this.whenWritable(tenantId)
         }
       } catch (err) {
         this.held.delete(tenantId)
-        this.options.logger.error({ err, tenantId }, 'mailboxes: their lease not renewed')
+        this.options.logger.error({ err, tenantId }, `${this.label}: their lease not renewed`)
       }
     }
     // A tenant no longer this Gateway's to write (its voicemail server gone): its lease is not renewed, it lapses.
@@ -172,7 +180,7 @@ export class VoicemailLeases {
     clearInterval(this.timer)
     for (const t of this.timers.values()) clearTimeout(t)
     await this.renewal?.catch(() => undefined)
-    for (const tenantId of [...this.held.keys()]) await this.options.store.takeWebhookLease(voicemailRole(tenantId), this.options.holder, 0).catch(() => undefined)
+    for (const tenantId of [...this.held.keys()]) await this.options.store.takeWebhookLease(this.role(tenantId), this.options.holder, 0).catch(() => undefined)
     this.held.clear()
   }
 }
