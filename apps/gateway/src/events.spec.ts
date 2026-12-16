@@ -1,3 +1,4 @@
+import '../test/own-database.mjs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { TelephonyEvent } from '@twake/telephony-types'
 import { EventBus, PgEventBus } from './events.js'

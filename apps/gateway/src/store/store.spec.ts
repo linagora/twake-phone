@@ -1,3 +1,4 @@
+import '../../test/own-database.mjs'
 import { readFileSync } from 'node:fs'
 import pg from 'pg'
 import { describe, expect, it } from 'vitest'
