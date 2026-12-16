@@ -1962,6 +1962,14 @@ export const storeContract = (name: string, make: () => Promise<Store>, replica:
         await close()
       })
 
+      it("counts a key made of a tenant and a person's id joined by a NUL, as the Gateway builds them", async () => {
+        const { a, b, close } = await two()
+        const key = 'push-subscription\u0000A\u0000alice'
+        expect(await a.allowRate(key, 2, 2, 60_000)).toBe(true)
+        expect(await b.allowRate(key, 1, 2, 60_000)).toBe(false)
+        await close()
+      })
+
       it('forgets the events older than the window', async () => {
         const { a, b, close } = await two()
         expect(await a.allowRate('w', 2, 2, 200)).toBe(true)

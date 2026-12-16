@@ -119,17 +119,17 @@ describe('JwtAuthenticator', () => {
 })
 
 describe('TicketStore', () => {
-  it('is single-use and short-lived', () => {
+  it('is single-use and short-lived', async () => {
     let t = 0
     const store = new TicketStore(1000, () => t)
     const id = { userId: 'u', tenantId: 'x' }
-    const ticket = store.issue(id)
-    expect(store.consume(ticket)).toEqual(id)
-    expect(store.consume(ticket)).toBeNull()
-    const late = store.issue(id)
+    const ticket = await store.issue(id)
+    expect(await store.consume(ticket)).toEqual(id)
+    expect(await store.consume(ticket)).toBeNull()
+    const late = await store.issue(id)
     t = 2000
-    expect(store.consume(late)).toBeNull()
-    expect(store.consume('made-up')).toBeNull()
+    expect(await store.consume(late)).toBeNull()
+    expect(await store.consume('made-up')).toBeNull()
   })
 })
 
