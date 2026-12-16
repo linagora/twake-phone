@@ -9,9 +9,8 @@ describe('image hygiene', () => {
   it.each(dockerfiles)('%s pins every base image by digest', file => {
     const stages = docker(file).split('\n').filter(line => /^\s*FROM\s/i.test(line))
     expect(stages.length).toBeGreaterThan(0)
-    const [first, ...later] = stages
     const named = new Set([...stages.map(l => /\sAS\s+(\S+)/i.exec(l)?.[1]).filter(Boolean)])
-    for (const line of [first, ...later]) {
+    for (const line of stages) {
       const image = line.trim().split(/\s+/)[1]
       if (named.has(image)) continue // a later stage built FROM an earlier one
       expect(image, line).toMatch(/@sha256:[0-9a-f]{64}$/)
