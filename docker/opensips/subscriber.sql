@@ -1,3 +1,13 @@
+-- The seconds of a call answered p_secs before p_end: per day and month of Europe/Paris they were spent in (a call
+-- across midnight counts in both days), the call itself on the day it was answered (the day that takes what rounding
+-- left, so that the seconds add up).
+-- What CDRs could not count when they were written (a lock held then), counted now: their reservations released,
+-- their seconds added. Never waits more than TRIGGER_LOCK_TIMEOUT; what it cannot do waits for the next time. How
+-- many it counted.
+-- Before OpenSIPS starts again (docker/opensips/entrypoint.sh: no call yet). The calls it restores are the rows of
+-- dialog (answered calls only: one ringing at the crash is lost): the reservations of any other call are released
+-- (n°4); the emergency calls restored (dialog profile trunk_emergency), never asked whether their phone is still
+-- there, end within p_emergency_sec at most (n°10); what CDRs could not count is counted.
 
 CREATE TABLE IF NOT EXISTS version (
     table_name VARCHAR(32) NOT NULL,
@@ -58,9 +68,15 @@ CREATE INDEX IF NOT EXISTS missed_calls_callid_idx ON missed_calls (callid);
 INSERT INTO version (table_name, table_version) VALUES ('acc', 7), ('missed_calls', 5)
   ON CONFLICT (table_name) DO NOTHING;
 
+CREATE TABLE IF NOT EXISTS sip_domains (
+    domain VARCHAR(253) PRIMARY KEY NOT NULL,
+    tenant_id TEXT NOT NULL,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS call_rules (
-    extension VARCHAR(64) PRIMARY KEY NOT NULL,
-    tenant_id TEXT DEFAULT '' NOT NULL,
+    extension VARCHAR(64) NOT NULL,
+    tenant_id TEXT NOT NULL,
     holder TEXT DEFAULT '' NOT NULL,
     forward_always VARCHAR(64),
     forward_always_holder TEXT,
@@ -72,30 +88,34 @@ CREATE TABLE IF NOT EXISTS call_rules (
     dnd BOOLEAN DEFAULT false NOT NULL,
     dnd_until TIMESTAMP WITH TIME ZONE,
     dnd_message VARCHAR(140) DEFAULT '' NOT NULL,
-    updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    PRIMARY KEY (tenant_id, extension)
 );
 
 CREATE TABLE IF NOT EXISTS call_groups (
-    number VARCHAR(64) PRIMARY KEY NOT NULL,
-    tenant_id TEXT DEFAULT '' NOT NULL,
+    number VARCHAR(64) NOT NULL,
+    tenant_id TEXT NOT NULL,
     name VARCHAR(64) DEFAULT '' NOT NULL,
     members VARCHAR(64)[] DEFAULT '{}' NOT NULL,
-    updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    PRIMARY KEY (tenant_id, number)
 );
 
 CREATE TABLE IF NOT EXISTS display_names (
-    extension VARCHAR(64) PRIMARY KEY NOT NULL,
-    tenant_id TEXT DEFAULT '' NOT NULL,
+    extension VARCHAR(64) NOT NULL,
+    tenant_id TEXT NOT NULL,
     display_name VARCHAR(64) DEFAULT '' NOT NULL,
-    updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    PRIMARY KEY (tenant_id, extension)
 );
 
 CREATE TABLE IF NOT EXISTS push_targets (
-    extension VARCHAR(64) PRIMARY KEY NOT NULL,
-    tenant_id TEXT DEFAULT '' NOT NULL,
+    extension VARCHAR(64) NOT NULL,
+    tenant_id TEXT NOT NULL,
     holder TEXT DEFAULT '' NOT NULL,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
-    alive_until TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL
+    alive_until TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    PRIMARY KEY (tenant_id, extension)
 );
 
 CREATE TABLE IF NOT EXISTS dispatcher (
@@ -649,10 +669,11 @@ INSERT INTO dialplan (dpid, pr, match_op, match_exp, match_flags, subst_exp, rep
   (4, 10, 1, '^\+1(758|767|784|8[024]9|86[89]|876)', 0, '^(.*)$', '\1', 0, 'international');
 
 CREATE TABLE IF NOT EXISTS voicemail_boxes (
-    extension VARCHAR(64) PRIMARY KEY NOT NULL,
-    tenant_id TEXT DEFAULT '' NOT NULL,
+    extension VARCHAR(64) NOT NULL,
+    tenant_id TEXT NOT NULL,
     mailbox VARCHAR(128) NOT NULL,
-    updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    PRIMARY KEY (tenant_id, extension)
 );
 CREATE TABLE IF NOT EXISTS voicemail_writers (
     tenant_id TEXT PRIMARY KEY NOT NULL,
@@ -667,16 +688,18 @@ CREATE TABLE IF NOT EXISTS voicemail_withdrawals (
 );
 
 CREATE TABLE IF NOT EXISTS wazo_lines (
-    extension VARCHAR(64) PRIMARY KEY NOT NULL,
-    tenant_id TEXT DEFAULT '' NOT NULL,
-    updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL
+    extension VARCHAR(64) NOT NULL,
+    tenant_id TEXT NOT NULL,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    PRIMARY KEY (tenant_id, extension)
 );
 
 CREATE TABLE IF NOT EXISTS call_flows (
-    number VARCHAR(64) PRIMARY KEY NOT NULL,
-    tenant_id TEXT DEFAULT '' NOT NULL,
+    number VARCHAR(64) NOT NULL,
+    tenant_id TEXT NOT NULL,
     route TEXT NOT NULL,
-    updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    PRIMARY KEY (tenant_id, number)
 );
 ALTER TABLE subscriber ADD COLUMN IF NOT EXISTS holder TEXT;
 ALTER TABLE acc ADD COLUMN IF NOT EXISTS caller VARCHAR(64) DEFAULT '' NOT NULL;
@@ -695,6 +718,27 @@ ALTER TABLE call_rules ADD COLUMN IF NOT EXISTS forward_always_holder TEXT;
 ALTER TABLE call_rules ADD COLUMN IF NOT EXISTS forward_busy_holder TEXT;
 ALTER TABLE call_rules ADD COLUMN IF NOT EXISTS forward_noanswer_holder TEXT;
 ALTER TABLE push_targets ADD COLUMN IF NOT EXISTS alive_until TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL;
+DO $twake$
+DECLARE
+  k RECORD;
+  pk TEXT;
+BEGIN
+  FOR k IN SELECT * FROM (VALUES ('call_rules', 'extension'), ('call_groups', 'number'), ('display_names', 'extension'), ('push_targets', 'extension'), ('voicemail_boxes', 'extension'), ('wazo_lines', 'extension'), ('call_flows', 'number')) AS v(tab, col) LOOP
+    CONTINUE WHEN to_regclass(k.tab) IS NULL;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint c JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY (c.conkey) WHERE c.conrelid = to_regclass(k.tab) AND c.contype = 'p' AND a.attname = 'tenant_id') THEN
+      pk := NULL;
+      SELECT c.conname INTO pk FROM pg_constraint c WHERE c.conrelid = to_regclass(k.tab) AND c.contype = 'p';
+      IF pk IS NOT NULL THEN
+        EXECUTE format('ALTER TABLE %I DROP CONSTRAINT %I', k.tab, pk);
+      END IF;
+      EXECUTE format('ALTER TABLE %I ADD PRIMARY KEY (tenant_id, %I)', k.tab, k.col);
+    END IF;
+    IF EXISTS (SELECT 1 FROM pg_attrdef d JOIN pg_attribute a ON a.attrelid = d.adrelid AND a.attnum = d.adnum WHERE d.adrelid = to_regclass(k.tab) AND a.attname = 'tenant_id') THEN
+      EXECUTE format('ALTER TABLE %I ALTER COLUMN tenant_id DROP DEFAULT', k.tab);
+    END IF;
+  END LOOP;
+END
+$twake$;
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 DO $twake$

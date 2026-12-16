@@ -315,6 +315,8 @@ export interface TrunkTablesOptions {
   socket?: string
   /** The address OpenSIPS announces on it (TRUNK_ADVERTISE), `host[:port]`: the registrations bind to it. */
   advertise?: string
+  /** The tenant's SIP domain: the accounts of `subscriber` that are the tenant's (all domains when absent). */
+  domain?: string
 }
 
 /** The rows of `dispatcher` of the tenant's trunks: their servers and their sources. */
@@ -359,7 +361,7 @@ export class TrunkTables {
   /** Whether the account of `extension` is written for `userId` (`subscriber.holder`): how the sites reach their people. */
   async holdsAccount(extension: string, userId: string): Promise<boolean> {
     await this.opts.ready?.()
-    const r = (await this.opts.pool.query('SELECT 1 FROM subscriber WHERE username = $1 AND holder = $2 LIMIT 1', [extension, userId])) as { rows?: unknown[] } | undefined
+    const r = (await this.opts.pool.query('SELECT 1 FROM subscriber WHERE username = $1 AND holder = $2 AND ($3::text IS NULL OR domain = $3::text) LIMIT 1', [extension, userId, this.opts.domain ?? null])) as { rows?: unknown[] } | undefined
     return !!r?.rows?.length
   }
 

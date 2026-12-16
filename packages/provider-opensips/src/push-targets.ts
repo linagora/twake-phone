@@ -5,20 +5,21 @@ import type { Queryable } from './subscriber.js'
 // extension it reaches, and then holds the call while the Gateway wakes that browser.
 
 /**
- * One row per extension that can be woken. `holder` is the person it was written for and `tenant_id` whose
- * extension it is: OpenSIPS reads neither (one tenant per database), the Gateway drops a row as soon as its holder no
- * longer holds the extension, and only ever touches its own tenant's rows. `alive_until`: until when a Gateway hears
+ * One row per extension of a tenant that can be woken (ADR 0036). `holder` is the person it was written for and
+ * `tenant_id` whose extension it is: OpenSIPS reads the rows of the tenant of the call, the Gateway drops a row as soon
+ * as its holder no longer holds the extension, and only ever touches its own tenant's rows. `alive_until`: until when a Gateway hears
  * whom to wake, the life of its subscription to OpenSIPS's events, extended each time it is renewed and the Gateway
  * heard OpenSIPS since (keepAlive), over when the Gateway stops (release). OpenSIPS holds a call only for a row still
  * alive: a Gateway that stopped, or no longer hears OpenSIPS, holds nobody's calls for nothing.
  */
 export const PUSH_TARGETS_SCHEMA = `
 CREATE TABLE IF NOT EXISTS push_targets (
-    extension VARCHAR(64) PRIMARY KEY NOT NULL,
-    tenant_id TEXT DEFAULT '' NOT NULL,
+    extension VARCHAR(64) NOT NULL,
+    tenant_id TEXT NOT NULL,
     holder TEXT DEFAULT '' NOT NULL,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
-    alive_until TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL
+    alive_until TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    PRIMARY KEY (tenant_id, extension)
 );
 `
 
@@ -60,7 +61,7 @@ export class PushTargets {
 
   /**
    * Exactly these extensions of the tenant can be woken, each for its holder: the others go. An extension that is
-   * not a SIP user name is left out (it could not be called anyway). A row another tenant wrote stays theirs; a row
+   * not a SIP user name is left out (it could not be called anyway). Another tenant's rows stay theirs; a row
    * that is already as wanted is not written again.
    */
   async set(targets: { extension: string; userId: string }[]) {
@@ -72,8 +73,8 @@ export class PushTargets {
     if (!extensions.length) return
     await this.query(
       `INSERT INTO push_targets (extension, tenant_id, holder, alive_until) SELECT extension, $1, holder, coalesce($4::timestamptz, now()) FROM unnest($2::text[], $3::text[]) AS w(extension, holder)
-       ON CONFLICT (extension) DO UPDATE SET holder = EXCLUDED.holder, updated_at = now(), alive_until = EXCLUDED.alive_until
-       WHERE push_targets.tenant_id = EXCLUDED.tenant_id AND push_targets.holder IS DISTINCT FROM EXCLUDED.holder`,
+       ON CONFLICT (tenant_id, extension) DO UPDATE SET holder = EXCLUDED.holder, updated_at = now(), alive_until = EXCLUDED.alive_until
+       WHERE push_targets.holder IS DISTINCT FROM EXCLUDED.holder`,
       [this.tenantId, extensions, holders, this.until]
     )
   }
@@ -87,8 +88,8 @@ export class PushTargets {
     }
     await this.query(
       `INSERT INTO push_targets (extension, tenant_id, holder, alive_until) VALUES ($2, $1, $3, coalesce($4::timestamptz, now()))
-       ON CONFLICT (extension) DO UPDATE SET holder = EXCLUDED.holder, updated_at = now(), alive_until = EXCLUDED.alive_until
-       WHERE push_targets.tenant_id = EXCLUDED.tenant_id AND push_targets.holder IS DISTINCT FROM EXCLUDED.holder`,
+       ON CONFLICT (tenant_id, extension) DO UPDATE SET holder = EXCLUDED.holder, updated_at = now(), alive_until = EXCLUDED.alive_until
+       WHERE push_targets.holder IS DISTINCT FROM EXCLUDED.holder`,
       [this.tenantId, target.extension, target.userId, this.until]
     )
   }

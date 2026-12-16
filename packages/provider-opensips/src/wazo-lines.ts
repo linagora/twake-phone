@@ -7,9 +7,10 @@ import type { Queryable } from './subscriber.js'
 
 export const WAZO_LINES_SCHEMA = `
 CREATE TABLE IF NOT EXISTS wazo_lines (
-    extension VARCHAR(64) PRIMARY KEY NOT NULL,
-    tenant_id TEXT DEFAULT '' NOT NULL,
-    updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL
+    extension VARCHAR(64) NOT NULL,
+    tenant_id TEXT NOT NULL,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    PRIMARY KEY (tenant_id, extension)
 );
 `
 
@@ -20,7 +21,7 @@ export interface WazoLinesOptions {
   pool: Queryable
   /** Awaited before each query: the schema check of the provider (the table may not exist yet on a fresh database). */
   ready?: () => Promise<void>
-  /** The tenant whose extensions these are (one per database for OpenSIPS: it does not read it). */
+  /** The tenant whose extensions these are: OpenSIPS reads the lines of the tenant of the REGISTER (ADR 0036). */
   tenantId?: string
 }
 
@@ -55,7 +56,7 @@ export class WazoLines {
     await this.query(
       `WITH gone AS (DELETE FROM wazo_lines WHERE tenant_id = $1 AND NOT (extension = ANY($2::text[])))
        INSERT INTO wazo_lines (extension, tenant_id) SELECT e, $1 FROM unnest($2::text[]) AS e
-       ON CONFLICT (extension) DO NOTHING`,
+       ON CONFLICT (tenant_id, extension) DO NOTHING`,
       [this.tenantId, wanted]
     )
     return { skipped }
