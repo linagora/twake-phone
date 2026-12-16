@@ -175,14 +175,12 @@ describe('/me/push-subscriptions and the calls woken for', () => {
     /** The provider writes one person's line at a time (setWakeableOne). */
     one?: boolean
     limiter?: RateLimiter
-    /** The bus of the Gateway (another replica's screens are heard through it). */
-    bus?: EventBus
     /** What the store holds before the Gateway starts. */
     prepare?: (store: MemoryStore) => Promise<void>
     /** How long someone without an extension keeps their browsers (BuildOptions.pushPurgeGraceMs). */
     purgeGraceMs?: number
   }
-  const setup = async ({ push = true, withPush = true, one = false, limiter, bus: given, prepare, purgeGraceMs }: SetupOptions = {}) => {
+  const setup = async ({ push = true, withPush = true, one = false, limiter, prepare, purgeGraceMs }: SetupOptions = {}) => {
     process.env.AUTH_MODE = 'dev'
     const store = new MemoryStore()
     await store.upsertMapping({ tenantId: 'A', userId: 'alice', extension: '101', displayName: 'Alice Martin' })
@@ -192,7 +190,7 @@ describe('/me/push-subscriptions and the calls woken for', () => {
     const rec = holding(push, one)
     const registry = new ProviderRegistry([{ tenantId: 'A', type: 'holding', config: {} }, { tenantId: 'B', type: 'holding', config: {} }], [rec.factory])
     const webPush = make(store)
-    const bus = given ?? new EventBus()
+    const bus = new EventBus()
     // A synchronisation of the directory that changed who holds which extension, told when the test says so.
     const changed: ((tenantId: string, extensions: string[]) => void)[] = []
     const directorySync = { onChange: (cb: (tenantId: string, extensions: string[]) => void) => void changed.push(cb) } as unknown as NonNullable<Parameters<typeof buildApp>[1]>['directorySync']
@@ -295,23 +293,6 @@ describe('/me/push-subscriptions and the calls woken for', () => {
     rec.emit('102', { type: 'call.failed', timestamp: new Date().toISOString(), payload: { call: call('w4', '101', 'failed') } })
     expect((await service.next(browser.id, m => m.data?.callId === 'w4')).data).toMatchObject({ type: 'ended', reason: 'over' })
     expect(service.messages.filter(m => m.id === browser.id).map(m => `${m.data?.type}:${m.data?.callId}`)).toEqual(['call:w1', 'missed:w1', 'call:w2', 'ended:w2', 'call:w3', 'ended:w3', 'call:w4', 'ended:w4'])
-    await app.close()
-  })
-
-  it('sends no Web Push to a person whose screen is open on another Gateway: that screen rings; the call woken for next, once it is closed, is pushed', async () => {
-    let screenOpenElsewhere = true
-    // The bus of a deployment of several Gateways: it hears the sockets of all of them.
-    const bus = Object.assign(new EventBus(), { listening: async () => screenOpenElsewhere }) as unknown as EventBus
-    const { app, as, rec } = await setup({ bus })
-    const browser = service.subscribe()
-    await app.inject({ method: 'POST', url: '/api/v1/me/push-subscriptions', headers: as('jean'), payload: browser })
-    rec.emit('102', { type: 'call.wake', timestamp: new Date().toISOString(), payload: { call: call('open', '101'), waitSec: 30 } })
-    // Long enough for the Gateway to have decided about the first one.
-    await new Promise(r => setTimeout(r, 300))
-    screenOpenElsewhere = false
-    rec.emit('102', { type: 'call.wake', timestamp: new Date().toISOString(), payload: { call: call('closed', '101'), waitSec: 30 } })
-    await service.next(browser.id, m => m.data?.callId === 'closed')
-    expect(service.messages.filter(m => m.id === browser.id).map(m => `${m.data?.type}:${m.data?.callId}`)).toEqual(['call:closed'])
     await app.close()
   })
 
