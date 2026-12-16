@@ -11,9 +11,9 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Why: PostgreSQL is already there; Redis would add a service to run and secure for a few messages a second.
 - Scope: `apps/gateway` (`events.ts`, `auth.ts`, `contacts.ts`, `app.ts`, `directory-sync.ts`, `store/`, migration 025). LISTEN needs one direct connection per Gateway: `EVENTS_DATABASE_URL` when a pooler in transaction mode is in front.
 
-## 2026-12-16, [Architecture] One replica listens to each provider, under a lease
+## 2026-12-16, [Architecture] Every replica listens to the provider; a lease gates what happens once
 
-- Decision: with a bus shared by replicas, only the Gateway that holds the lease `provider:<tenant>` subscribes to that tenant's provider and publishes its events on the bus; the lease uses the machinery of the mailbox leases (`VoicemailLeases`, `takeWebhookLease`), is taken only while the bus is connected, is checked before each event, and is given back on close (`providerLeaseMs`, 45 s by default). It completes the decision above.
-- Decided by: the coordinator of the HA work, 2026-12-16 (answer to the duplicate-events risk: "a lease per provider (ADR 0011)").
-- Why: every replica subscribing told each screen N times and sent N Web Pushes per call.wake.
-- Scope: `apps/gateway/src/app.ts`, `voicemail-lease.ts`, ADR 0011. Known limit: the call ownership, the current presences and the woken browsers that the Gateway keeps in memory from these events are held by the lease holder only.
+- Decision: with several replicas, every Gateway subscribes to its tenants' providers, keeps its own in-memory state (call owners, current presences, woken browsers) and tells its own screens only, never through the shared bus (which carries the events the Gateway itself originates). The side effects that must happen once per event (Web Push, the call history write, the call webhooks, the alert write) are done by the holder of the lease `provider:<tenant>` only, taken through the machinery of the mailbox leases (`VoicemailLeases`, `takeWebhookLease`; `providerLeaseMs`, 45 s by default) and given back on close. It completes the decision above.
+- Decided by: the coordinator of the HA work, 2026-12-16, after a first version where only the lease holder listened left the call owners and the presences on that replica alone.
+- Why: OpenSIPS sends its events to every subscribed address, so each replica can keep its state; a single listener republishing on the bus made `/calls/:id/…` answer 404 and `/presence` stale on the others, and every replica acting on each event sent N Web Pushes.
+- Scope: `apps/gateway/src/app.ts`, `events.ts`, `voicemail-lease.ts`, ADR 0011.
