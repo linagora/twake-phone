@@ -1,6 +1,8 @@
 # Build context: repository root.
-FROM node:24-slim
+FROM node:24-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8
 WORKDIR /app
+# PID 1 that forwards SIGTERM and reaps children: the Gateway's drain (shutdown.ts) needs the signal.
+RUN apt-get update -qq && apt-get install -y --no-install-recommends tini && rm -rf /var/lib/apt/lists/*
 COPY package.json yarn.lock tsconfig.base.json ./
 COPY packages ./packages
 COPY apps/gateway ./apps/gateway
@@ -10,4 +12,5 @@ RUN yarn install --frozen-lockfile && yarn build \
 ENV NODE_ENV=production PORT=8080
 EXPOSE 8080
 USER node
+ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["node", "apps/gateway/dist/main.js"]

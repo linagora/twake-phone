@@ -2,7 +2,7 @@
 # does not carry (proto_wss, tls_mgm, tls_openssl, db_postgres, auth and uac_auth, dialplan; package names from OpenSIPS's
 # packaging/debian/rules), psql, with which entrypoint.sh creates the tables of the trunks (trunk.sql) before the
 # start, and the time zones (TZ, Europe/Paris by default). The configuration is rendered at start by entrypoint.sh.
-FROM opensips/opensips:3.6
+FROM opensips/opensips:3.6@sha256:413c4e2fd2a8c8e596f77db09bc1d18adb7cf8af61aed84d46ea32cb9c545a6d
 COPY opensips.cfg.tpl /etc/opensips/opensips.cfg.tpl
 COPY trunk.sql /etc/opensips/trunk.sql
 # Every module the template loads must exist in the image, or the build fails here rather than at start
