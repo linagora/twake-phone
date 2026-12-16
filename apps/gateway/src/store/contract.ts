@@ -9,7 +9,25 @@ const entry = (over: Partial<HistoryEntry>): HistoryEntry => ({
 })
 
 /** Behaviour every Store must have, in particular the isolation between tenants. */
-export const storeContract = (name: string, make: () => Promise<Store>) =>
+/**
+ * What a Gateway replica needs of the Store to share its state with the others (HA). Not on `Store` yet: the contract
+ * names it, the implementation gives it.
+ */
+export interface SharedStore extends Store {
+  /** Keeps the identity a WebSocket ticket stands for, `ttlMs` from now on the store's clock. */
+  putTicket(ticket: string, identity: { tenantId: string; userId: string }, ttlMs: number): Promise<void>
+  /** The identity of the ticket, once: whichever Gateway asks, the ticket is burnt either way; null if unknown, used or late. */
+  takeTicket(ticket: string): Promise<{ tenantId: string; userId: string } | null>
+  /** Runs `work` unless another Gateway (or this one) runs the same `job` now; whether it ran. The hold ends with `work`, thrown or not. */
+  runExclusive(job: string, work: () => Promise<void>): Promise<boolean>
+  /** True when `count` events more fit in `limit` per `windowMs` for `key`, whichever Gateway counts them; then they count, otherwise none do. */
+  allowRate(key: string, count: number, limit: number, windowMs: number): Promise<boolean>
+}
+
+const wait = (ms: number) => new Promise(r => setTimeout(r, ms))
+
+/** `replica` is a second Store on the same data: another Gateway of the same deployment (the same store, in memory). */
+export const storeContract = (name: string, make: () => Promise<Store>, replica: (of: Store) => Promise<Store> = async s => s) =>
   describe(`${name} store contract`, () => {
     it('keeps provider configs and upserts per tenant and site', async () => {
       const s = await make()
@@ -1833,5 +1851,124 @@ export const storeContract = (name: string, make: () => Promise<Store>) =>
       expect(await s.listWebhookStates('A', 'presence:')).toEqual([])
       expect(await s.listWebhookStates('B', 'presence:')).toEqual([{ subject: 'presence:jdupont', state: 'busy' }])
       await s.close()
+    })
+
+    describe('shared between Gateway replicas', () => {
+      const two = async () => {
+        const a = (await make()) as SharedStore
+        const b = (await replica(a)) as SharedStore
+        return { a, b, close: async () => { await a.close(); if (b !== a) await b.close() } }
+      }
+
+      it('accepts a WebSocket ticket issued on one replica on another, once', async () => {
+        const { a, b, close } = await two()
+        await a.putTicket('t1', { tenantId: 'A', userId: 'alice' }, 30_000)
+        expect(await b.takeTicket('t1')).toEqual({ tenantId: 'A', userId: 'alice' })
+        expect(await a.takeTicket('t1')).toBeNull()
+        expect(await b.takeTicket('t1')).toBeNull()
+        expect(await b.takeTicket('never-issued')).toBeNull()
+        await close()
+      })
+
+      it('lets only one of two replicas take the same ticket at the same time', async () => {
+        const { a, b, close } = await two()
+        await a.putTicket('race', { tenantId: 'A', userId: 'alice' }, 30_000)
+        const taken = await Promise.all([a.takeTicket('race'), b.takeTicket('race'), a.takeTicket('race'), b.takeTicket('race')])
+        expect(taken.filter(Boolean)).toEqual([{ tenantId: 'A', userId: 'alice' }])
+        await close()
+      })
+
+      it('refuses a WebSocket ticket after its time, and burns it', async () => {
+        const { a, b, close } = await two()
+        await a.putTicket('late', { tenantId: 'A', userId: 'alice' }, 150)
+        await a.putTicket('early', { tenantId: 'A', userId: 'bob' }, 30_000)
+        await wait(400)
+        expect(await b.takeTicket('late')).toBeNull()
+        expect(await b.takeTicket('early')).toEqual({ tenantId: 'A', userId: 'bob' })
+        await close()
+      })
+
+      it('keeps the tenant of a ticket: the same user id of another tenant is another person', async () => {
+        const { a, b, close } = await two()
+        await a.putTicket('ta', { tenantId: 'A', userId: 'alice' }, 30_000)
+        await a.putTicket('tb', { tenantId: 'B', userId: 'alice' }, 30_000)
+        expect(await b.takeTicket('tb')).toEqual({ tenantId: 'B', userId: 'alice' })
+        expect(await b.takeTicket('ta')).toEqual({ tenantId: 'A', userId: 'alice' })
+        await close()
+      })
+
+      it('runs a periodic job on one replica only when two start it together', async () => {
+        const { a, b, close } = await two()
+        let runs = 0
+        const work = async () => {
+          runs++
+          await wait(200)
+        }
+        const ran = await Promise.all([a.runExclusive('voicemail-sync', work), b.runExclusive('voicemail-sync', work)])
+        expect(runs).toBe(1)
+        expect(ran.filter(Boolean)).toHaveLength(1)
+        await close()
+      })
+
+      it('runs the job again once it is done, whichever replica asks, and lets two other jobs run side by side', async () => {
+        const { a, b, close } = await two()
+        let runs = 0
+        const work = async () => void runs++
+        expect(await a.runExclusive('alert-purge', work)).toBe(true)
+        expect(await b.runExclusive('alert-purge', work)).toBe(true)
+        expect(runs).toBe(2)
+        let both = 0
+        const slow = async () => {
+          both++
+          await wait(150)
+        }
+        expect(await Promise.all([a.runExclusive('job-1', slow), b.runExclusive('job-2', slow)])).toEqual([true, true])
+        expect(both).toBe(2)
+        await close()
+      })
+
+      it('frees a job whose work failed, and tells the failure to the replica that ran it', async () => {
+        const { a, b, close } = await two()
+        await expect(a.runExclusive('voicemail-purge', async () => { throw new Error('boom') })).rejects.toThrow('boom')
+        let runs = 0
+        expect(await b.runExclusive('voicemail-purge', async () => void runs++)).toBe(true)
+        expect(runs).toBe(1)
+        await close()
+      })
+
+      it('counts a rate limit across replicas: the limit plus one, refused', async () => {
+        const { a, b, close } = await two()
+        const asks = [a, b, a, b, a].map(s => s.allowRate('dial:A:alice', 1, 5, 60_000))
+        expect(await Promise.all(asks)).toEqual([true, true, true, true, true])
+        expect(await a.allowRate('dial:A:alice', 1, 5, 60_000)).toBe(false)
+        expect(await b.allowRate('dial:A:alice', 1, 5, 60_000)).toBe(false)
+        await close()
+      })
+
+      it('lets exactly the limit through when both replicas ask at once', async () => {
+        const { a, b, close } = await two()
+        const answers = await Promise.all(Array.from({ length: 12 }, (_, i) => (i % 2 ? a : b).allowRate('race', 1, 5, 60_000)))
+        expect(answers.filter(Boolean)).toHaveLength(5)
+        await close()
+      })
+
+      it('counts a batch whole or not at all, and each key and tenant apart', async () => {
+        const { a, b, close } = await two()
+        expect(await a.allowRate('k', 3, 5, 60_000)).toBe(true)
+        expect(await b.allowRate('k', 3, 5, 60_000)).toBe(false)
+        expect(await b.allowRate('k', 2, 5, 60_000)).toBe(true)
+        expect(await a.allowRate('k', 1, 5, 60_000)).toBe(false)
+        expect(await a.allowRate('other-key', 5, 5, 60_000)).toBe(true)
+        await close()
+      })
+
+      it('forgets the events older than the window', async () => {
+        const { a, b, close } = await two()
+        expect(await a.allowRate('w', 2, 2, 200)).toBe(true)
+        expect(await b.allowRate('w', 1, 2, 200)).toBe(false)
+        await wait(400)
+        expect(await b.allowRate('w', 2, 2, 200)).toBe(true)
+        await close()
+      })
     })
   })
