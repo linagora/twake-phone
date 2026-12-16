@@ -2241,18 +2241,28 @@ route[tenant] {
 		if (!sql_query_one("SELECT d.tenant_id, coalesce((SELECT o.fraud_profile FROM outbound_settings o WHERE o.tenant_id = d.tenant_id), 1) FROM sip_domains d WHERE d.domain = '$var(t_dom)'", "$avp(tenant);$var(t_fp)")) {
 			$var(t_rc) = $rc;
 			$(avp(tenant)[*]) = NULL;
-			if ($var(t_rc) == -2)
+			# No such domain: forgotten, its last answer too. The database not answering: the last answer it gave, kept
+			# without expiry (second review 6b, n°1: an emergency call never depends on the database).
+			if ($var(t_rc) == -2) {
 				cache_store("local", "$var(t_key)", "-", 10);
-			else
+				cache_remove("local", "last$var(t_key)");
+				return(-1);
+			}
+			$var(t_id) = "";
+			if (!cache_fetch("local", "last$var(t_key)", $var(t_id))) {
 				xlog("L_WARN", "sip_domains not read ($var(t_rc)): the request to $var(t_dom) is refused\n");
-			return(-1);
+				return(-1);
+			}
+			xlog("L_WARN", "sip_domains not read ($var(t_rc)): $var(t_dom) taken as last read\n");
+		} else {
+			# "<tenant>|<profile>"
+			$var(t_id) = $avp(tenant) + "|" + $var(t_fp);
+			$(avp(tenant)[*]) = NULL;
+			if (!($var(t_id) =~ "^[A-Za-z0-9._:-]{1,128}[|][0-9]{1,9}$"))
+				$var(t_id) = "-";
+			cache_store("local", "$var(t_key)", "$var(t_id)", 30);
+			cache_store("local", "last$var(t_key)", "$var(t_id)", 0);
 		}
-		# "<tenant>|<profile>"
-		$var(t_id) = $avp(tenant) + "|" + $var(t_fp);
-		$(avp(tenant)[*]) = NULL;
-		if (!($var(t_id) =~ "^[A-Za-z0-9._:-]{1,128}[|][0-9]{1,9}$"))
-			$var(t_id) = "-";
-		cache_store("local", "$var(t_key)", "$var(t_id)", 30);
 	}
 	if (!($var(t_id) =~ "^[A-Za-z0-9._:-]{1,128}[|][0-9]{1,9}$"))
 		return(-1);
@@ -2324,8 +2334,15 @@ route[trunk_in] {
 		$var(tt_key) = "trunk_dom:" + $var(ds_set);
 		if (!cache_fetch("local", "$var(tt_key)", $var(tt_dom))) {
 			$var(tt_dom) = "";
-			if (sql_query_one("SELECT sd.domain FROM dispatcher d JOIN sip_domains sd ON sd.tenant_id = substr(d.attrs, 8) WHERE d.setid = $var(ds_set) AND d.attrs LIKE 'tenant=%' ORDER BY sd.domain LIMIT 1", "$var(tt_dom)"))
+			# The last answer kept without expiry, read only while the database does not answer (as in route[tenant]).
+			if (sql_query_one("SELECT sd.domain FROM dispatcher d JOIN sip_domains sd ON sd.tenant_id = substr(d.attrs, 8) WHERE d.setid = $var(ds_set) AND d.attrs LIKE 'tenant=%' ORDER BY sd.domain LIMIT 1", "$var(tt_dom)")) {
 				cache_store("local", "$var(tt_key)", "$var(tt_dom)", 60);
+				cache_store("local", "last$var(tt_key)", "$var(tt_dom)", 0);
+			} else if ($rc == -2) {
+				cache_remove("local", "last$var(tt_key)");
+			} else if (!cache_fetch("local", "last$var(tt_key)", $var(tt_dom))) {
+				$var(tt_dom) = "";
+			}
 		}
 	}
 	if (!route(tenant, $var(tt_dom))) {
