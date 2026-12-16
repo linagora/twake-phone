@@ -25,8 +25,10 @@ export const REGISTRANT_TABLE_VERSION = 3
  * in set `setid + SOURCES_SET`, which no call is ever sent to), and the fallback of its direct numbers (step 6b,
  * `fallback`: an extension or a ring group, '' none). `dids`: the direct numbers, a range of E.164 numbers of the same
  * length, to an extension or group (`target`) or to the extension that ends with their last `suffix_digits` digits,
- * and their own fallback. `tenant_id` is whose they are: OpenSIPS does not read it, and one tenant only may have trunks
- * in a database (TrunkTables refuses a second one). Then the tables of the outbound policy (outbound.ts, step 6b) and
+ * and their own fallback. `tenant_id` is whose they are: OpenSIPS reads the trunk of a call to the operator, and the
+ * direct numbers of a call from it, of the call's tenant (ADR 0036), the tenant of a call from the operator from the
+ * `attrs` of the server it came from (`tenant=<id>`). One tenant only may have trunks in a database still (TrunkTables
+ * refuses a second one: trunks per organisation are to come, ADR 0036). Then the tables of the outbound policy (outbound.ts, step 6b) and
  * the grants of the calls Meet's rooms place (dial-out-grants.ts, step 8). `emergency_sites` and `emergency_site_users` (step 6c,
  * ADR 0024): the number each site presents for an emergency call, on its trunk, and the people of each site (joined to
  * `subscriber.holder` at the call, as `outbound_users`).
@@ -379,6 +381,8 @@ export class TrunkTables {
    */
   async set(trunks: (Trunk & { password?: string })[], dids: DidRange[], sites: EmergencySite[] = []): Promise<{ dispatcher: boolean; registrant: boolean }> {
     const wanted = projectTrunks(trunks, dids, this.socket, this.advertise)
+    // Whose trunk a server is, for OpenSIPS: the tenant of a call from the operator (ADR 0036, route[trunk_tenant]).
+    wanted.dispatcher = wanted.dispatcher.map(r => [...r.slice(0, 7), `tenant=${this.tenantId}`, ...r.slice(8)])
     const wantedSites = projectSites(sites, trunks)
     wanted.dids.sort((a, b) => String(a[2]).localeCompare(String(b[2])) || String(a[0]).localeCompare(String(b[0])))
     // As current() reads them: by set (the servers of each trunk, then the sources), the highest priority first.

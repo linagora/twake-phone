@@ -136,7 +136,8 @@ CREATE TABLE IF NOT EXISTS acc (
     caller VARCHAR(64) DEFAULT '' NOT NULL,
     callee VARCHAR(64) DEFAULT '' NOT NULL,
     dialled VARCHAR(64) DEFAULT '' NOT NULL,
-    via VARCHAR(16) DEFAULT '' NOT NULL
+    via VARCHAR(16) DEFAULT '' NOT NULL,
+    tenant_id TEXT DEFAULT '' NOT NULL
 );
 CREATE INDEX IF NOT EXISTS acc_callid_idx ON acc (callid);
 CREATE TABLE IF NOT EXISTS missed_calls (
@@ -153,7 +154,8 @@ CREATE TABLE IF NOT EXISTS missed_calls (
     caller VARCHAR(64) DEFAULT '' NOT NULL,
     callee VARCHAR(64) DEFAULT '' NOT NULL,
     dialled VARCHAR(64) DEFAULT '' NOT NULL,
-    via VARCHAR(16) DEFAULT '' NOT NULL
+    via VARCHAR(16) DEFAULT '' NOT NULL,
+    tenant_id TEXT DEFAULT '' NOT NULL
 );
 CREATE INDEX IF NOT EXISTS missed_calls_callid_idx ON missed_calls (callid);
 INSERT INTO version (table_name, table_version) VALUES ('acc', ${ACC_TABLE_VERSION}), ('missed_calls', ${MISSED_CALLS_TABLE_VERSION})
@@ -166,8 +168,8 @@ const ACC_EXTRA = "VARCHAR(64) DEFAULT '' NOT NULL"
  * (the acc extras of opensips.cfg.tpl), those `call_rules` gained after its first version (the holders; an older
  * row gets an empty tenant, and the first reconcile drops it), the holder of a `subscriber` row (an older row has
  * none: it is never removed, until the session of its holder writes it again), the life of a `push_targets` row
- * (step 5 first wrote it without: an older row is not alive until the Gateway keeps it so), and the `via` of a CDR
- * (step 8: "meet" for a call a room placed).
+ * (step 5 first wrote it without: an older row is not alive until the Gateway keeps it so), the `via` of a CDR
+ * (step 8: "meet" for a call a room placed) and its `tenant_id` (ADR 0036: whose call it is; '' before).
  */
 export const EXTRA_COLUMNS = [
   ['subscriber', 'holder', 'TEXT'],
@@ -181,6 +183,8 @@ export const EXTRA_COLUMNS = [
   ['missed_calls', 'external', ACC_EXTRA],
   ['acc', 'via', "VARCHAR(16) DEFAULT '' NOT NULL"],
   ['missed_calls', 'via', "VARCHAR(16) DEFAULT '' NOT NULL"],
+  ['acc', 'tenant_id', "TEXT DEFAULT '' NOT NULL"],
+  ['missed_calls', 'tenant_id', "TEXT DEFAULT '' NOT NULL"],
   ['call_rules', 'tenant_id', "TEXT DEFAULT '' NOT NULL"],
   ['call_rules', 'holder', "TEXT DEFAULT '' NOT NULL"],
   ['call_rules', 'forward_always_holder', 'TEXT'],
