@@ -998,16 +998,16 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
     },
     () => started.keys()
   )
-  // Every Gateway tells its own screens of the transcriptions done, whichever Gateway did them (the EventBus is this
-  // process's only).
+  // Every Gateway tells its own screens of the transcriptions done, whichever Gateway did them: each watches the store,
+  // so each tells the screens it holds only (publishHere), never through the bus shared by the replicas.
   const transcriptWatcher =
     options.voicemail && options.transcription
       ? new TranscriptWatcher({
           store,
           tenants: () => started.keys(),
-          listening: (tenantId, userId) => bus.listening(tenantId, userId),
+          listening: (tenantId, userId) => bus.listeningHere(tenantId, userId),
           holderIdFor,
-          publish: (tenantId, userId, event) => bus.publish(tenantId, userId, event),
+          publish: (tenantId, userId, event) => bus.publishHere(tenantId, userId, event),
           log: app.log,
           ...(options.transcription.lang ? { lang: options.transcription.lang } : {}),
           ...(options.transcriptWatchMs !== undefined ? { everyMs: options.transcriptWatchMs } : {})
