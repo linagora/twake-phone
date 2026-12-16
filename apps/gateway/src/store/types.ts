@@ -8,6 +8,17 @@ export interface ProviderRecord {
   config: unknown
 }
 
+export type IntegrationKind = 'operator' | 'voicemail'
+
+/** The operator (OVHcloud) or the voicemail server (Wazo) of one tenant: `config` is public, `secretsEnc` the encrypted keys. */
+export interface TenantIntegration {
+  tenantId: string
+  kind: IntegrationKind
+  type: string
+  config: unknown
+  secretsEnc: string
+}
+
 export type MappingSource = 'manual' | 'ldap'
 
 export interface UserMapping {
@@ -743,6 +754,11 @@ export interface MappingChange {
 export interface Store {
   listProviders(): Promise<ProviderRecord[]>
   upsertProvider(record: ProviderRecord): Promise<void>
+  getTenantIntegration(tenantId: string, kind: IntegrationKind): Promise<TenantIntegration | undefined>
+  listTenantIntegrations(kind: IntegrationKind): Promise<TenantIntegration[]>
+  upsertTenantIntegration(record: TenantIntegration): Promise<void>
+  /** Whether there was one to delete. */
+  deleteTenantIntegration(tenantId: string, kind: IntegrationKind): Promise<boolean>
 
   getMappingByUser(tenantId: string, userId: string): Promise<UserMapping | null>
   getMappingByExtension(tenantId: string, extension: string): Promise<UserMapping | null>
@@ -1135,6 +1151,18 @@ export interface Store {
   clock(): Promise<string>
 
   close(): Promise<void>
+}
+
+/** What the Gateway replicas of one deployment share through the store (HA): tickets, periodic jobs, rate limits. */
+export interface ReplicaStore extends Store {
+  /** Keeps the identity a WebSocket ticket stands for, `ttlMs` from now: any Gateway of the deployment takes it. */
+  putTicket(ticket: string, identity: { tenantId: string; userId: string }, ttlMs: number): Promise<void>
+  /** The identity of the ticket, once, whichever Gateway asks: the ticket is burnt either way; null if unknown, used or late. */
+  takeTicket(ticket: string): Promise<{ tenantId: string; userId: string } | null>
+  /** Runs `work` unless any Gateway (this one included) runs the same `job` now; whether it ran. Held until `work` ends, thrown or not. */
+  runExclusive(job: string, work: () => Promise<void>): Promise<boolean>
+  /** True when `count` events more fit in `limit` per `windowMs` for `key`, counted by every Gateway; then they all count, otherwise none. */
+  allowRate(key: string, count: number, limit: number, windowMs: number): Promise<boolean>
 }
 
 export const MAX_PAGE = 200

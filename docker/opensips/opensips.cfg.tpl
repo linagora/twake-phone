@@ -113,7 +113,7 @@ loadmodule "maxfwd.so"
 loadmodule "sipmsgops.so"
 loadmodule "mi_fifo.so"
 modparam("mi_fifo", "fifo_name", "${MI_FIFO}")
-modparam("mi_fifo", "fifo_mode", 0666)
+modparam("mi_fifo", "fifo_mode", 0600)
 # MI for the Gateway (provider-opensips): JSON-RPC over UDP (event subscriptions, uptime, ul_dump, dlg_list), on its
 # own address, the loopback by default: it has no authentication, and opening SIP to a network (LISTEN_IP) must not
 # open it too. entrypoint.sh refuses a MI_LISTEN_IP that is neither loopback nor private unless told otherwise.

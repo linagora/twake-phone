@@ -104,11 +104,11 @@ describe('directory routes', () => {
 })
 
 describe('RateLimiter', () => {
-  it('counts events in a sliding window', () => {
+  it('counts events in a sliding window', async () => {
     let t = 0
     const l = new RateLimiter(2, 100, () => t)
-    expect([l.allow('a'), l.allow('a'), l.allow('a')]).toEqual([true, true, false])
+    expect([await l.allow('a'), await l.allow('a'), await l.allow('a')]).toEqual([true, true, false])
     t = 101
-    expect(l.allow('a')).toBe(true)
+    expect(await l.allow('a')).toBe(true)
   })
 })

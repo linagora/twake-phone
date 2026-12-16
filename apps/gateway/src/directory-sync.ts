@@ -1,6 +1,6 @@
 import { EXTENSION_FORMAT, isReservedNumber, type Contact } from '@twake/telephony-types'
 import type { ContactDirectory } from './contacts.js'
-import type { Store, UserMapping } from './store/types.js'
+import type { ReplicaStore, UserMapping } from './store/types.js'
 
 /** What one synchronisation did. Shown on the administration screen; never a credential or a server address. */
 export interface SyncReport {
@@ -35,7 +35,7 @@ export interface SyncStatus {
 }
 
 export interface DirectorySyncOptions {
-  store: Store
+  store: ReplicaStore
   directory: ContactDirectory
   tenantId: string
   log?: { info: (o: object, msg: string) => void; error: (o: object, msg: string) => void }
@@ -183,8 +183,11 @@ export class DirectorySync {
     const tick = () => {
       this.timer = setTimeout(tick, intervalMs)
       this.timer.unref()
-      // execute() reports its failures; this catches what would escape it, which would stop Node otherwise.
-      this.run().catch((err: unknown) => this.opts.log?.error({ err }, 'directory synchronisation failed'))
+      // One Gateway of the deployment runs it, the others pass that turn. execute() reports its failures; this catches
+      // what would escape it, which would stop Node otherwise.
+      this.opts.store
+        .runExclusive(`directory-sync|${this.opts.tenantId}`, async () => void (await this.run()))
+        .catch((err: unknown) => this.opts.log?.error({ err }, 'directory synchronisation failed'))
     }
     this.timer = setTimeout(tick, firstDelayMs)
     this.timer.unref()
