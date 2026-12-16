@@ -3,6 +3,8 @@ import { request as httpRequest } from 'node:http'
 import { request as httpsRequest } from 'node:https'
 import type { FastifyRequest } from 'fastify'
 import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from 'jose'
+import { MemoryStore } from './store/memory.js'
+import type { ReplicaStore } from './store/types.js'
 
 /** Who is calling, as established by an Authenticator. Telephony identity (extension) is resolved separately. */
 export interface Identity {
@@ -180,25 +182,25 @@ export class JwtAuthenticator implements Authenticator {
 /**
  * Single-use, short-lived tickets for the WebSocket: browsers cannot set headers on a WebSocket, and a
  * long-lived token in a URL ends up in logs and history. The client asks for a ticket over an authenticated
- * request, then opens the socket with it.
+ * request, then opens the socket with it. Kept in `store`, so that the socket may reach any Gateway of the deployment
+ * (a store of its own by default); only who it stands for is kept, the tenant and the user.
  */
 export class TicketStore {
-  private readonly tickets = new Map<string, { identity: Identity; until: number }>()
+  constructor(
+    private readonly ttlMs = 30_000,
+    now: () => number = Date.now,
+    private readonly store: Pick<ReplicaStore, 'putTicket' | 'takeTicket'> = new MemoryStore(now)
+  ) {}
 
-  constructor(private readonly ttlMs = 30_000, private readonly now: () => number = Date.now) {}
-
-  issue(identity: Identity): string {
+  async issue(identity: Identity): Promise<string> {
     const ticket = randomBytes(24).toString('base64url')
-    this.tickets.set(ticket, { identity, until: this.now() + this.ttlMs })
-    for (const [t, v] of this.tickets) if (v.until < this.now()) this.tickets.delete(t)
+    await this.store.putTicket(ticket, { tenantId: identity.tenantId, userId: identity.userId }, this.ttlMs)
     return ticket
   }
 
   /** Returns the identity once; the ticket is burnt either way. */
-  consume(ticket: string): Identity | null {
-    const hit = this.tickets.get(ticket)
-    this.tickets.delete(ticket)
-    return hit && hit.until >= this.now() ? hit.identity : null
+  consume(ticket: string): Promise<Identity | null> {
+    return this.store.takeTicket(ticket)
   }
 }
 
