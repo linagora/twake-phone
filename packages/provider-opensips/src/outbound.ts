@@ -660,6 +660,12 @@ export interface OutboundTablesOptions {
 
 const sameRows = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 const toNumber = (v: unknown) => (v === undefined || v === null ? undefined : Number(v))
+const valuesOf = async (q: Queryable, text: string, values: unknown[]) => (((await q.query(text, values)) as { rows?: Record<string, unknown>[] } | undefined)?.rows ?? []).map(r => Object.values(r))
+const fraudRows = (q: Queryable, profile: number) => valuesOf(q, `SELECT ruleid, profileid, prefix, ${FRAUD_THRESHOLD_COLUMNS.join(', ')} FROM fraud_detection WHERE profileid = $1 ORDER BY ruleid`, [profile])
+const writeFraud = async (q: Queryable, profile: number, rows: unknown[][]) => {
+  await q.query('DELETE FROM fraud_detection WHERE profileid = $1', [profile])
+  for (const r of rows) await q.query(`INSERT INTO fraud_detection (ruleid, profileid, prefix, ${FRAUD_THRESHOLD_COLUMNS.join(', ')}) VALUES (${r.map((_, i) => `$${i + 1}`).join(', ')})`, r)
+}
 
 /** Writes the tenant's projection; says whether the thresholds changed (the provider then asks for fraud_reload). */
 export class OutboundTables {
@@ -675,7 +681,7 @@ export class OutboundTables {
       settings: (await rows(`SELECT ${SETTINGS_COLUMNS.join(', ')} FROM outbound_settings WHERE tenant_id = $1`))[0] ?? [],
       profiles: await rows('SELECT id, allowed, concurrent, daily_calls, daily_minutes, monthly_calls, monthly_minutes FROM outbound_profiles WHERE tenant_id = $1 ORDER BY id COLLATE "C"'),
       users: await rows('SELECT user_id, profile_id FROM outbound_users WHERE tenant_id = $1 ORDER BY user_id COLLATE "C"'),
-      fraud: await rows(`SELECT ruleid, profileid, prefix, ${FRAUD_THRESHOLD_COLUMNS.join(', ')} FROM fraud_detection WHERE profileid = $1 ORDER BY ruleid`, [fraudProfile])
+      fraud: await fraudRows(q, fraudProfile)
     }
   }
 
@@ -693,11 +699,24 @@ export class OutboundTables {
       await q.query('BEGIN')
       // Under a lock two writers cannot hold at once: two tenants writing their first policy never draw one profile.
       await q.query('LOCK TABLE outbound_settings IN SHARE ROW EXCLUSIVE MODE')
-      const fraudProfile = await this.fraudProfile(q)
+      // The default thresholds are FRAUD_PROFILE's, shared; other ones go to a profile of the tenant's own, kept while
+      // it has them, drawn after every tenant's the first time.
+      const defaults = projectOutbound({}, [], []).fraud
+      const mine = toNumber((await valuesOf(q, 'SELECT fraud_profile FROM outbound_settings WHERE tenant_id = $1', [this.tenantId]))[0]?.[0])
+      const own = !sameRows(projectOutbound(policy, profiles, assignments).fraud, defaults)
+      const fraudProfile = !own
+        ? FRAUD_PROFILE
+        : mine !== undefined && mine !== FRAUD_PROFILE
+          ? mine
+          : (toNumber((await valuesOf(q, 'SELECT max(fraud_profile) FROM outbound_settings', []))[0]?.[0]) ?? FRAUD_PROFILE) + 1
       const wanted = projectOutbound(policy, profiles, assignments, fraudProfile)
       const now = await this.current(q, fraudProfile)
-      const changed = { fraud: !sameRows(now.fraud, wanted.fraud) }
-      if (!changed.fraud && sameRows(now.settings, wanted.settings) && sameRows(now.profiles, wanted.profiles) && sameRows(now.users, wanted.users)) {
+      // A tenant wrote its thresholds in FRAUD_PROFILE before ADR 0036 (one tenant per database): the defaults come back.
+      const resetShared = !sameRows(fraudProfile === FRAUD_PROFILE ? now.fraud : await fraudRows(q, FRAUD_PROFILE), defaults)
+      const left = mine !== undefined && mine !== FRAUD_PROFILE && mine !== fraudProfile
+      const rewrite = fraudProfile !== FRAUD_PROFILE && !sameRows(now.fraud, wanted.fraud)
+      const changed = { fraud: resetShared || left || rewrite }
+      if (!changed.fraud && mine === fraudProfile && sameRows(now.settings, wanted.settings) && sameRows(now.profiles, wanted.profiles) && sameRows(now.users, wanted.users)) {
         await q.query('COMMIT')
         return changed
       }
@@ -710,14 +729,9 @@ export class OutboundTables {
       for (const r of wanted.profiles) await q.query('INSERT INTO outbound_profiles (tenant_id, id, allowed, concurrent, daily_calls, daily_minutes, monthly_calls, monthly_minutes) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)', [this.tenantId, ...r])
       if (wanted.users.length)
         await q.query('INSERT INTO outbound_users (tenant_id, user_id, profile_id) SELECT $1, u, p FROM unnest($2::text[], $3::text[]) AS w(u, p)', [this.tenantId, wanted.users.map(r => r[0]), wanted.users.map(r => r[1])])
-      if (changed.fraud) {
-        await q.query('DELETE FROM fraud_detection WHERE profileid = $1', [fraudProfile])
-        for (const r of wanted.fraud)
-          await q.query(
-            `INSERT INTO fraud_detection (ruleid, profileid, prefix, ${FRAUD_THRESHOLD_COLUMNS.join(', ')}) VALUES (${r.map((_, i) => `$${i + 1}`).join(', ')})`,
-            r
-          )
-      }
+      if (resetShared) await writeFraud(q, FRAUD_PROFILE, defaults)
+      if (left) await writeFraud(q, mine, [])
+      if (rewrite) await writeFraud(q, fraudProfile, wanted.fraud)
       await q.query('COMMIT')
       return changed
     } catch (err) {
@@ -726,21 +740,5 @@ export class OutboundTables {
     } finally {
       client?.release()
     }
-  }
-
-  /**
-   * The tenant's profile of `fraud_detection`: its own, else the next after every tenant's. A tenant that wrote its
-   * thresholds in FRAUD_PROFILE before ADR 0036 (one tenant per database) gets one of its own too, and FRAUD_PROFILE
-   * its default thresholds back.
-   */
-  private async fraudProfile(q: Queryable): Promise<number> {
-    const one = async (text: string, values: unknown[]) => toNumber(Object.values((((await q.query(text, values)) as { rows?: Record<string, unknown>[] } | undefined)?.rows ?? [])[0] ?? {})[0])
-    const mine = await one('SELECT fraud_profile FROM outbound_settings WHERE tenant_id = $1', [this.tenantId])
-    if (mine !== undefined && mine !== FRAUD_PROFILE) return mine
-    if (mine === FRAUD_PROFILE) {
-      await q.query('DELETE FROM fraud_detection WHERE profileid = $1', [FRAUD_PROFILE])
-      for (const r of projectOutbound({}, [], []).fraud) await q.query(`INSERT INTO fraud_detection (ruleid, profileid, prefix, ${FRAUD_THRESHOLD_COLUMNS.join(', ')}) VALUES (${r.map((_, i) => `$${i + 1}`).join(', ')})`, r)
-    }
-    return ((await one('SELECT max(fraud_profile) FROM outbound_settings', [])) ?? FRAUD_PROFILE) + 1
   }
 }
