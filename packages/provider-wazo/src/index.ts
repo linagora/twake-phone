@@ -112,6 +112,11 @@ export interface WazoConfig {
   logger?: WazoLogger
   /** The provider's id (the Gateway names the tenant with it). Default: wazo. */
   id?: string
+  /**
+   * The Wazo tenant (uuid or slug) the mailboxes live in, sent as `Wazo-Tenant` to confd and calld (ADR 0036: one Wazo
+   * platform, one tenant per organisation). Absent: the account's own tenant, as before. Never sent to wazo-auth's token.
+   */
+  wazoTenant?: string
 }
 
 /** The number of a flow: digits, as OpenSIPS reads them. */
@@ -540,7 +545,7 @@ export class WazoVoicemail implements VoicemailProvider {
     for (let attempt = 0; ; attempt++) {
       const token = await this.tokenBefore(deadline)
       guard?.()
-      const res = await this.send(url, { method, headers: { 'x-auth-token': token, accept, ...(body !== undefined ? { 'content-type': 'application/json' } : {}) }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) }, bodyMs, deadline)
+      const res = await this.send(url, { method, headers: { 'x-auth-token': token, accept, ...(this.config.wazoTenant ? { 'wazo-tenant': this.config.wazoTenant } : {}), ...(body !== undefined ? { 'content-type': 'application/json' } : {}) }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) }, bodyMs, deadline)
       if (res.status === 401 && attempt === 0) {
         drop(res.body)
         this.token = undefined

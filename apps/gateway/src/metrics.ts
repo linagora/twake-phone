@@ -50,11 +50,13 @@ export const createMetrics = () => {
     providerError: () => providerErrors.inc(),
     call: (id: string, ended: boolean) => void (ended ? active.delete(id) : active.add(id)),
     /** The store, each of its methods timed, and counted when it rejects. */
-    store: (store: Store): Store =>
+    store: <S extends Store>(store: S): S =>
       new Proxy(store, {
         get(target, name, receiver) {
           const value: unknown = Reflect.get(target, name, receiver)
           if (typeof value !== 'function') return value
+          // runExclusive holds its lock for a whole periodic job: its time and the job's failures are not queries.
+          if (name === 'runExclusive') return (value as (...a: unknown[]) => unknown).bind(target)
           return (...args: unknown[]): unknown => {
             const start = process.hrtime.bigint()
             const result: unknown = (value as (...a: unknown[]) => unknown).apply(target, args)
