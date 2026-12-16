@@ -106,6 +106,11 @@ export class VoicemailLeases {
     await this.options.store.takeWebhookLease(this.role(tenantId), this.options.holder, 0).catch(() => undefined)
   }
 
+  /** Once the renewal under way, if any, is over (whatever its outcome). */
+  async settled() {
+    await this.renewal?.catch(() => undefined)
+  }
+
   /** Takes or renews the leases (one renewal at a time), reading the store's clock again. */
   renew(): Promise<void> {
     this.renewal ??= this.renewAll().finally(() => (this.renewal = undefined))

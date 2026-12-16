@@ -53,10 +53,11 @@ export class EventBus {
   }
 
   broadcast(tenantId: TenantId, event: TelephonyEvent) {
-    this.deliverTenant(tenantId, event)
+    this.broadcastHere(tenantId, event)
   }
 
-  protected deliverTenant(tenantId: TenantId, event: TelephonyEvent) {
+  /** To the screens of this process only. */
+  broadcastHere(tenantId: TenantId, event: TelephonyEvent) {
     this.tenantListeners.get(tenantId)?.forEach(l => l(event))
   }
 }
@@ -101,11 +102,6 @@ export class PgEventBus extends EventBus {
     private readonly log: (message: string, err?: unknown) => void = (message, err) => console.error(`event bus: ${message}`, err ?? '')
   ) {
     super()
-  }
-
-  /** Whether what is published here reaches the other replicas now. */
-  get connected() {
-    return this.client !== null
   }
 
   async start() {
@@ -234,7 +230,7 @@ export class PgEventBus extends EventBus {
   private handle(m: Message & { o: string }) {
     if (m.o === this.id) return
     if (m.t === 'user') this.publishHere(m.tenant, m.user, m.event)
-    else if (m.t === 'tenant') this.deliverTenant(m.tenant, m.event)
+    else if (m.t === 'tenant') this.broadcastHere(m.tenant, m.event)
     else if (m.t === 'here') this.remote.set(m.o, { keys: new Set(m.keys), until: Date.now() + PRESENCE_TTL_MS })
     else if (m.t === 'hello') this.announce()
     else this.remote.delete(m.o)

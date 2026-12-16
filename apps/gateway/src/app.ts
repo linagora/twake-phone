@@ -705,6 +705,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       // across lines, to follow it), the rest in the store, for the administrators.
       const { kind, param, scope, value, threshold } = alert
       app.log.warn({ tenantId, alert: { kind, param, scope, value, threshold, ...(alert.extension && pseudonym ? { ext: pseudonym(tenantId, alert.extension) } : {}) } }, `telephony alert: ${kind} ${param}`)
+      if (!(await leads(tenantId))) return
       await within(store.addAlert({ tenantId, at: event.timestamp, alert }), historyWriteMs, 'alert write').catch(err => app.log.error({ err, tenantId }, 'could not record the alert'))
       return
     }
@@ -750,7 +751,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
     if (event.type === 'call.taken') {
       wokenOver(tenantId, userId, event.payload.call.id, { reason: 'taken', by: event.payload.by })
       // Their phone rang for it: the subscribers' call.ringing ends, answered elsewhere.
-      for (const e of webhookEventsFor(tenantId, userId, extension, event)) void publish(tenantId, e)
+      if (await leads(tenantId)) for (const e of webhookEventsFor(tenantId, userId, extension, event)) void publish(tenantId, e)
       return
     }
     // The call no longer waits for this person: answered (on one of their browsers), or over. Nobody answered: the
@@ -762,20 +763,21 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
     if (event.type === 'presence.changed') {
       const mapped: TelephonyEvent = { ...event, payload: { ...event.payload, userId, extension } }
       presencesOf(tenantId).set(extension, { userId, presence: event.payload.presence })
-      bus.broadcast(tenantId, mapped)
+      bus.broadcastHere(tenantId, mapped)
       // Each Gateway hears it: told once, when the status changed (never for a new message alone), by the one that
       // holds the lease of the changes of state.
       publishPresence(tenantId, userId, extension, event.payload.presence.status)
       return
     }
     trackOwner(tenantId, userId, event)
+    const once = await leads(tenantId)
     // Recorded before it is told: the app reloads its history when it hears that a call ended. A database that
     // hangs holds the tenant's events for a few seconds at most, not for good.
-    const entry = historyEntryFor(tenantId, userId, event)
+    const entry = once ? historyEntryFor(tenantId, userId, event) : undefined
     if (entry) await within(store.addHistory(entry), historyWriteMs, 'history write').catch(err => app.log.error({ err, callId: entry.callId }, 'could not record call history'))
-    bus.publish(tenantId, userId, event)
+    bus.publishHere(tenantId, userId, event)
     // The subscribers (step 10a): what rang, was answered, ended or was missed for this person.
-    for (const e of webhookEventsFor(tenantId, userId, extension, event)) void publish(tenantId, e)
+    if (once) for (const e of webhookEventsFor(tenantId, userId, extension, event)) void publish(tenantId, e)
   }
   // One change at a time per tenant to what its provider keeps for each person (presences, forwards): a restore
   // hands the store's state whole, and a choice written while it runs would be undone by it. The others wait, for
@@ -1500,7 +1502,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
     }
   }
   const sendPush = async (tenantId: string, userId: string, message: PushMessage, ttlSec: number) => {
-    if (!push) return
+    if (!push || !(await leads(tenantId))) return
     const { gone } = await push.notify(tenantId, userId, message, ttlSec)
     forgetGone(gone)
   }
@@ -1571,8 +1573,6 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
     listened.add(tenantId)
     void (async () => {
       for await (const { extension, event } of provider.subscribe()) {
-        // The lease lost (another Gateway listens now): this one stops, and never tells an event twice.
-        if (providerLeases && !providerLeases.mayWrite(tenantId)) break
         try {
           await deliver(tenantId, extension, event)
         } catch (err) {
@@ -1583,24 +1583,28 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       .catch(err => app.log.error({ err }, 'provider event stream failed'))
       .finally(() => listened.delete(tenantId))
   }
-  // With a bus shared by replicas, one Gateway listens to each provider (ADR 0011): the holder of its lease, which
-  // publishes on the bus for all of them. Only a Gateway whose bus reaches the others takes it.
-  const sharedBus = bus instanceof PgEventBus ? bus : undefined
-  const providerLeases = sharedBus
-    ? new VoicemailLeases({
-        store,
-        holder: voicemailHolder,
-        ...(options.providerLeaseMs !== undefined ? { ms: options.providerLeaseMs } : {}),
-        role: tenantId => `provider:${tenantId}`,
-        label: 'provider events',
-        tenants: () => [...started.keys()].map(tenantId => [tenantId, sharedBus.connected ? 1 : undefined] as const),
-        onLead: tenantId => {
-          const provider = started.get(tenantId)
-          if (provider) listenTo(tenantId, provider)
-        },
-        logger: app.log
-      })
-    : undefined
+  // Every Gateway listens to its tenants' providers and tells its own screens, keeping its own state (the calls, the
+  // presences, the browsers woken; ADR 0011). With replicas (a shared bus), what must happen once for an event (the
+  // Web Push, the writes, the webhooks, the alerts) is done by the holder of the lease of the provider only.
+  const providerLeases =
+    bus instanceof PgEventBus
+      ? new VoicemailLeases({
+          store,
+          holder: voicemailHolder,
+          ...(options.providerLeaseMs !== undefined ? { ms: options.providerLeaseMs } : {}),
+          role: tenantId => `provider:${tenantId}`,
+          label: 'provider events',
+          tenants: () => [...started.keys()].map(tenantId => [tenantId, 1] as const),
+          onLead: () => undefined,
+          logger: app.log
+        })
+      : undefined
+  /** Whether this Gateway does what must happen once for an event of the provider of `tenantId` (its first lease asked, awaited). */
+  const leads = async (tenantId: string) => {
+    if (!providerLeases) return true
+    await providerLeases.settled()
+    return providerLeases.mayWrite(tenantId)
+  }
   providerLeases?.start()
   registry.onCreate = (tenantId, provider) => {
     started.set(tenantId, provider)
@@ -1611,8 +1615,8 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
     if (options.voicemail?.(tenantId)) void voicemailLeases.renew()
     void restoreTrunks(tenantId, provider)
     void restoreOutbound(tenantId, provider)
-    if (providerLeases) void providerLeases.renew()
-    else listenTo(tenantId, provider)
+    void providerLeases?.renew()
+    listenTo(tenantId, provider)
   }
   // The alerts past their retention go every hour (and once at start), whoever they belong to (step 6b). With them,
   // what erasures and changes of hands keep past OPERATOR_KEPT_MS, with an operator or not (third review 10b, n°3).
