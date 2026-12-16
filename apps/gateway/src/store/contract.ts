@@ -22,6 +22,26 @@ export const storeContract = (name: string, make: () => Promise<Store>) =>
       await s.close()
     })
 
+    it('keeps the operator and voicemail configuration per tenant and per kind, replaced on upsert, deleted one at a time', async () => {
+      const s = await make()
+      const record = (tenantId: string, kind: 'operator' | 'voicemail', mark: string) => ({ tenantId, kind, type: kind === 'operator' ? 'ovh' : 'wazo', config: { mark }, secretsEnc: `enc-${mark}` })
+      expect(await s.getTenantIntegration('A', 'operator')).toBeUndefined()
+      await s.upsertTenantIntegration(record('A', 'operator', 'a1'))
+      await s.upsertTenantIntegration(record('A', 'voicemail', 'a-vm'))
+      await s.upsertTenantIntegration(record('B', 'operator', 'b1'))
+      expect(await s.getTenantIntegration('A', 'operator')).toEqual(record('A', 'operator', 'a1'))
+      expect(await s.getTenantIntegration('B', 'voicemail')).toBeUndefined()
+      await s.upsertTenantIntegration(record('A', 'operator', 'a2'))
+      expect(await s.getTenantIntegration('A', 'operator')).toEqual(record('A', 'operator', 'a2'))
+      expect((await s.listTenantIntegrations('operator')).map(i => `${i.tenantId}:${(i.config as { mark: string }).mark}`).sort()).toEqual(['A:a2', 'B:b1'])
+      expect((await s.listTenantIntegrations('voicemail')).map(i => i.tenantId)).toEqual(['A'])
+      await s.deleteTenantIntegration('A', 'operator')
+      expect(await s.getTenantIntegration('A', 'operator')).toBeUndefined()
+      expect(await s.getTenantIntegration('A', 'voicemail')).toEqual(record('A', 'voicemail', 'a-vm'))
+      expect(await s.getTenantIntegration('B', 'operator')).toEqual(record('B', 'operator', 'b1'))
+      await s.close()
+    })
+
     it('maps users and extensions inside a tenant only', async () => {
       const s = await make()
       await s.upsertMapping({ tenantId: 'A', userId: 'alice', extension: '101' })
