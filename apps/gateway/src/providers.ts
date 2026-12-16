@@ -117,6 +117,7 @@ export const storedOpensipsFactory = ({ store, key, env = process.env, provision
       return new OpensipsProvider({
         websocketUrl: config.websocketUrl,
         domain: config.domain,
+        tenantId,
         ...(config.iceServers ? { iceServers: config.iceServers } : {}),
         sipSecretFor: async extension => {
           const mapping = await store.getMappingByExtension(tenantId, extension)

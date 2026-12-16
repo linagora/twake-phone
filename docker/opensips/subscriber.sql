@@ -30,6 +30,18 @@
 -- dialog (answered calls only: one ringing at the crash is lost): the reservations of any other call are released
 -- (n°4); the emergency calls restored (dialog profile trunk_emergency), never asked whether their phone is still
 -- there, end within p_emergency_sec at most (n°10); what CDRs could not count is counted.
+-- A database from before ADR 0036 counted one tenant's use: its rows are that tenant's (the only one with settings),
+-- else nobody's ('').
+-- The seconds of a call answered p_secs before p_end: per day and month of Europe/Paris they were spent in (a call
+-- across midnight counts in both days), the call itself on the day it was answered (the day that takes what rounding
+-- left, so that the seconds add up).
+-- What CDRs could not count when they were written (a lock held then), counted now: their reservations released,
+-- their seconds added. Never waits more than TRIGGER_LOCK_TIMEOUT; what it cannot do waits for the next time. How
+-- many it counted.
+-- Before OpenSIPS starts again (docker/opensips/entrypoint.sh: no call yet). The calls it restores are the rows of
+-- dialog (answered calls only: one ringing at the crash is lost): the reservations of any other call are released
+-- (n°4); the emergency calls restored (dialog profile trunk_emergency), never asked whether their phone is still
+-- there, end within p_emergency_sec at most (n°10); what CDRs could not count is counted.
 
 CREATE TABLE IF NOT EXISTS version (
     table_name VARCHAR(32) NOT NULL,

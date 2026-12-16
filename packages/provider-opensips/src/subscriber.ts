@@ -405,7 +405,11 @@ export class SubscriberProvisioner implements SecretProvisioner {
    * it would take that tenant's accounts and calls.
    */
   async claimDomain(tenantId: string) {
-    const domain = this.domain.toLowerCase()
+    // What opensips.cfg.tpl takes (route[tenant]): it refuses any other tenant, and reads the accounts in the
+    // lowercase domain its sip_domains gives.
+    if (!/^[A-Za-z0-9._:-]{1,128}$/.test(tenantId)) throw new Error(`tenant ${tenantId}: OpenSIPS takes letters, digits and . _ : - only (128 at most)`)
+    if (this.domain !== this.domain.toLowerCase()) throw new Error(`SIP domain ${this.domain}: write it in lowercase, as OpenSIPS reads its accounts`)
+    const domain = this.domain
     const res = (await this.pool.query(
       `INSERT INTO sip_domains (domain, tenant_id) VALUES ($1, $2)
        ON CONFLICT (domain) DO UPDATE SET updated_at = now() WHERE sip_domains.tenant_id = EXCLUDED.tenant_id`,

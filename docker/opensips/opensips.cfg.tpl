@@ -130,7 +130,8 @@ loadmodule "auth_db.so"
 modparam("auth_db", "db_url", "${OPENSIPS_DB_URL}")
 modparam("auth_db", "calculate_ha1", 0)
 modparam("auth_db", "password_column", "ha1")
-modparam("auth_db", "use_domain", 0)
+# Several organisations, each on its SIP domain (ADR 0036): extension 101 of two domains are two accounts.
+modparam("auth_db", "use_domain", 1)
 # Only the hash is read: no extra column (rpid and the like) is loaded into AVPs.
 modparam("auth_db", "load_credentials", "")
 # LiveKit SIP's credentials (step 8, route[meet_source]): one account, outside `subscriber` (no phone may register or
@@ -142,6 +143,8 @@ modparam("auth", "password_spec", "$var(meet_ha1)")
 loadmodule "usrloc.so"
 modparam("usrloc", "nat_bflag", "NAT")
 modparam("usrloc", "working_mode_preset", "single-instance-no-db")
+# And two locations: an address of record is the extension at its domain (ADR 0036).
+modparam("usrloc", "use_domain", 1)
 loadmodule "registrar.so"
 modparam("registrar", "received_avp", "$avp(received)")
 modparam("registrar", "tcp_persistent_flag", "TCP_PERSISTENT")
@@ -189,11 +192,11 @@ modparam("dialog", "default_timeout", 14400)
 # services hang up themselves. Nothing else ends a call: not the app's own connection to the Gateway. Past
 # TRUNK_MAX_CALL_SEC, a call with the operator ends too (create_dialog("B")), an emergency call excepted.
 modparam("dialog", "options_ping_interval", ${CALL_PING_SEC})
-# The calls to the public network in progress (step 6b, route[outbound_count]): per caller's extension, and all of them
-# (one organisation per OpenSIPS). An emergency call is in neither, but in trunk_emergency: how a restart knows it.
+# The calls to the public network in progress (step 6b, counted before route[outbound_query]): per caller
+# (`<extension>@<tenant>`), and per organisation (its tenant, ADR 0036). An emergency call is in neither, but in trunk_emergency: how a restart knows it.
 # The calls to the access number of Meet's rooms in progress (step 8, route[meet_call]): per caller, and all of them.
-modparam("dialog", "profiles_with_value", "trunk_caller;meet_caller;vm_caller;flow_caller")
-modparam("dialog", "profiles_no_value", "trunk_out;trunk_emergency;meet_all;vm_all;vm_hidden;flow_all")
+modparam("dialog", "profiles_with_value", "trunk_caller;trunk_out;meet_caller;vm_caller;flow_caller")
+modparam("dialog", "profiles_no_value", "trunk_emergency;meet_all;vm_all;vm_hidden;flow_all")
 loadmodule "rtpengine.so"
 modparam("rtpengine", "rtpengine_sock", "${RTPENGINE_SOCK}")
 
@@ -285,8 +288,8 @@ loadmodule "event_routing.so"
 #### `caller`, not their phone.
 loadmodule "acc.so"
 modparam("acc", "db_url", "${OPENSIPS_DB_URL}")
-modparam("acc", "extra_fields", "db: caller; callee; dialled; external; via")
-modparam("acc", "extra_fields", "evi: caller; callee; dialled")
+modparam("acc", "extra_fields", "db: caller; callee; dialled; external; via; tenant_id")
+modparam("acc", "extra_fields", "evi: caller; callee; dialled; tenant_id")
 
 #### Trunks (step 6, ADR 0016): the Gateway writes the operator's servers (`dispatcher`), the registrations
 #### (`registrant`), our `trunks` and `dids` (read at each external call through sqlops) and the numbering plan
@@ -304,6 +307,9 @@ modparam("dispatcher", "ds_ping_from", "sip:keepalive@${SIP_DOMAIN}")
 modparam("dispatcher", "ds_probing_sock", "udp:${TRUNK_LISTEN_IP}:${TRUNK_PORT}")
 modparam("dispatcher", "options_reply_codes", "401,403,404,405,407,500,501,503")
 modparam("dispatcher", "persistent_state", 0)
+# The set of the trunk server a request on the trunk socket came from (ds_is_in_list without a set): whose trunk it is
+# (route[trunk_in]).
+modparam("dispatcher", "setid_pvar", "$var(ds_set)")
 loadmodule "dialplan.so"
 modparam("dialplan", "db_url", "${OPENSIPS_DB_URL}")
 # The trunk's credentials, read with it for each outbound call (route[trunk_out]): uac_auth() answers the operator's
@@ -322,7 +328,7 @@ modparam("uac_registrant", "failure_retry_interval", 300)
 # every other one), the calls of the last minute, of the day, at the same time, in a row to the same number, and the
 # duration of each; past a warning threshold it raises E_FRD_WARNING (the Gateway keeps it for the administrators),
 # past a critical one E_FRD_CRITICAL and the call is refused (route[outbound_fraud]). Its rules, in `fraud_detection`,
-# are the Gateway's (outbound.ts), reloaded on MI fraud_reload. It matches numbers through drouting's prefix tree:
+# are the Gateway's (outbound.ts), one profile per organisation (ADR 0036), reloaded on MI fraud_reload. It matches numbers through drouting's prefix tree:
 # drouting is loaded for it alone, its tables empty, no call is ever routed by it.
 loadmodule "drouting.so"
 modparam("drouting", "db_url", "${OPENSIPS_DB_URL}")
@@ -330,13 +336,25 @@ loadmodule "fraud_detection.so"
 modparam("fraud_detection", "db_url", "${OPENSIPS_DB_URL}")
 # The default trunk as last read (timer_route[default_trunk]): what an emergency call takes when the database cannot
 # say (route[default_trunk]). None until read. With it, the direct number of each extension on that trunk, in memory
-# (cachedb_local, `dn:<extension>`): the caller's own number presented all the same (step 6b).
+# (cachedb_local, `dn:<tenant>:<extension>`): the caller's own number presented all the same (step 6b).
 modparam("cfgutils", "shvset", "dt_setid=i:0")
+# Whose it is (route[default_trunk]: another organisation's calls never take it).
+modparam("cfgutils", "shvset", "dt_tenant=s:")
 # The generation of the direct numbers last read (timer_route[default_trunk]).
 modparam("cfgutils", "shvset", "dn_gen=i:0")
 # The generation of the sites' numbers last read (timer_route[default_trunk]), apart from the direct numbers'.
 modparam("cfgutils", "shvset", "es_gen=i:0")
 loadmodule "cachedb_local.so"
+
+# Request rate (ADR 0036: one OpenSIPS for every organisation, none may flood it for the others): pike counts the
+# requests of each source address, and one past PIKE_DENSITY requests in 2 s is dropped until it slows down. The
+# phones' sockets only: the operator's servers, LiveKit SIP and Wazo's Asterisk send for everyone (their own
+# sockets, never counted). An office behind one address shares the count: 60 in 2 s is some 15 times what a
+# hundred browsers registering and calling send.
+loadmodule "pike.so"
+modparam("pike", "sampling_time_unit", 2)
+modparam("pike", "reqs_density_per_unit", ${PIKE_DENSITY})
+modparam("pike", "remove_latency", 120)
 
 #### Routing ###########################################################################################################
 
@@ -493,6 +511,10 @@ route {
 		send_reply(483, "Too Many Hops");
 		exit;
 	}
+	# Whose request this is (ADR 0036) is said anew by each request (route[tenant], route[trunk_in], a dialog's): the
+	# transaction keeps it ($avp: the async reads resume in other processes), nothing is inherited from another message.
+	$(avp(tenant)[*]) = NULL;
+	$(avp(domain)[*]) = NULL;
 
 	# The trunk socket (step 6) hears the operator only: an address of its servers, or one its trunk declares
 	# (`dispatcher`, any set, any port). From any other address, only a request in a call with the operator that is
@@ -559,6 +581,11 @@ route {
 	}
 	# wazo-lines: end
 
+	# The phones' sockets: a source past PIKE_DENSITY requests in 2 s is dropped (pike), never the operator, LiveKit SIP
+	# nor Wazo (their sockets, above).
+	if ($var(meet) == 0 && $var(wazo) == 0 && $var(wline) == 0 && !($socket_in(ip) == "${TRUNK_LISTEN_IP}" && $socket_in(port) == ${TRUNK_PORT}) && !pike_check_req())
+		exit;
+
 	# In-dialog requests (ACK, BYE, re-INVITE for hold, INFO, REFER...) follow the Record-Route.
 	if (has_totag()) {
 		if (is_method("ACK") && $var(stranger) == 0 && t_check_trans()) {
@@ -588,6 +615,11 @@ route {
 			else if (!is_method("ACK"))
 				send_reply(481, "Call/Transaction Does Not Exist");
 			exit;
+		}
+		# The organisation of the call, as its initial request said it (kept with the dialog).
+		if ($dlg_val(tenant) != NULL) {
+			$avp(tenant) = $dlg_val(tenant);
+			$avp(domain) = $dlg_val(domain);
 		}
 		# From an address the trunk does not declare: only the operator's side of one of its calls, and only what a
 		# media gateway or SBC sends in it (hang up, renegotiate the media, acknowledge).
@@ -823,8 +855,17 @@ route {
 			$avp(caller) = $fU;
 		$avp(callee) = $rU;
 		$avp(dialled) = $rU;
-		$avp(domain) = "${SIP_DOMAIN}";
+		# Wazo's lines are the stack's own organisation's (SIP_DOMAIN): one Wazo tenant still (ADR 0036, to come).
+		if (!route(tenant, "${SIP_DOMAIN}")) {
+			xlog("L_WARN", "wazo: call $ci to $rU refused, ${SIP_DOMAIN} is no organisation's domain (sip_domains)\n");
+			send_reply(404, "Domain Not Served");
+			exit;
+		}
 		$ru = "sip:" + $rU + "@" + $avp(domain);
+		# The organisation of the call, kept with its dialog (its requests later) and its CDR.
+		$dlg_val(tenant) = $avp(tenant);
+		$dlg_val(domain) = $avp(domain);
+		$acc_extra(tenant_id) = $avp(tenant);
 		$acc_extra(caller) = $avp(caller);
 		$acc_extra(callee) = $rU;
 		$acc_extra(dialled) = $rU;
@@ -862,6 +903,11 @@ route {
 	}
 
 	if (is_method("REGISTER")) {
+		# The organisation of the address registered (ADR 0036): an account of its domain, a location of its domain.
+		if (!route(tenant, $td)) {
+			send_reply(404, "Domain Not Served");
+			exit;
+		}
 		if (!www_authorize("", "subscriber")) {
 			www_challenge("", "auth");
 			exit;
@@ -885,12 +931,12 @@ route {
 		# once). The credentials of the windows are for this OpenSIPS: Wazo's are the line's (failure_route).
 		$var(wl_line) = 0;
 		if ($shv(wazo_lines_on) == 1 && $shv(wazo_lines_mute_until) <= $Ts && $tU =~ "^[0-9]{1,40}$") {
-			$var(wl_key) = "wazo:line:" + $tU;
+			$var(wl_key) = "wazo:line:" + $avp(tenant) + ":" + $tU;
 			$var(wl_has) = 0;
 			if (cache_fetch("local", "$var(wl_key)", $var(wl_has))) {
 				$var(wl_line) = $(var(wl_has){s.int});
 			} else if ($shv(wazo_lines_nodb_until) <= $Ts) {
-				if (sql_query_one("SELECT (count(*) > 0)::integer FROM wazo_lines WHERE extension = '$tU'", "$var(wl_has)")) {
+				if (sql_query_one("SELECT (count(*) > 0)::integer FROM wazo_lines WHERE extension = '$tU' AND tenant_id = '$avp(tenant)'", "$var(wl_has)")) {
 					$var(wl_line) = $(var(wl_has){s.int});
 					# Only a line is kept: a "no line" kept 60 s would hide the line the Gateway writes meanwhile.
 					if ($var(wl_line) == 1)
@@ -936,7 +982,8 @@ route {
 		exit;
 	}
 
-	if (!is_myself("$rd")) {
+	# Ours: the domain of an organisation (its tenant now, route[tenant]), or this proxy's own addresses.
+	if (!route(tenant, $rd) && !is_myself("$rd")) {
 		send_reply(403, "Relay Forbidden");
 		exit;
 	}
@@ -999,6 +1046,16 @@ route {
 		}
 	}
 	consume_credentials();
+	# The organisation of the call (ADR 0036): that of the domain called, which must be the caller's own (a phone never
+	# calls into another organisation's domain). A room's call and a click-to-call are the stack's own organisation's
+	# (SIP_DOMAIN): one Meet and one Wazo tenant serve it (per organisation: to come).
+	if ($var(meet) == 1 || $var(ctc_call) == 1)
+		route(tenant, "${SIP_DOMAIN}");
+	if ($avp(tenant) == NULL || ($var(meet) == 0 && $var(ctc_call) == 0 && $(fd{s.tolower}) != $avp(domain))) {
+		xlog("L_NOTICE", "call $ci from $fu to $ru refused: not within one organisation's domain\n");
+		send_reply(403, "Forbidden");
+		exit;
+	}
 	# Who calls is told by this script only (the From's display, route[caller_name]): no identity a phone asserts
 	# passes on. Nor that a room calls (Twake-Room), for which window (Twake-Join, step 8b) or from which conference
 	# (Twake-Conference, review 8b, n°2): this script says it of the room's calls it let through
@@ -1087,7 +1144,10 @@ route {
 	$avp(caller) = $fU;
 	$avp(callee) = $rU;
 	$avp(dialled) = $rU;
-	$avp(domain) = $rd;
+	# The organisation of the call, kept with its dialog (its requests later) and its CDR.
+	$dlg_val(tenant) = $avp(tenant);
+	$dlg_val(domain) = $avp(domain);
+	$acc_extra(tenant_id) = $avp(tenant);
 	$acc_extra(caller) = $fU;
 	# acc's `callee` is the extension the call reached (route[forward_to] moves it): the one that rang, answered or
 	# refused, as the Gateway counts it; `dialled` is what the caller dialled, as in the events.
@@ -1204,7 +1264,7 @@ route[meet_source] {
 		t_reply(403, "Not Granted");
 		exit;
 	}
-	$var(meet_query) = "UPDATE dial_out_grants g SET used_by = '" + $ft + "', used_call = '" + $ci + "', expires_at = now() + interval '10 minutes' WHERE g.token = '" + $avp(meet_grant) + "' AND g.used_by IS NULL AND g.extension = '" + $fU + "' AND g.number = '" + $rU + "' AND g.expires_at > now() AND (coalesce(g.room, '') = 'click-to-call') = " + $var(grant_ctc) + " AND EXISTS (SELECT 1 FROM subscriber s WHERE s.username = g.extension) RETURNING 1, coalesce(g.replaces, ''), coalesce(g.join_token, ''), coalesce(g.room, '')";
+	$var(meet_query) = "UPDATE dial_out_grants g SET used_by = '" + $ft + "', used_call = '" + $ci + "', expires_at = now() + interval '10 minutes' WHERE g.token = '" + $avp(meet_grant) + "' AND g.used_by IS NULL AND g.extension = '" + $fU + "' AND g.number = '" + $rU + "' AND g.expires_at > now() AND (coalesce(g.room, '') = 'click-to-call') = " + $var(grant_ctc) + " AND g.tenant_id = '" + $avp(tenant) + "' AND EXISTS (SELECT 1 FROM subscriber s WHERE s.username = g.extension AND s.domain = '" + $avp(domain) + "') RETURNING 1, coalesce(g.replaces, ''), coalesce(g.join_token, ''), coalesce(g.room, '')";
 	async(sql_query_one("$var(meet_query)", "$avp(meet_known);$avp(meet_replaces);$avp(meet_join);$avp(meet_room)"), meet_source_loaded);
 }
 
@@ -1411,6 +1471,8 @@ route[meet_alert] {
 	$avp(ev_val) = $param(2);
 	$avp(ev_attr) = "threshold";
 	$avp(ev_val) = $param(3);
+	$avp(ev_attr) = "tenant_id";
+	$avp(ev_val) = $avp(tenant);
 	raise_event("E_TWAKEPHONE_PIN", $avp(ev_attr), $avp(ev_val));
 	return(1);
 }
@@ -1473,11 +1535,11 @@ route[trunk_out] {
 	$var(site_col) = "NULL";
 	if ($avp(num_class) == "emergency") {
 		$var(presented) = "coalesce(e.number, d.number, t.default_number)";
-		$var(site_join) = " LEFT JOIN LATERAL (SELECT es.number FROM emergency_sites es JOIN emergency_site_users eu ON eu.tenant_id = es.tenant_id AND eu.site_id = es.id JOIN subscriber sb ON sb.holder = eu.user_id WHERE es.trunk_id = t.id AND sb.username = '" + $var(ext) + "' LIMIT 1) e ON true";
+		$var(site_join) = " LEFT JOIN LATERAL (SELECT es.number FROM emergency_sites es JOIN emergency_site_users eu ON eu.tenant_id = es.tenant_id AND eu.site_id = es.id JOIN subscriber sb ON sb.holder = eu.user_id AND sb.domain = '" + $avp(domain) + "' WHERE es.trunk_id = t.id AND es.tenant_id = t.tenant_id AND sb.username = '" + $var(ext) + "' LIMIT 1) e ON true";
 		$var(site_order) = "(e.number IS NULL), ";
 		$var(site_col) = "e.number";
 	}
-	$var(trunk_query) = "SELECT t.setid, t.domain, t.number_format, t.assert_identity, t.auth_username, t.auth_password, t.auth_realm, t.codec_flags, " + $var(presented) + " AS presented, t.allowed, t.countries, (SELECT CASE WHEN i.suffix_digits > 0 THEN right('" + $var(called) + "', i.suffix_digits) ELSE i.target END FROM dids i WHERE length(i.first_number) = length('" + $var(called) + "') AND '" + $var(called) + "' BETWEEN i.first_number AND i.last_number ORDER BY i.suffix_digits LIMIT 1) AS internal, " + $var(site_col) + " AS site FROM trunks t LEFT JOIN LATERAL (SELECT CASE WHEN x.suffix_digits > 0 THEN left(x.first_number, length(x.first_number) - x.suffix_digits) || '" + $var(ext) + "' ELSE x.first_number END AS number FROM dids x WHERE x.trunk_id = t.id AND ((x.suffix_digits = 0 AND x.target = '" + $var(ext) + "') OR (x.suffix_digits = length('" + $var(ext) + "') AND left(x.first_number, length(x.first_number) - x.suffix_digits) || '" + $var(ext) + "' BETWEEN x.first_number AND x.last_number)) ORDER BY x.suffix_digits, x.first_number LIMIT 1) d ON true" + $var(site_join) + " ORDER BY " + $var(site_order) + "(d.number IS NULL), t.position LIMIT 1";
+	$var(trunk_query) = "SELECT t.setid, t.domain, t.number_format, t.assert_identity, t.auth_username, t.auth_password, t.auth_realm, t.codec_flags, " + $var(presented) + " AS presented, t.allowed, t.countries, (SELECT CASE WHEN i.suffix_digits > 0 THEN right('" + $var(called) + "', i.suffix_digits) ELSE i.target END FROM dids i WHERE i.tenant_id = t.tenant_id AND length(i.first_number) = length('" + $var(called) + "') AND '" + $var(called) + "' BETWEEN i.first_number AND i.last_number ORDER BY i.suffix_digits LIMIT 1) AS internal, " + $var(site_col) + " AS site FROM trunks t LEFT JOIN LATERAL (SELECT CASE WHEN x.suffix_digits > 0 THEN left(x.first_number, length(x.first_number) - x.suffix_digits) || '" + $var(ext) + "' ELSE x.first_number END AS number FROM dids x WHERE x.trunk_id = t.id AND x.tenant_id = t.tenant_id AND ((x.suffix_digits = 0 AND x.target = '" + $var(ext) + "') OR (x.suffix_digits = length('" + $var(ext) + "') AND left(x.first_number, length(x.first_number) - x.suffix_digits) || '" + $var(ext) + "' BETWEEN x.first_number AND x.last_number)) ORDER BY x.suffix_digits, x.first_number LIMIT 1) d ON true" + $var(site_join) + " WHERE t.tenant_id = '" + $avp(tenant) + "' ORDER BY " + $var(site_order) + "(d.number IS NULL), t.position LIMIT 1";
 	$avp(trunk_query) = $var(trunk_query);
 	route(read_sent);
 	async(sql_query_one("$var(trunk_query)", "$avp(t_setid);$avp(t_domain);$avp(t_format);$avp(t_pai);$avp(t_user);$avp(t_pass);$avp(t_realm);$avp(t_codecs);$avp(t_presented);$avp(t_allowed);$avp(t_countries);$avp(t_internal);$avp(t_site)"), trunk_out_loaded);
@@ -1494,7 +1556,8 @@ route[default_trunk] {
 	$var(same) = 0;
 	if ($param(1) == "same")
 		$var(same) = 1;
-	if ($shv(dt_setid) == 0 || ($var(same) == 0 && $avp(t_setid) != NULL && $avp(t_setid) == $shv(dt_setid)))
+	# The default trunk is that of the one organisation with trunks (ADR 0036: trunks per organisation are to come).
+	if ($shv(dt_setid) == 0 || $shv(dt_tenant) != $avp(tenant) || ($var(same) == 0 && $avp(t_setid) != NULL && $avp(t_setid) == $shv(dt_setid)))
 		return(-1);
 	$(avp(t_site)[*]) = NULL;
 	$(avp(t_setid)[*]) = NULL;
@@ -1516,17 +1579,30 @@ route[default_trunk] {
 	$avp(t_codecs) = $shv(dt_codecs);
 	$avp(t_presented) = $shv(dt_number);
 	# "<number>|<generation>": one of the last read that succeeded (an extension that lost its number then is not).
-	if ($avp(caller) =~ "^[A-Za-z0-9._+-]{1,64}$" && cache_fetch("local", "dn:$avp(caller)", $var(dn)) && $(var(dn){s.select,1,|}) =~ "^[0-9]+$" && $(var(dn){s.select,1,|}{s.int}) >= $shv(dn_gen) && $(var(dn){s.select,0,|}) =~ "^\+[1-9][0-9]{6,14}$")
+	if ($avp(caller) =~ "^[A-Za-z0-9._+-]{1,64}$" && cache_fetch("local", "dn:$avp(tenant):$avp(caller)", $var(dn)) && $(var(dn){s.select,1,|}) =~ "^[0-9]+$" && $(var(dn){s.select,1,|}{s.int}) >= $shv(dn_gen) && $(var(dn){s.select,0,|}) =~ "^\+[1-9][0-9]{6,14}$")
 		$avp(t_presented) = $(var(dn){s.select,0,|});
 	# The number of the caller's site, as last read, before the direct number (step 6c, ADR 0024; a generation of its own).
-	if ($var(same) == 0 && $avp(caller) =~ "^[A-Za-z0-9._+-]{1,64}$" && cache_fetch("local", "es:$avp(caller)", $var(es)) && $(var(es){s.select,1,|}) =~ "^[0-9]+$" && $(var(es){s.select,1,|}{s.int}) >= $shv(es_gen) && $(var(es){s.select,2,|}{s.int}) == $shv(dt_setid) && $(var(es){s.select,0,|}) =~ "^\+[1-9][0-9]{6,14}$") {
+	if ($var(same) == 0 && $avp(caller) =~ "^[A-Za-z0-9._+-]{1,64}$" && cache_fetch("local", "es:$avp(tenant):$avp(caller)", $var(es)) && $(var(es){s.select,1,|}) =~ "^[0-9]+$" && $(var(es){s.select,1,|}{s.int}) >= $shv(es_gen) && $(var(es){s.select,2,|}{s.int}) == $shv(dt_setid) && $(var(es){s.select,0,|}) =~ "^\+[1-9][0-9]{6,14}$") {
 		$avp(t_presented) = $(var(es){s.select,0,|});
 		$avp(t_site) = $avp(t_presented);
 	}
 	return(1);
 }
 timer_route[default_trunk, 15] {
-	if (sql_query_one("SELECT setid, domain, number_format, assert_identity, auth_username, auth_password, auth_realm, codec_flags, default_number FROM trunks ORDER BY position LIMIT 1", "$var(d_setid);$var(d_domain);$var(d_format);$var(d_pai);$var(d_user);$var(d_pass);$var(d_realm);$var(d_codecs);$var(d_number)")) {
+	# Whose trunks: the organisation the Gateway names in `dispatcher` (one per database still, ADR 0036), and its domain.
+	$var(tenant) = "";
+	$var(t_domain) = "";
+	if (!sql_query_one("SELECT substr(d.attrs, 8), sd.domain FROM dispatcher d JOIN sip_domains sd ON sd.tenant_id = substr(d.attrs, 8) WHERE d.attrs LIKE 'tenant=%' ORDER BY d.setid LIMIT 1", "$var(tenant);$var(t_domain)")) {
+		if ($rc == -2)
+			$shv(dt_setid) = 0;
+		return;
+	}
+	if (!($var(tenant) =~ "^[A-Za-z0-9._:-]{1,128}$") || !($var(t_domain) =~ "^[A-Za-z0-9.-]{1,253}$")) {
+		$shv(dt_setid) = 0;
+		return;
+	}
+	if (sql_query_one("SELECT setid, domain, number_format, assert_identity, auth_username, auth_password, auth_realm, codec_flags, default_number FROM trunks WHERE tenant_id = '$var(tenant)' ORDER BY position LIMIT 1", "$var(d_setid);$var(d_domain);$var(d_format);$var(d_pai);$var(d_user);$var(d_pass);$var(d_realm);$var(d_codecs);$var(d_number)")) {
+		$shv(dt_tenant) = $var(tenant);
 		$shv(dt_domain) = $var(d_domain);
 		$shv(dt_format) = $var(d_format);
 		$shv(dt_pai) = $var(d_pai);
@@ -1542,13 +1618,13 @@ timer_route[default_trunk, 15] {
 		# from it keeps an older one, never read again (route[default_trunk]).
 		$(avp(dn_ext)[*]) = NULL;
 		$(avp(dn_num)[*]) = NULL;
-		sql_query("SELECT s.username, d.number FROM subscriber s CROSS JOIN LATERAL (SELECT CASE WHEN x.suffix_digits > 0 THEN left(x.first_number, length(x.first_number) - x.suffix_digits) || s.username ELSE x.first_number END AS number FROM dids x WHERE x.trunk_id = (SELECT id FROM trunks ORDER BY position LIMIT 1) AND ((x.suffix_digits = 0 AND x.target = s.username) OR (x.suffix_digits = length(s.username) AND left(x.first_number, length(x.first_number) - x.suffix_digits) || s.username BETWEEN x.first_number AND x.last_number)) ORDER BY x.suffix_digits, x.first_number LIMIT 1) d LIMIT 5000", "$avp(dn_ext);$avp(dn_num)");
+		sql_query("SELECT s.username, d.number FROM subscriber s CROSS JOIN LATERAL (SELECT CASE WHEN x.suffix_digits > 0 THEN left(x.first_number, length(x.first_number) - x.suffix_digits) || s.username ELSE x.first_number END AS number FROM dids x WHERE x.tenant_id = '$var(tenant)' AND x.trunk_id = (SELECT id FROM trunks WHERE tenant_id = '$var(tenant)' ORDER BY position LIMIT 1) AND ((x.suffix_digits = 0 AND x.target = s.username) OR (x.suffix_digits = length(s.username) AND left(x.first_number, length(x.first_number) - x.suffix_digits) || s.username BETWEEN x.first_number AND x.last_number)) ORDER BY x.suffix_digits, x.first_number LIMIT 1) d WHERE s.domain = '$var(t_domain)' LIMIT 5000", "$avp(dn_ext);$avp(dn_num)");
 		# Read: some rows (1) or none (-2, every number lost); a failure (-1) leaves what is kept and its generation.
 		if ($rc == 1 || $rc == -2) {
 			$var(dn_next) = $shv(dn_gen) + 1;
 			$var(i) = 0;
 			while ($(avp(dn_ext)[$var(i)]) != NULL) {
-				$var(dn_key) = "dn:" + $(avp(dn_ext)[$var(i)]);
+				$var(dn_key) = "dn:" + $var(tenant) + ":" + $(avp(dn_ext)[$var(i)]);
 				# The number first: a string, to which "+" adds the generation as text (an integer first would add).
 				$var(dn_val) = $(avp(dn_num)[$var(i)]) + "|" + $var(dn_next);
 				cache_store("local", "$var(dn_key)", "$var(dn_val)", 0);
@@ -1560,12 +1636,12 @@ timer_route[default_trunk, 15] {
 		# own generation: no direct number at all, or a failed read of either, changes nothing of the other.
 		$(avp(es_ext)[*]) = NULL;
 		$(avp(es_num)[*]) = NULL;
-		sql_query("SELECT sb.username, es.number FROM emergency_sites es JOIN emergency_site_users eu ON eu.tenant_id = es.tenant_id AND eu.site_id = es.id JOIN subscriber sb ON sb.holder = eu.user_id WHERE es.trunk_id = (SELECT id FROM trunks ORDER BY position LIMIT 1) LIMIT 5000", "$avp(es_ext);$avp(es_num)");
+		sql_query("SELECT sb.username, es.number FROM emergency_sites es JOIN emergency_site_users eu ON eu.tenant_id = es.tenant_id AND eu.site_id = es.id JOIN subscriber sb ON sb.holder = eu.user_id AND sb.domain = '$var(t_domain)' WHERE es.tenant_id = '$var(tenant)' AND es.trunk_id = (SELECT id FROM trunks WHERE tenant_id = '$var(tenant)' ORDER BY position LIMIT 1) LIMIT 5000", "$avp(es_ext);$avp(es_num)");
 		if ($rc == 1 || $rc == -2) {
 			$var(es_next) = $shv(es_gen) + 1;
 			$var(i) = 0;
 			while ($(avp(es_ext)[$var(i)]) != NULL) {
-				$var(es_key) = "es:" + $(avp(es_ext)[$var(i)]);
+				$var(es_key) = "es:" + $var(tenant) + ":" + $(avp(es_ext)[$var(i)]);
 				$var(es_val) = $(avp(es_num)[$var(i)]) + "|" + $var(es_next) + "|" + $var(d_setid);
 				cache_store("local", "$var(es_key)", "$var(es_val)", 0);
 				$var(i) = $var(i) + 1;
@@ -1686,10 +1762,17 @@ route[trunk_out_loaded] {
 			t_reply(403, "Destination Not Allowed");
 			exit;
 		}
-		# Step 6b (ADR 0017): the volume thresholds (in memory), the calls in progress counted, then the caller's
-		# rights and the caps, read in a query of their own (route[outbound_loaded] goes on).
-		route(outbound_fraud);
-		route(outbound_count);
+		# Step 6b (ADR 0017): the calls in progress counted, then the caller's rights and the caps, read in a query of
+		# their own, then the volume thresholds of the caller's organisation (route[outbound_loaded] goes on).
+		# The calls to the public network in progress, this one counted: the caller's (extension at its organisation)
+		# and its organisation's (ADR 0036).
+		get_static_lock("outbound_count");
+		$var(o_who) = $avp(caller) + "@" + $avp(tenant);
+		set_dlg_profile("trunk_caller", "$var(o_who)");
+		set_dlg_profile("trunk_out", "$avp(tenant)");
+		get_profile_size("trunk_caller", "$var(o_who)", $var(u_active));
+		get_profile_size("trunk_out", "$avp(tenant)", $var(t_active));
+		release_static_lock("outbound_count");
 		route(outbound_query);
 		exit;
 	}
@@ -1775,18 +1858,6 @@ route[trunk_out_send] {
 	exit;
 }
 
-# The calls to the public network in progress (step 6b, ADR 0017), this one counted in: the caller's (dialog profile
-# trunk_caller) and everyone's (trunk_out), under a lock, so that of two calls at once one counts the other (never both
-# refused, never both let through by a cap of one). Never an emergency call.
-route[outbound_count] {
-	get_static_lock("outbound_count");
-	set_dlg_profile("trunk_caller", "$avp(caller)");
-	set_dlg_profile("trunk_out");
-	get_profile_size("trunk_caller", "$avp(caller)", $var(u_active));
-	get_profile_size("trunk_out", , $var(t_active));
-	release_static_lock("outbound_count");
-}
-
 # The caller's rights and the caps (twake_outbound() of outbound.ts): the class of the number in their profile, the
 # calls at the same time, the answered calls and minutes of the day and month (`outbound_usage`, kept as the CDRs are
 # written: no CDR is read here), and how long the call may last, its share of the minutes left reserved for it. On
@@ -1803,12 +1874,13 @@ route[outbound_query] {
 	if ($avp(callee) =~ "^\+[0-9]{2,15}$")
 		$var(o_number) = $(avp(callee){s.substr,1,0});
 	$var(o_key) = $(ci{s.md5});
-	$var(outbound_query) = "SELECT verdict, reason, reason_scope, max_sec FROM twake_outbound('" + $var(o_ext) + "', '" + $var(o_class) + "', '" + $var(o_number) + "', " + $var(u_active) + ", " + $var(t_active) + ", '" + $var(o_key) + "', ${TRUNK_MAX_CALL_SEC}, ${TRUNK_MIN_CALL_SEC})";
+	$var(outbound_query) = "SELECT verdict, reason, reason_scope, max_sec, fraud_profile FROM twake_outbound('" + $avp(tenant) + "', '" + $var(o_ext) + "', '" + $var(o_class) + "', '" + $var(o_number) + "', " + $var(u_active) + ", " + $var(t_active) + ", '" + $var(o_key) + "', ${TRUNK_MAX_CALL_SEC}, ${TRUNK_MIN_CALL_SEC})";
 	$(avp(o_verdict)[*]) = NULL;
 	$(avp(o_reason)[*]) = NULL;
 	$(avp(o_scope)[*]) = NULL;
 	$(avp(o_max_sec)[*]) = NULL;
-	async(sql_query_one("$var(outbound_query)", "$avp(o_verdict);$avp(o_reason);$avp(o_scope);$avp(o_max_sec)"), outbound_loaded);
+	$(avp(o_fraud)[*]) = NULL;
+	async(sql_query_one("$var(outbound_query)", "$avp(o_verdict);$avp(o_reason);$avp(o_scope);$avp(o_max_sec);$avp(o_fraud)"), outbound_loaded);
 }
 
 # What twake_outbound() said: a number outside the caller's rights (route[outbound_rights]), a cap reached
@@ -1826,7 +1898,7 @@ route[outbound_loaded] {
 		# twake_outbound() may have run all the same (OpenSIPS past db_max_async_connections runs it, then drops what
 		# it said): what it reserved for this call goes, or it would count against the caller's minutes for nothing.
 		$var(o_key) = $(ci{s.md5});
-		sql_query("DELETE FROM outbound_reservations WHERE call_key = '$var(o_key)'");
+		sql_query("DELETE FROM outbound_reservations WHERE call_key = '$var(o_key)' AND tenant_id = '$avp(tenant)'");
 		append_to_reply("Twake-Call-Refused: policy-unavailable\r\n");
 		t_reply(503, "Call Rules Unavailable");
 		exit;
@@ -1840,6 +1912,7 @@ route[outbound_loaded] {
 		t_reply(503, "Call Rules Unavailable");
 		exit;
 	}
+	route(outbound_fraud);
 	route(trunk_out_send);
 }
 
@@ -1858,6 +1931,8 @@ route[outbound_rights] {
 	$avp(ev_val) = $avp(num_class);
 	$avp(ev_attr) = "callid";
 	$avp(ev_val) = $ci;
+	$avp(ev_attr) = "tenant_id";
+	$avp(ev_val) = $avp(tenant);
 	raise_event("E_TWAKEPHONE_RIGHTS", $avp(ev_attr), $avp(ev_val));
 	append_to_reply("Twake-Call-Refused: rights\r\n");
 	t_reply(403, "Destination Not Allowed");
@@ -1875,6 +1950,8 @@ route[emergency_event] {
 	$avp(ev_val) = $avp(callee);
 	$avp(ev_attr) = "callid";
 	$avp(ev_val) = $ci;
+	$avp(ev_attr) = "tenant_id";
+	$avp(ev_val) = $avp(tenant);
 	raise_event("E_TWAKEPHONE_EMERGENCY", $avp(ev_attr), $avp(ev_val));
 }
 
@@ -1894,6 +1971,8 @@ route[outbound_limit] {
 	$avp(ev_val) = $param(2);
 	$avp(ev_attr) = "callid";
 	$avp(ev_val) = $ci;
+	$avp(ev_attr) = "tenant_id";
+	$avp(ev_val) = $avp(tenant);
 	raise_event("E_TWAKEPHONE_LIMIT", $avp(ev_attr), $avp(ev_val));
 	append_to_reply("Twake-Call-Refused: limit\r\n");
 	t_reply(403, "Limit Reached");
@@ -1901,16 +1980,23 @@ route[outbound_limit] {
 }
 
 # The volume thresholds (step 6b, fraud_detection): the caller's calls to this number's rule (+33, or any other),
-# the number without its +. Past a critical threshold, refused (Twake-Call-Refused: fraud); past a warning one, the
-# call goes on. The module raises the events itself. A number that is not E.164 (116xxx, as dialled) is not counted.
+# the number without its +, in the profile of the caller's organisation (twake_outbound() says which, ADR 0036), the
+# caller named with it (`<extension>@<tenant>`: two organisations' 101 are counted apart, and the Gateway of each hears
+# of its own). Past a critical threshold, refused (Twake-Call-Refused: fraud; the minutes reserved go with the missed
+# call); past a warning one, the call goes on. The module raises the events itself. A number that is not E.164
+# (116xxx, as dialled) is not counted.
 route[outbound_fraud] {
 	if (!($avp(callee) =~ "^\+[0-9]{2,15}$"))
 		return(1);
 	$var(fraud_number) = $(avp(callee){s.substr,1,0});
-	check_fraud("$avp(caller)", "$var(fraud_number)", 1);
+	$var(fraud_profile) = 1;
+	if ($avp(o_fraud) =~ "^[0-9]{1,9}$")
+		$var(fraud_profile) = $(avp(o_fraud){s.int});
+	check_fraud("$avp(caller)@$avp(tenant)", "$var(fraud_number)", $var(fraud_profile));
 	$var(fraud_rc) = $rc;
 	if ($var(fraud_rc) == -2) {
 		xlog("L_WARN", "call $ci: $avp(caller) to $avp(callee) refused, critical volume threshold crossed\n");
+		route(account_missed);
 		append_to_reply("Twake-Call-Refused: fraud\r\n");
 		t_reply(403, "Volume Threshold Reached");
 		exit;
@@ -2134,6 +2220,41 @@ route[emergency_fallback] {
 	return(-1);
 }
 
+# The organisation (ADR 0036) of the domain $param(1): $avp(tenant) and $avp(domain) (lowercase), from `sip_domains`,
+# which the Gateway keeps (a domain is one organisation's), read through the cache (60 s; an unknown domain 10 s).
+# 1 when the domain is an organisation's, -1 otherwise (both unset then). A tenant that could not go into a query
+# (a quote) is none.
+route[tenant] {
+	$(avp(tenant)[*]) = NULL;
+	$(avp(domain)[*]) = NULL;
+	$var(t_dom) = $(param(1){s.tolower});
+	if (!($var(t_dom) =~ "^[a-z0-9.-]{1,253}$"))
+		return(-1);
+	$var(t_key) = "dom:" + $var(t_dom);
+	$var(t_id) = "";
+	if (!cache_fetch("local", "$var(t_key)", $var(t_id))) {
+		if (!sql_query_one("SELECT tenant_id FROM sip_domains WHERE domain = '$var(t_dom)'", "$avp(tenant)")) {
+			$var(t_rc) = $rc;
+			$(avp(tenant)[*]) = NULL;
+			if ($var(t_rc) == -2)
+				cache_store("local", "$var(t_key)", "-", 10);
+			else
+				xlog("L_WARN", "sip_domains not read ($var(t_rc)): the request to $var(t_dom) is refused\n");
+			return(-1);
+		}
+		$var(t_id) = $avp(tenant);
+		$(avp(tenant)[*]) = NULL;
+		if (!($var(t_id) =~ "^[A-Za-z0-9._:-]{1,128}$"))
+			$var(t_id) = "-";
+		cache_store("local", "$var(t_key)", "$var(t_id)", 60);
+	}
+	if ($var(t_id) == "-" || !($var(t_id) =~ "^[A-Za-z0-9._:-]{1,128}$"))
+		return(-1);
+	$avp(tenant) = $var(t_id);
+	$avp(domain) = $var(t_dom);
+	return(1);
+}
+
 # A request on the trunk socket, from the operator (the main route refused any other address). Its calls reach the
 # extension or group of the direct number called (`dids`), in E.164: the Request-URI's, else the To's; the To's first
 # when the Request-URI is the address a trunk registered (its user is the trunk's login, often its main number). Then
@@ -2188,6 +2309,23 @@ route[trunk_in] {
 			$var(from_number) = "anonymous";
 		}
 	}
+	# Whose direct numbers (ADR 0036): the organisation of the trunk whose server sent the call, that the Gateway names in
+	# each of its rows of `dispatcher` (attrs tenant=<id>), by its domain; cached 60 s.
+	$var(ds_set) = "";
+	$var(tt_dom) = "";
+	if (ds_is_in_list("$si", 0) && $var(ds_set) =~ "^[0-9]{1,9}$") {
+		$var(tt_key) = "trunk_dom:" + $var(ds_set);
+		if (!cache_fetch("local", "$var(tt_key)", $var(tt_dom))) {
+			$var(tt_dom) = "";
+			if (sql_query_one("SELECT sd.domain FROM dispatcher d JOIN sip_domains sd ON sd.tenant_id = substr(d.attrs, 8) WHERE d.setid = $var(ds_set) AND d.attrs LIKE 'tenant=%' ORDER BY sd.domain LIMIT 1", "$var(tt_dom)"))
+				cache_store("local", "$var(tt_key)", "$var(tt_dom)", 60);
+		}
+	}
+	if (!route(tenant, $var(tt_dom))) {
+		xlog("L_WARN", "trunk: call $ci from $si:$sp refused, its trunk is no organisation's (dispatcher attrs)\n");
+		send_reply(404, "Not Found");
+		exit;
+	}
 	record_route();
 	# The phone that answers is asked whether it is still there (p); the call ends past its longest duration (B).
 	create_dialog("Bp");
@@ -2205,10 +2343,13 @@ route[trunk_in] {
 		$avp(late_offer) = "trunk";
 	}
 	$avp(caller) = $var(from_number);
-	$avp(caller_uri) = "sip:" + $var(from_number) + "@${SIP_DOMAIN}";
+	$avp(caller_uri) = "sip:" + $var(from_number) + "@" + $avp(domain);
 	if ($var(from_number) == "anonymous")
 		$avp(caller_uri) = "sip:anonymous@anonymous.invalid";
-	$avp(domain) = "${SIP_DOMAIN}";
+	# The organisation of the call, kept with its dialog (its requests later) and its CDR.
+	$dlg_val(tenant) = $avp(tenant);
+	$dlg_val(domain) = $avp(domain);
+	$acc_extra(tenant_id) = $avp(tenant);
 	$acc_extra(caller) = $var(from_number);
 	do_accounting("db|evi", "cdr");
 	if (!t_newtran()) {
@@ -2223,9 +2364,9 @@ route[trunk_in] {
 	# extension not in "do not disturb", else a ring group, else nothing), the members of the group not in "do not
 	# disturb" (in their order, separated by |), and whether the target is anyone's (an account or a group: a number
 	# of a range nobody holds is not found, 404, and has no fallback).
-	$var(dnd_sql) = "SELECT 1 FROM call_rules r WHERE r.extension = ";
+	$var(dnd_sql) = "SELECT 1 FROM call_rules r WHERE r.tenant_id = x.tenant_id AND r.extension = ";
 	$var(dnd_now) = " AND r.dnd AND (r.dnd_until IS NULL OR r.dnd_until > now())";
-	$var(did_query) = "SELECT x.target, x.codecs, x.fb, CASE WHEN EXISTS (SELECT 1 FROM subscriber s WHERE s.username = x.fb) THEN CASE WHEN EXISTS (" + $var(dnd_sql) + "x.fb" + $var(dnd_now) + ") THEN '' ELSE 'extension' END WHEN EXISTS (SELECT 1 FROM call_groups g WHERE g.number = x.fb) THEN 'group' ELSE '' END, coalesce((SELECT string_agg(m.ext, '|' ORDER BY m.pos) FROM call_groups g CROSS JOIN LATERAL unnest(g.members) WITH ORDINALITY AS m(ext, pos) WHERE g.number = x.fb AND m.ext ~ '^[A-Za-z0-9._+-]{1,64}$' AND NOT EXISTS (" + $var(dnd_sql) + "m.ext" + $var(dnd_now) + ")), ''), CASE WHEN EXISTS (SELECT 1 FROM subscriber s WHERE s.username = x.target) OR EXISTS (SELECT 1 FROM call_groups g WHERE g.number = x.target) THEN 1 ELSE 0 END FROM (SELECT CASE WHEN d.suffix_digits > 0 THEN right(n.num, d.suffix_digits) ELSE d.target END AS target, t.codec_flags AS codecs, coalesce(nullif(d.fallback, ''), t.fallback) AS fb FROM (VALUES (CASE WHEN EXISTS (SELECT 1 FROM trunks b WHERE b.reg_aor <> '' AND b.auth_username = '" + $var(ru_user) + "') THEN 3 ELSE 1 END, '" + $var(n1) + "'), (2, '" + $var(n2) + "')) AS n(o, num) JOIN dids d ON length(d.first_number) = length(n.num) AND n.num BETWEEN d.first_number AND d.last_number JOIN trunks t ON t.id = d.trunk_id ORDER BY n.o, d.suffix_digits LIMIT 1) x";
+	$var(did_query) = "SELECT x.target, x.codecs, x.fb, CASE WHEN EXISTS (SELECT 1 FROM subscriber s WHERE s.username = x.fb AND s.domain = '" + $avp(domain) + "') THEN CASE WHEN EXISTS (" + $var(dnd_sql) + "x.fb" + $var(dnd_now) + ") THEN '' ELSE 'extension' END WHEN EXISTS (SELECT 1 FROM call_groups g WHERE g.number = x.fb AND g.tenant_id = x.tenant_id) THEN 'group' ELSE '' END, coalesce((SELECT string_agg(m.ext, '|' ORDER BY m.pos) FROM call_groups g CROSS JOIN LATERAL unnest(g.members) WITH ORDINALITY AS m(ext, pos) WHERE g.number = x.fb AND g.tenant_id = x.tenant_id AND m.ext ~ '^[A-Za-z0-9._+-]{1,64}$' AND NOT EXISTS (" + $var(dnd_sql) + "m.ext" + $var(dnd_now) + ")), ''), CASE WHEN EXISTS (SELECT 1 FROM subscriber s WHERE s.username = x.target AND s.domain = '" + $avp(domain) + "') OR EXISTS (SELECT 1 FROM call_groups g WHERE g.number = x.target AND g.tenant_id = x.tenant_id) THEN 1 ELSE 0 END FROM (SELECT CASE WHEN d.suffix_digits > 0 THEN right(n.num, d.suffix_digits) ELSE d.target END AS target, t.codec_flags AS codecs, coalesce(nullif(d.fallback, ''), t.fallback) AS fb, d.tenant_id FROM (VALUES (CASE WHEN EXISTS (SELECT 1 FROM trunks b WHERE b.tenant_id = '" + $avp(tenant) + "' AND b.reg_aor <> '' AND b.auth_username = '" + $var(ru_user) + "') THEN 3 ELSE 1 END, '" + $var(n1) + "'), (2, '" + $var(n2) + "')) AS n(o, num) JOIN dids d ON d.tenant_id = '" + $avp(tenant) + "' AND length(d.first_number) = length(n.num) AND n.num BETWEEN d.first_number AND d.last_number JOIN trunks t ON t.id = d.trunk_id AND t.tenant_id = d.tenant_id ORDER BY n.o, d.suffix_digits LIMIT 1) x";
 	$avp(did_query) = $var(did_query);
 	route(read_sent);
 	async(sql_query_one("$var(did_query)", "$avp(did_target);$avp(t_codecs);$avp(fb_target);$avp(fb_kind);$avp(fb_members);$avp(did_assigned)"), trunk_in_loaded);
@@ -2263,7 +2404,7 @@ route[trunk_in_loaded] {
 		exit;
 	}
 	$dlg_val(codecs) = $avp(t_codecs);
-	$ru = "sip:" + $avp(did_target) + "@${SIP_DOMAIN}";
+	$ru = "sip:" + $avp(did_target) + "@" + $avp(domain);
 	$avp(callee) = $avp(did_target);
 	$avp(dialled) = $avp(did_target);
 	$acc_extra(callee) = $avp(did_target);
@@ -2493,7 +2634,7 @@ route[names_next] {
 	if ($avp(caller) =~ "^[A-Za-z0-9._+-]{1,64}$")
 		$var(names_caller) = $avp(caller);
 	route(name_sql);
-	$var(names_query) = "SELECT (SELECT " + $var(name_sql) + " FROM display_names n WHERE n.extension = '" + $var(names_callee) + "'), (SELECT " + $var(name_sql) + " FROM display_names n WHERE n.extension = '" + $var(names_caller) + "')";
+	$var(names_query) = "SELECT (SELECT " + $var(name_sql) + " FROM display_names n WHERE n.tenant_id = '" + $avp(tenant) + "' AND n.extension = '" + $var(names_callee) + "'), (SELECT " + $var(name_sql) + " FROM display_names n WHERE n.tenant_id = '" + $avp(tenant) + "' AND n.extension = '" + $var(names_caller) + "')";
 	$avp(q4c) = 1;
 	async(sql_query_one("$var(names_query)", "$avp(r_name);$avp(n_caller)"), names_loaded);
 }
@@ -2683,7 +2824,7 @@ route[wake_next] {
 	$(avp(q4c)[*]) = NULL;
 	$avp(q5) = 1;
 	$(avp(wake_row)[*]) = NULL;
-	$var(wake_query) = "SELECT 1 FROM push_targets WHERE extension = '" + $avp(callee) + "' AND alive_until > now()";
+	$var(wake_query) = "SELECT 1 FROM push_targets WHERE tenant_id = '" + $avp(tenant) + "' AND extension = '" + $avp(callee) + "' AND alive_until > now()";
 	async(sql_query_one("$var(wake_query)", "$avp(wake_row)"), wake_loaded);
 }
 
@@ -2740,7 +2881,8 @@ route[hold] {
 	# The first window that rings ends the wait (branch_route[tried]).
 	$avp(held_one) = 1;
 	$(avp(wake_filter)[*]) = NULL;
-	$avp(wake_filter) = "aor=" + $avp(callee);
+	# The address of record, extension at its domain (usrloc use_domain, ADR 0036).
+	$avp(wake_filter) = "aor=" + $avp(callee) + "@" + $avp(domain);
 	# A window that registers (INSERT), or one that comes back with the Contact it had (UPDATE: a tab whose WebSocket
 	# died, a laptop woken up, reconnects with the same Contact on a new connection).
 	$var(followed) = 0;
@@ -2757,6 +2899,8 @@ route[hold] {
 	route(event_attrs);
 	$avp(ev_attr) = "wait";
 	$avp(ev_val) = $var(wait);
+	$avp(ev_attr) = "tenant_id";
+	$avp(ev_val) = $avp(tenant);
 	raise_event("E_TWAKEPHONE_WAKE", $avp(ev_attr), $avp(ev_val));
 	t_reply(180, "Ringing");
 	exit;
@@ -2918,7 +3062,7 @@ route[group_wake] {
 		$var(mark) = "," + $var(member) + ",";
 		if ($(var(was_woken){s.index,$var(mark)}) == NULL) {
 			$(avp(wake_filter)[*]) = NULL;
-			$avp(wake_filter) = "aor=" + $var(member);
+			$avp(wake_filter) = "aor=" + $var(member) + "@" + $avp(domain);
 			# A window that registers, or one that comes back with its Contact (route[hold]).
 			$var(followed) = 0;
 			if (notify_on_event("E_UL_CONTACT_INSERT", $avp(wake_filter), "group_woken", $var(wait)))
@@ -2931,6 +3075,8 @@ route[group_wake] {
 			route(event_attrs);
 			$avp(ev_attr) = "wait";
 			$avp(ev_val) = $var(wait);
+			$avp(ev_attr) = "tenant_id";
+			$avp(ev_val) = $avp(tenant);
 			raise_event("E_TWAKEPHONE_WAKE", $avp(ev_attr), $avp(ev_val));
 		}
 		$var(j) = $var(j) - 1;
@@ -3007,7 +3153,8 @@ route[group_dead] {
 # (onreply_route[rtp] finds the member's name in the group's list). Not when it rings there already, nor when it is a
 # second window of its member that would take the place of a member still awaited (branch_route[tried]).
 route[group_woken] {
-	$(msg.branch.attr(gext)[0]) = $avp(aor);
+	# The member: the extension of the address of record (extension@domain, usrloc use_domain).
+	$(msg.branch.attr(gext)[0]) = $(avp(aor){s.select,0,@});
 	if (!t_inject_branches("event"))
 		xlog("L_NOTICE", "a window of $avp(aor) registered, not rung in the group call it was woken for ($rc: over, ringing already, or no place)\n");
 }
@@ -3088,13 +3235,13 @@ route[group_next] {
 	$var(wake_col) = "0";
 	if ($shv(no5_until) <= $Ts && $avp(g_nowake) == NULL) {
 		$avp(q5) = 1;
-		$var(wake_col) = "CASE WHEN EXISTS (SELECT 1 FROM push_targets p WHERE p.extension = x.ext AND p.alive_until > now()) THEN 1 ELSE 0 END";
+		$var(wake_col) = "CASE WHEN EXISTS (SELECT 1 FROM push_targets p WHERE p.tenant_id = g.tenant_id AND p.extension = x.ext AND p.alive_until > now()) THEN 1 ELSE 0 END";
 	}
 	# The media offer before the read: a member's window that a push wakes rings in a branch built from the request
 	# the transaction keeps, which the read updates (route[wake_next]).
 	if ($avp(rtp_on) == NULL && has_body_part("application/sdp"))
 		route(rtp_offer);
-	$var(group_query) = "SELECT x.ext, coalesce((SELECT " + $var(name_sql) + " FROM display_names n WHERE n.extension = x.ext), ''), " + $var(wake_col) + " FROM call_groups g CROSS JOIN LATERAL unnest(g.members) WITH ORDINALITY AS x(ext, pos) WHERE g.number = '" + $rU + "' AND x.ext <> '" + $var(group_caller) + "' AND NOT EXISTS (SELECT 1 FROM call_rules r WHERE r.extension = x.ext AND r.dnd AND (r.dnd_until IS NULL OR r.dnd_until > now())) ORDER BY x.pos";
+	$var(group_query) = "SELECT x.ext, coalesce((SELECT " + $var(name_sql) + " FROM display_names n WHERE n.tenant_id = g.tenant_id AND n.extension = x.ext), ''), " + $var(wake_col) + " FROM call_groups g CROSS JOIN LATERAL unnest(g.members) WITH ORDINALITY AS x(ext, pos) WHERE g.tenant_id = '" + $avp(tenant) + "' AND g.number = '" + $rU + "' AND x.ext <> '" + $var(group_caller) + "' AND NOT EXISTS (SELECT 1 FROM call_rules r WHERE r.tenant_id = g.tenant_id AND r.extension = x.ext AND r.dnd AND (r.dnd_until IS NULL OR r.dnd_until > now())) ORDER BY x.pos";
 	async(sql_query("$var(group_query)", "$avp(g_ext);$avp(g_name);$avp(g_wake)"), group_loaded);
 }
 
@@ -3321,6 +3468,8 @@ route[calling] {
 		return(1);
 	$avp(calling_told) = 1;
 	route(event_attrs);
+	$avp(ev_attr) = "tenant_id";
+	$avp(ev_val) = $avp(tenant);
 	raise_event("E_TWAKEPHONE_CALLING", $avp(ev_attr), $avp(ev_val));
 }
 #### Call rules (step 4b, ADR 0013) ####################################################################################
@@ -3360,10 +3509,10 @@ route[rules_query] {
 	$var(name_col) = "NULL";
 	if (route(tables_4c)) {
 		$avp(q4c) = 1;
-		$var(name_col) = "(SELECT " + $var(name_sql) + " FROM display_names n WHERE n.extension = '" + $rU + "')";
+		$var(name_col) = "(SELECT " + $var(name_sql) + " FROM display_names n WHERE n.tenant_id = '" + $avp(tenant) + "' AND n.extension = '" + $rU + "')";
 	}
 	$var(rules_cols) = "r.forward_always, r.forward_busy, r.forward_noanswer, r.noanswer_delay, CASE WHEN r.dnd AND (r.dnd_until IS NULL OR r.dnd_until > now()) THEN 1 ELSE 0 END, regexp_replace(r.dnd_message, '[[:cntrl:]]', '', 'g'), CASE WHEN r.dnd AND r.dnd_until > now() THEN ceil(extract(epoch FROM r.dnd_until - now()))::integer END, " + $var(name_col);
-	$var(rules_from) = " FROM (SELECT 1) AS one LEFT JOIN call_rules r ON r.extension = '" + $rU + "'";
+	$var(rules_from) = " FROM (SELECT 1) AS one LEFT JOIN call_rules r ON r.tenant_id = '" + $avp(tenant) + "' AND r.extension = '" + $rU + "'";
 	$var(rules_query) = "SELECT " + $var(rules_cols) + $var(rules_from);
 	return(1);
 }
@@ -3382,7 +3531,7 @@ route[rules_next] {
 			$var(first_caller) = $avp(caller);
 		$var(first_cols) = ", NULL, 0";
 		if ($avp(q4c) == 1)
-			$var(first_cols) = ", (SELECT " + $var(name_sql) + " FROM display_names n WHERE n.extension = '" + $var(first_caller) + "'), CASE WHEN EXISTS (SELECT 1 FROM call_groups g WHERE g.number = '" + $rU + "') AND NOT EXISTS (SELECT 1 FROM subscriber s WHERE s.username = '" + $rU + "') THEN 1 ELSE 0 END";
+			$var(first_cols) = ", (SELECT " + $var(name_sql) + " FROM display_names n WHERE n.tenant_id = '" + $avp(tenant) + "' AND n.extension = '" + $var(first_caller) + "'), CASE WHEN EXISTS (SELECT 1 FROM call_groups g WHERE g.tenant_id = '" + $avp(tenant) + "' AND g.number = '" + $rU + "') AND NOT EXISTS (SELECT 1 FROM subscriber s WHERE s.domain = '" + $avp(domain) + "' AND s.username = '" + $rU + "') THEN 1 ELSE 0 END";
 		# The mailbox of the extension dialled (step 11a, route[voicemail]): only while Wazo is on and the database has
 		# its table (route[read_failed]). Only the characters of a mailbox's address (`number@context`) are kept.
 		$(avp(q11)[*]) = NULL;
@@ -3393,7 +3542,7 @@ route[rules_next] {
 		$var(flow_join) = "";
 		if ($shv(wazo_on) == 1 && $shv(no11_until) <= $Ts) {
 			$avp(q11) = 1;
-			$var(vm_col) = ", (SELECT v.mailbox FROM voicemail_boxes v WHERE v.extension = '" + $rU + "' AND v.mailbox ~ '^[0-9]{1,40}@[A-Za-z0-9_-]{1,79}$')";
+			$var(vm_col) = ", (SELECT v.mailbox FROM voicemail_boxes v WHERE v.tenant_id = '" + $avp(tenant) + "' AND v.extension = '" + $rU + "' AND v.mailbox ~ '^[0-9]{1,40}@[A-Za-z0-9_-]{1,79}$')";
 			# wazo-lines: begin
 			# The call flow at the number dialled (step 11c-2, ADR 0028): how Wazo's Asterisk reaches it, `call_flows`, which the
 			# Gateway writes once Wazo runs it. Only what a route is made of passes, and never a number an extension holds (an
@@ -3402,7 +3551,7 @@ route[rules_next] {
 			# join there).
 			if ($shv(wazo_lines_on) == 1) {
 				$var(flow_col) = ", f.route";
-				$var(flow_join) = " LEFT JOIN call_flows f ON f.number = '" + $rU + "' AND length(f.route) <= 2000 AND f.route ~ '^[A-Za-z0-9_.:=/~|-]+$' AND NOT EXISTS (SELECT 1 FROM subscriber s WHERE s.username = '" + $rU + "')";
+				$var(flow_join) = " LEFT JOIN call_flows f ON f.tenant_id = '" + $avp(tenant) + "' AND f.number = '" + $rU + "' AND length(f.route) <= 2000 AND f.route ~ '^[A-Za-z0-9_.:=/~|-]+$' AND NOT EXISTS (SELECT 1 FROM subscriber s WHERE s.domain = '" + $avp(domain) + "' AND s.username = '" + $rU + "')";
 			}
 			# wazo-lines: end
 		}
@@ -3461,10 +3610,11 @@ route[rules_step] {
 		# each call holds a channel of Wazo's Asterisk and a session of rtpengine, a queue's for as long as its callers wait.
 		$var(fl_room) = 0;
 		get_static_lock("flow_count");
-		get_profile_size("flow_caller", "$avp(caller)", $var(fl_mine));
+		$var(fl_who) = $avp(caller) + "@" + $avp(tenant);
+		get_profile_size("flow_caller", "$var(fl_who)", $var(fl_mine));
 		get_profile_size("flow_all", , $var(fl_all));
 		if ($var(fl_mine) < $shv(flow_per_caller) && $var(fl_all) < $shv(flow_calls_all)) {
-			set_dlg_profile("flow_caller", "$avp(caller)");
+			set_dlg_profile("flow_caller", "$var(fl_who)");
 			set_dlg_profile("flow_all");
 			$var(fl_room) = 1;
 		}
@@ -3606,9 +3756,9 @@ route[preload_query] {
 	$var(name_col) = "''";
 	if (route(tables_4c)) {
 		$avp(q4c) = 1;
-		$var(name_col) = "coalesce((SELECT " + $var(name_sql) + " FROM display_names n WHERE n.extension = x.extension), '')";
+		$var(name_col) = "coalesce((SELECT " + $var(name_sql) + " FROM display_names n WHERE n.tenant_id = '" + $avp(tenant) + "' AND n.extension = x.extension), '')";
 	}
-	$var(preload_query) = "WITH RECURSIVE reach(extension, depth) AS (SELECT f.target, 1 FROM call_rules c, unnest(ARRAY[c.forward_busy, c.forward_noanswer]) AS f(target) WHERE c.extension = '" + $avp(callee) + "' AND f.target IS NOT NULL UNION SELECT f.target, r.depth + 1 FROM reach r JOIN call_rules c ON c.extension = r.extension, unnest(ARRAY[c.forward_always, c.forward_busy, c.forward_noanswer]) AS f(target) WHERE f.target IS NOT NULL AND r.depth < 3) SELECT x.extension, coalesce(r.forward_always, ''), coalesce(r.forward_busy, ''), coalesce(r.forward_noanswer, ''), coalesce(r.noanswer_delay, 0), CASE WHEN r.dnd AND (r.dnd_until IS NULL OR r.dnd_until > now()) THEN 1 ELSE 0 END, coalesce(regexp_replace(r.dnd_message, '[[:cntrl:]]', '', 'g'), ''), coalesce(CASE WHEN r.dnd AND r.dnd_until > now() THEN ceil(extract(epoch FROM r.dnd_until - now()))::integer END, 0), " + $var(name_col) + " FROM (SELECT DISTINCT extension FROM reach) AS x LEFT JOIN call_rules r ON r.extension = x.extension";
+	$var(preload_query) = "WITH RECURSIVE reach(extension, depth) AS (SELECT f.target, 1 FROM call_rules c, unnest(ARRAY[c.forward_busy, c.forward_noanswer]) AS f(target) WHERE c.tenant_id = '" + $avp(tenant) + "' AND c.extension = '" + $avp(callee) + "' AND f.target IS NOT NULL UNION SELECT f.target, r.depth + 1 FROM reach r JOIN call_rules c ON c.tenant_id = '" + $avp(tenant) + "' AND c.extension = r.extension, unnest(ARRAY[c.forward_always, c.forward_busy, c.forward_noanswer]) AS f(target) WHERE f.target IS NOT NULL AND r.depth < 3) SELECT x.extension, coalesce(r.forward_always, ''), coalesce(r.forward_busy, ''), coalesce(r.forward_noanswer, ''), coalesce(r.noanswer_delay, 0), CASE WHEN r.dnd AND (r.dnd_until IS NULL OR r.dnd_until > now()) THEN 1 ELSE 0 END, coalesce(regexp_replace(r.dnd_message, '[[:cntrl:]]', '', 'g'), ''), coalesce(CASE WHEN r.dnd AND r.dnd_until > now() THEN ceil(extract(epoch FROM r.dnd_until - now()))::integer END, 0), " + $var(name_col) + " FROM (SELECT DISTINCT extension FROM reach) AS x LEFT JOIN call_rules r ON r.tenant_id = '" + $avp(tenant) + "' AND r.extension = x.extension";
 	return(1);
 }
 
@@ -3826,6 +3976,8 @@ route[dnd_reply] {
 	# The status of the extension that rang before (declined, busy, no answer), 0 when none did.
 	$avp(ev_attr) = "code";
 	$avp(ev_val) = $var(dnd_code);
+	$avp(ev_attr) = "tenant_id";
+	$avp(ev_val) = $avp(tenant);
 	raise_event("E_TWAKEPHONE_DND", $avp(ev_attr), $avp(ev_val));
 	if ($var(dnd_told) == 1)
 		t_reply(480, "Do Not Disturb");
@@ -3841,6 +3993,8 @@ route[forwarded] {
 	$avp(ev_val) = $param(1);
 	$avp(ev_attr) = "code";
 	$avp(ev_val) = $param(2);
+	$avp(ev_attr) = "tenant_id";
+	$avp(ev_val) = $avp(tenant);
 	raise_event("E_TWAKEPHONE_FORWARDED", $avp(ev_attr), $avp(ev_val));
 }
 
@@ -3994,7 +4148,7 @@ failure_route[wazo_register_failed] {
 		$shv(wazo_lines_mute_until) = $Ts + 30;
 		xlog("L_WARN", "wazo: Wazo's Asterisk does not take registrations ($T_reply_code): the lines are left out 30 s\n");
 	} else {
-		cache_store("local", "wazo:line:$tU", "0", 300);
+		cache_store("local", "wazo:line:$avp(tenant):$tU", "0", 300);
 		xlog("L_WARN", "wazo: the registration of $tU was refused ($T_reply_code): registered here only for 5 minutes\n");
 	}
 	t_reply(503, "Service Unavailable");
@@ -4227,6 +4381,8 @@ route[voicemail_alert] {
 	$avp(ev_val) = $param(2);
 	$avp(ev_attr) = "threshold";
 	$avp(ev_val) = $param(3);
+	$avp(ev_attr) = "tenant_id";
+	$avp(ev_val) = $avp(tenant);
 	raise_event("E_TWAKEPHONE_VMCAP", $avp(ev_attr), $avp(ev_val));
 	return(1);
 }
@@ -4366,6 +4522,8 @@ onreply_route[rtp] {
 			$avp(ev_val) = $avp(voicemail);
 			$avp(ev_attr) = "code";
 			$avp(ev_val) = $avp(vm_code);
+			$avp(ev_attr) = "tenant_id";
+			$avp(ev_val) = $avp(tenant);
 			raise_event("E_TWAKEPHONE_VOICEMAIL", $avp(ev_attr), $avp(ev_val));
 		}
 		exit;
@@ -4379,6 +4537,8 @@ onreply_route[rtp] {
 		if ($rs >= 200 && $rs < 300 && $avp(answered) == NULL) {
 			$avp(answered) = 1;
 			route(event_attrs);
+			$avp(ev_attr) = "tenant_id";
+			$avp(ev_val) = $avp(tenant);
 			raise_event("E_TWAKEPHONE_ANSWERED", $avp(ev_attr), $avp(ev_val));
 		}
 		exit;
@@ -4454,6 +4614,8 @@ onreply_route[rtp] {
 				$avp(g_rang) = $var(rang) + $var(member) + ",";
 				$avp(ev_callee) = $var(member);
 				route(event_attrs);
+				$avp(ev_attr) = "tenant_id";
+				$avp(ev_val) = $avp(tenant);
 				raise_event("E_TWAKEPHONE_RINGING", $avp(ev_attr), $avp(ev_val));
 			}
 		} else if (($rs == 180 || $rs == 183) && $avp(group) == NULL && $avp(ringing) == NULL) {
@@ -4462,6 +4624,8 @@ onreply_route[rtp] {
 			$(avp(ring_at)[*]) = NULL;
 			$avp(ring_at) = $Ts;
 			route(event_attrs);
+			$avp(ev_attr) = "tenant_id";
+			$avp(ev_val) = $avp(tenant);
 			raise_event("E_TWAKEPHONE_RINGING", $avp(ev_attr), $avp(ev_val));
 		} else if ($rs == 200 && $avp(answered) == NULL) {
 			$avp(answered) = 1;
@@ -4479,6 +4643,8 @@ onreply_route[rtp] {
 					$avp(r_name) = $var(member_name);
 			}
 			route(event_attrs);
+			$avp(ev_attr) = "tenant_id";
+			$avp(ev_val) = $avp(tenant);
 			raise_event("E_TWAKEPHONE_ANSWERED", $avp(ev_attr), $avp(ev_val));
 		}
 		# Who answered, as the directory names them (the caller's phone shows it): the callee, or the member. Not to
@@ -4538,6 +4704,8 @@ route[event_attrs] {
 # come from an address it does not accept wakes nobody: no call waits for it). Never called: a route that names an
 # event is enough for OpenSIPS to know it.
 route[probe_event] {
+	$avp(ev_attr) = "tenant_id";
+	$avp(ev_val) = $avp(tenant);
 	raise_event("E_TWAKEPHONE_PROBE");
 }
 
