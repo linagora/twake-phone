@@ -1,3 +1,4 @@
+import '../test/own-database.mjs'
 import { randomBytes } from 'node:crypto'
 import pg from 'pg'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'

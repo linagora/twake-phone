@@ -21,6 +21,7 @@ export const VOICEMAIL_ID = /^[0-9A-Za-z_-]{1,64}$/
  *                        the longest a call to a mailbox lasts (300), as OpenSIPS and Asterisk have it: VOICEMAIL_MAX_SEC
  *                        above it is refused (the call would cut the message first), and the
  *                        recordings handed out are bounded on it;
+ *   WAZO_TENANT          the Wazo tenant (uuid or slug) the mailboxes live in, sent as Wazo-Tenant to confd and calld (ADR 0036);
  *   WAZO_LINES, WAZO_LINE_KEY
  *                        1, and the key of the passwords of the lines, the same as OpenSIPS's: the people's extensions
  *                        get a line at Wazo, which rings their windows (step 11c-1). Empty: no line;
@@ -87,6 +88,7 @@ export const wazoFromEnv = (env: NodeJS.ProcessEnv, secretsKey: Buffer | undefin
     username: env.WAZO_USER,
     password: env.WAZO_PASSWORD,
     holderSecret: holderSecretOf(secretsKey),
+    ...(env.WAZO_TENANT ? { wazoTenant: env.WAZO_TENANT } : {}),
     ...(lineKey ? { lineKey } : {}),
     ...(membersContext ? { membersContext } : {}),
     ...(maxMessages !== undefined ? { maxMessages } : {}),

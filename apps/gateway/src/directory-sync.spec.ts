@@ -1,3 +1,4 @@
+import '../test/own-database.mjs'
 import pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { Contact } from '@twake/telephony-types'
