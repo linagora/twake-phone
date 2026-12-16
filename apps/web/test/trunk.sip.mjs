@@ -139,6 +139,8 @@ const rtpQuery = callId =>
 
 const prov = new SubscriberProvisioner({ databaseUrl: DB_URL, realm: SIP_DOMAIN })
 await prov.ensureSchema()
+// What the Gateway does for its tenant: OpenSIPS reads the tenant of a request from sip_domains.
+await prov.claimDomain(TENANT)
 const secret = ext => `secret-${ext}-${randomBytes(4).toString('hex')}`
 const secrets = Object.fromEntries(['115', '301', '302', '303'].map(e => [e, secret(e)]))
 // 115 is the account of an extension kept from before step 6a: an emergency number (the SAMU social). Each account's
@@ -1723,6 +1725,7 @@ try {
   await tables.set([], []).catch(err => console.log(`trunks not removed: ${err.message}`))
   await reload().catch(() => undefined)
   for (const ext of Object.keys(secrets)) await prov.removeSipSecret(ext).catch(() => undefined)
+  await db.query('DELETE FROM sip_domains WHERE tenant_id = $1', [TENANT]).catch(() => undefined)
   await prov.close()
   await db.end()
   for (const op of [A, B, C, S, X]) await op.close()
