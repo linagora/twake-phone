@@ -3349,7 +3349,19 @@ try {
       const byNumber = Object.fromEntries(done.people.map(p => [p.number, p.status]))
       const calledNumber = Object.keys(byNumber).find(n => byNumber[n] === 'called')
       const failedNumber = Object.keys(byNumber).find(n => byNumber[n] === 'failed')
-      expectEqual(`${byNumber['102']} ${byNumber['103']} ${!!calledNumber} ${!!failedNumber}`, 'swapped swapped true true', `how each person was called again ${JSON.stringify(byNumber)}`)
+      const outcome = `${byNumber['102']} ${byNumber['103']} ${!!calledNumber} ${!!failedNumber}`
+      if (outcome !== 'swapped swapped true true') {
+        // Which of the numbers never reached the operator (a call LiveKit SIP lost before any answer is reported as 480 by
+        // the Gateway, not a refusal) and what each hop said of it, for whoever reads the failure.
+        try {
+          const logs = service => execFileSync('docker', ['compose', '-f', fileURLToPath(new URL('../../../docker/docker-compose.sip.yml', import.meta.url)), 'logs', '--no-color', '--no-log-prefix', '--tail', '600', service], { encoding: 'utf8', timeout: 30_000, maxBuffer: 64 << 20 }).split('\n')
+          const seen = [operator, operator2].flatMap(at => at.state.attempts.map(a => a.uri)).filter(u => /\+3363998000/.test(u))
+          console.log(`[8d] INVITEs the operators saw for the numbers: ${JSON.stringify(seen)}\n[8d] queued behaviours left: ${JSON.stringify([operator, operator2].map(at => at.state.next))}\n[8d] LiveKit: ${logs('livekit').filter(l => /cannot create sip participant|CreateSIPParticipant/.test(l)).slice(-4).map(l => l.slice(0, 700)).join('\n')}\n[8d] LiveKit SIP: ${logs('livekit-sip').filter(l => /\+3363998000|transaction|ERROR/.test(l)).slice(-12).map(l => l.slice(0, 500)).join('\n')}`)
+        } catch (diagnosis) {
+          console.log(`[8d] the diagnosis failed: ${diagnosis}`)
+        }
+      }
+      expectEqual(outcome, 'swapped swapped true true', `how each person was called again ${JSON.stringify(byNumber)}`)
       // Jean and Bob: their call replaced at once (no ringing), going on; the number called again, answered.
       await until('Jean on the room of Meet', async () => {
         const c = await calls(jean.page)
