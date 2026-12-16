@@ -13,7 +13,8 @@ const OVH_SECRETS = ['applicationKey', 'applicationSecret', 'consumerKey'] as co
 /** What the Gateway builds an operator from: the keys opened, the public part as stored. */
 export type OvhConfig = Record<(typeof OVH_SECRETS)[number], string> & { billingAccount: string; endpoint?: string }
 /** What the Gateway builds a voicemail server from. `wazoTenant`: the Wazo tenant of the organisation (uuid or slug). */
-export type WazoConfig = { url: string; username: string; password: string; wazoTenant?: string }
+export type WazoConfig = { username: string; password: string; wazoTenant?: string; url?: string; authUrl?: string; confdUrl?: string; calldUrl?: string; websocketdUrl?: string }
+const WAZO_APIS = ['authUrl', 'confdUrl', 'calldUrl', 'websocketdUrl'] as const
 
 export interface Integrations {
   ovhFor?: (cfg: OvhConfig) => OperatorProvider
@@ -53,29 +54,38 @@ export const sealOperator = (tenantId: string, body: unknown, key: Buffer): Tena
 
 export const sealVoicemail = (tenantId: string, body: unknown, key: Buffer): TenantIntegration | string => {
   const b = (body ?? {}) as Record<string, unknown>
-  const raw = text(b.url, 2048)
-  let url: URL | undefined
-  try {
-    url = raw ? new URL(raw) : undefined
-  } catch {
-    url = undefined
+  // One base URL (Wazo's nginx), or the URL of each of the four APIs, all together (as WAZO_URL and WAZO_AUTH_URL... do).
+  const urls: Record<string, string> = {}
+  const apisGiven = WAZO_APIS.filter(n => b[n] !== undefined)
+  if (apisGiven.length && b.url !== undefined) return 'give url, or the URL of each API, not both'
+  if (apisGiven.length && apisGiven.length < WAZO_APIS.length) return `${WAZO_APIS.join(', ')} go together`
+  for (const name of apisGiven.length ? WAZO_APIS : (['url'] as const)) {
+    const raw = text(b[name], 2048)
+    let u: URL | undefined
+    try {
+      u = raw ? new URL(raw) : undefined
+    } catch {
+      u = undefined
+    }
+    const protocols = name === 'websocketdUrl' ? ['ws:', 'wss:'] : ['http:', 'https:']
+    if (!u || !protocols.includes(u.protocol)) return `${name} must be ${name === 'websocketdUrl' ? 'a ws(s)' : 'an http(s)'} address`
+    if (u.username || u.password) return `${name} must not carry credentials (username, password)`
+    urls[name] = raw!
   }
-  if (!url || !['http:', 'https:'].includes(url.protocol)) return 'url must be an http(s) address'
-  if (url.username || url.password) return 'url must not carry credentials (username, password)'
   const username = text(b.username, 255)
   if (!username) return 'username is required'
   const password = text(b.password, 1024)
   if (!password) return 'password is required'
   if (b.type !== undefined && b.type !== 'wazo') return 'type must be wazo'
   if (b.wazoTenant !== undefined && !(text(b.wazoTenant, 255) && !/\s/.test(b.wazoTenant as string))) return 'wazoTenant must be the uuid or the slug of a Wazo tenant'
-  return seal(tenantId, 'voicemail', 'wazo', { url: raw, username, ...(b.wazoTenant !== undefined ? { wazoTenant: b.wazoTenant } : {}) }, { password }, key)
+  return seal(tenantId, 'voicemail', 'wazo', { ...urls, username, ...(b.wazoTenant !== undefined ? { wazoTenant: b.wazoTenant } : {}) }, { password }, key)
 }
 
 /** The providers the Gateway builds by default: OVHcloud, and Wazo with the environment's tuning (VOICEMAIL_*, WAZO_LINES...). */
 export const defaultIntegrations = (env: NodeJS.ProcessEnv, key: Buffer | undefined): Integrations => ({
   ovhFor: ({ endpoint, ...cfg }) => new OvhOperator({ ...cfg, ...(endpoint && isOvhEndpoint(endpoint) ? { endpoint } : {}) }),
   wazoFor: cfg => {
-    const own = { ...env, WAZO_URL: cfg.url, WAZO_USER: cfg.username, WAZO_PASSWORD: cfg.password, WAZO_TENANT: cfg.wazoTenant ?? '', WAZO_AUTH_URL: '', WAZO_CONFD_URL: '', WAZO_CALLD_URL: '', WAZO_WEBSOCKETD_URL: '' }
+    const own = { ...env, WAZO_URL: cfg.url ?? '', WAZO_USER: cfg.username, WAZO_PASSWORD: cfg.password, WAZO_TENANT: cfg.wazoTenant ?? '', WAZO_AUTH_URL: cfg.authUrl ?? '', WAZO_CONFD_URL: cfg.confdUrl ?? '', WAZO_CALLD_URL: cfg.calldUrl ?? '', WAZO_WEBSOCKETD_URL: cfg.websocketdUrl ?? '' }
     return wazoFromEnv(own, key)!
   }
 })
@@ -95,12 +105,16 @@ export const seedIntegrationsFromEnv = async ({ store, tenantId, env, key }: { s
     await store.upsertTenantIntegration(row)
   }
   if (wazo) {
-    // Validated as it always was (URLs, account, tuning); the per-API URLs no longer fit one stored address.
+    // Validated as it always was (URLs, account, tuning), then stored: the base URL, or the four APIs when any is given.
     const vm = wazoFromEnv(env, key)
     if (!vm) return
     await vm.close()
-    if (!env.WAZO_URL) throw new Error('WAZO_URL is required: the URLs of each API (WAZO_AUTH_URL, ...) are no longer read, the configuration is stored per tenant')
-    const row = sealVoicemail(tenantId, { url: env.WAZO_URL, username: env.WAZO_USER, password: env.WAZO_PASSWORD, ...(env.WAZO_TENANT ? { wazoTenant: env.WAZO_TENANT } : {}) }, key!)
+    const base = env.WAZO_URL?.replace(/\/+$/, '')
+    const perApi = [env.WAZO_AUTH_URL, env.WAZO_CONFD_URL, env.WAZO_CALLD_URL, env.WAZO_WEBSOCKETD_URL].some(Boolean)
+    const urls = perApi
+      ? { authUrl: env.WAZO_AUTH_URL || `${base}/api/auth/0.1`, confdUrl: env.WAZO_CONFD_URL || `${base}/api/confd/1.1`, calldUrl: env.WAZO_CALLD_URL || `${base}/api/calld/1.0`, websocketdUrl: env.WAZO_WEBSOCKETD_URL || `${base?.replace(/^http/, 'ws')}/api/websocketd/` }
+      : { url: env.WAZO_URL }
+    const row = sealVoicemail(tenantId, { ...urls, username: env.WAZO_USER, password: env.WAZO_PASSWORD, ...(env.WAZO_TENANT ? { wazoTenant: env.WAZO_TENANT } : {}) }, key!)
     if (typeof row === 'string') throw new Error(`WAZO_*: ${row}`)
     await store.upsertTenantIntegration(row)
   }
