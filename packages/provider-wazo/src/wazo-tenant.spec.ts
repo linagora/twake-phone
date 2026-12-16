@@ -29,7 +29,7 @@ const setup = (wazoTenant?: string) => {
     holderSecret: SECRET,
     fetch,
     ...(wazoTenant ? { wazoTenant } : {})
-  } as ConstructorParameters<typeof WazoVoicemail>[0])
+  })
   /** Everything the Gateway does with a mailbox: make it, list, play, mark read, delete. */
   const useMailbox = async () => {
     await vm.syncMailboxes([jean])

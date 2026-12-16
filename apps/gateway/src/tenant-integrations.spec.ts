@@ -54,11 +54,11 @@ const fakeVoicemail = (label: string, ids: string[]) => {
     id: `wazo-${label}`,
     getStatus: () => 'CONNECTED',
     probe: async () => {},
-    syncMailboxes: async list => ({ boxes: list.map(h => ({ extension: h.extension, mailbox: `${h.extension}@${label}` })), failed: 0 }),
+    syncMailboxes: async (list: { extension: string }[]) => ({ boxes: list.map((h: { extension: string }) => ({ extension: h.extension, mailbox: `${h.extension}@${label}` })), failed: 0 }),
     owns: async () => true,
     mailboxIsOf: () => true,
     listMessages: async () => (asked.push('list'), ids.map(message)),
-    getRecording: async (_o, id) => {
+    getRecording: async (_o: unknown, id: string) => {
       asked.push(`audio ${id}`)
       return ids.includes(id) ? { contentType: 'audio/wav', body: (async function* () { yield new TextEncoder().encode(`RIFF-${label}`) })() } : undefined
     },
@@ -119,8 +119,7 @@ const gateway = async (r: Rig, over: { store?: MemoryStore; secretsKey?: Buffer 
       },
       wazoFor: (cfg: Record<string, string>) => {
         r.wazoSeen.push(cfg)
-        const known = [WAZO.A, WAZO.B].find(w => w.url === cfg.url)
-        return known === WAZO.B ? r.vmB.vm : r.vmA.vm
+        return (cfg.url ?? cfg.authUrl ?? '').includes('wazo-b') ? r.vmB.vm : r.vmA.vm
       }
     }
   } as never)
@@ -158,7 +157,7 @@ describe('the operator of each organisation (OVHcloud, per tenant)', () => {
     const g = await gateway(r)
     await g.put('A', 'operator', ovhBody(OVH.A))
     await g.put('B', 'operator', ovhBody(OVH.B))
-    const trunk = (tenantId: string, line: string) => ({ tenantId, id: 'main', config: { auth: 'ip' as const, domain: 'operator.example', codecs: ['PCMA'], numberFormat: 'e164' as const, defaultNumber: '+33199000200', operator: { lines: [line] } } })
+    const trunk = (tenantId: string, line: string) => ({ tenantId, id: 'main', config: { auth: 'ip' as const, domain: 'operator.example', codecs: ['PCMA' as const], numberFormat: 'e164' as const, defaultNumber: '+33199000200', operator: { lines: [line] } } })
     await g.store.upsertTrunks([trunk('A', OVH.A.line), trunk('B', OVH.B.line)])
     const res = await g.app.inject({ method: 'POST', url: '/api/v1/admin/operator/sync', headers: g.admin('B') })
     expect(res.statusCode).toBe(200)
@@ -326,6 +325,37 @@ describe('the voicemail of each organisation (a Wazo tenant per tenant)', () => 
     expect((await g.app.inject({ method: 'PUT', url: '/api/v1/admin/voicemail/config', headers: g.as('bob', 'B'), payload: WAZO.B as never })).statusCode).toBe(403)
   })
 
+  const APIS = { authUrl: 'https://wazo-b.example.test:9497/0.1', confdUrl: 'https://wazo-b.example.test:9486/1.1', calldUrl: 'https://wazo-b.example.test:9500/1.0', websocketdUrl: 'wss://wazo-b.example.test:9502/' }
+  const { url: _base, ...account } = WAZO.B
+
+  it('takes the URL of each Wazo API instead of one base URL, as WAZO_AUTH_URL and the others do', async () => {
+    const r = await rig()
+    const g = await gateway(r)
+    const put = await g.put('B', 'voicemail', { ...account, ...APIS })
+    expect(put.statusCode).toBe(200)
+    expect(put.json()).toMatchObject({ configured: true, type: 'wazo', ...APIS })
+    await g.app.inject({ url: '/api/v1/voicemails', headers: g.as('bob', 'B') })
+    expect(r.wazoSeen.at(-1)).toMatchObject({ ...APIS, username: WAZO.B.username, password: WAZO.B.password })
+  })
+
+  it('refuses the URL of an API that is not http(s) (ws(s) for websocketd) or carries credentials, and a set of them that is incomplete', async () => {
+    const r = await rig()
+    const g = await gateway(r)
+    // The same set, valid, is taken: what follows is refused for what is wrong in it, not for the shape.
+    expect((await g.put('B', 'voicemail', { ...account, ...APIS })).statusCode).toBe(200)
+    await g.app.inject({ method: 'DELETE', url: '/api/v1/admin/voicemail/config', headers: g.admin('B') })
+    for (const bad of [
+      { confdUrl: 'ftp://wazo.example.test/1.1' },
+      { calldUrl: 'wss://wazo-b.example.test/1.0' },
+      { websocketdUrl: 'https://wazo-b.example.test:9502/' },
+      { authUrl: 'https://user:pass@wazo-b.example.test/0.1' }
+    ])
+      expect((await g.put('B', 'voicemail', { ...account, ...APIS, ...bad })).statusCode).toBe(400)
+    const { calldUrl: _gone, ...three } = APIS
+    expect((await g.put('B', 'voicemail', { ...account, ...three })).statusCode).toBe(400)
+    expect(await g.store.getTenantIntegration('B', 'voicemail')).toBeUndefined()
+  })
+
   it('refuses to keep the password without SECRETS_KEY (501)', async () => {
     const r = await rig()
     const g = await gateway(r, { secretsKey: null })
@@ -337,9 +367,9 @@ describe('the voicemail of each organisation (a Wazo tenant per tenant)', () => 
 describe('the environment seeds DEFAULT_TENANT only, and only when nothing is stored', () => {
   const ENV_OVH = { OVH_APPLICATION_KEY: 'env-app-key', OVH_APPLICATION_SECRET: 'env-app-secret', OVH_CONSUMER_KEY: 'env-consumer-key', OVH_BILLING_ACCOUNT: OVH.A.account }
   const ENV_WAZO = { WAZO_URL: WAZO.A.url, WAZO_USER: 'env-gateway', WAZO_PASSWORD: 'env-wazo-password' }
-  const seed = async (store: MemoryStore, tenantId: string, env: NodeJS.ProcessEnv, key: Buffer | undefined = KEY) => {
+  const seed = async (store: MemoryStore, tenantId: string, env: NodeJS.ProcessEnv, key: Buffer | null = KEY) => {
     const { seedIntegrationsFromEnv } = await import('./tenant-integrations.js')
-    await seedIntegrationsFromEnv({ store, tenantId, env, key })
+    await seedIntegrationsFromEnv({ store, tenantId, env, key: key ?? undefined })
   }
 
   it('stores the OVH and Wazo configuration of the environment for the default tenant, secrets encrypted', async () => {
@@ -367,6 +397,17 @@ describe('the environment seeds DEFAULT_TENANT only, and only when nothing is st
     expect(r.wazoSeen[0]).toMatchObject({ url: WAZO.A.url, username: 'env-gateway', password: 'env-wazo-password' })
   })
 
+  it('seeds the URL of each Wazo API from WAZO_AUTH_URL, WAZO_CONFD_URL, WAZO_CALLD_URL and WAZO_WEBSOCKETD_URL, which reach the provider', async () => {
+    const r = await rig()
+    const store = new MemoryStore()
+    const urls = { authUrl: 'https://wazo-a.example.test:9497/0.1', confdUrl: 'https://wazo-a.example.test:9486/1.1', calldUrl: 'https://wazo-a.example.test:9500/1.0', websocketdUrl: 'wss://wazo-a.example.test:9502/' }
+    await seed(store, 'acme', { WAZO_AUTH_URL: urls.authUrl, WAZO_CONFD_URL: urls.confdUrl, WAZO_CALLD_URL: urls.calldUrl, WAZO_WEBSOCKETD_URL: urls.websocketdUrl, WAZO_USER: 'env-gateway', WAZO_PASSWORD: 'env-wazo-password' })
+    expect(await store.getTenantIntegration('acme', 'voicemail')).toMatchObject({ type: 'wazo', config: urls })
+    const g = await gateway(r, { store })
+    expect((await g.app.inject({ url: '/api/v1/voicemails', headers: g.as('carol', 'acme') })).statusCode).toBe(200)
+    expect(r.wazoSeen[0]).toMatchObject({ ...urls, username: 'env-gateway', password: 'env-wazo-password' })
+  })
+
   it('does not overwrite what is stored: neither a second start, nor what an administrator set since', async () => {
     const r = await rig()
     const store = new MemoryStore()
@@ -391,7 +432,7 @@ describe('the environment seeds DEFAULT_TENANT only, and only when nothing is st
 
   it('refuses secrets in the environment without SECRETS_KEY, naming it', async () => {
     const store = new MemoryStore()
-    await expect(seed(store, 'acme', ENV_OVH, undefined)).rejects.toThrow(/SECRETS_KEY/)
+    await expect(seed(store, 'acme', ENV_OVH, null)).rejects.toThrow(/SECRETS_KEY/)
     expect(await store.listTenantIntegrations('operator')).toEqual([])
   })
 })
