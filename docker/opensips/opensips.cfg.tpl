@@ -1762,8 +1762,10 @@ route[trunk_out_loaded] {
 			t_reply(403, "Destination Not Allowed");
 			exit;
 		}
-		# Step 6b (ADR 0017): the calls in progress counted, then the caller's rights and the caps, read in a query of
-		# their own, then the volume thresholds of the caller's organisation (route[outbound_loaded] goes on).
+		# Step 6b (ADR 0017): the volume thresholds first (in memory: an attempt refused for its rights or caps still
+		# counts), the calls in progress counted, then the caller's rights and the caps, read in a query of their own
+		# (route[outbound_loaded] goes on).
+		route(outbound_fraud);
 		# The calls to the public network in progress, this one counted: the caller's (extension at its organisation)
 		# and its organisation's (ADR 0036).
 		get_static_lock("outbound_count");
@@ -1912,7 +1914,6 @@ route[outbound_loaded] {
 		t_reply(503, "Call Rules Unavailable");
 		exit;
 	}
-	route(outbound_fraud);
 	route(trunk_out_send);
 }
 
@@ -1980,23 +1981,23 @@ route[outbound_limit] {
 }
 
 # The volume thresholds (step 6b, fraud_detection): the caller's calls to this number's rule (+33, or any other),
-# the number without its +, in the profile of the caller's organisation (twake_outbound() says which, ADR 0036), the
+# the number without its +, in the profile of the caller's organisation (route[tenant] read it, ADR 0036), the
 # caller named with it (`<extension>@<tenant>`: two organisations' 101 are counted apart, and the Gateway of each hears
-# of its own). Past a critical threshold, refused (Twake-Call-Refused: fraud; the minutes reserved go with the missed
-# call); past a warning one, the call goes on. The module raises the events itself. A number that is not E.164
+# of its own). Past a critical threshold, refused (Twake-Call-Refused: fraud), before anything is read or reserved;
+# past a warning one, the call goes on. The module raises the events itself. A number that is not E.164
 # (116xxx, as dialled) is not counted.
 route[outbound_fraud] {
 	if (!($avp(callee) =~ "^\+[0-9]{2,15}$"))
 		return(1);
 	$var(fraud_number) = $(avp(callee){s.substr,1,0});
+	# The organisation's profile, read with its tenant (route[tenant]); the default one (1) without it.
 	$var(fraud_profile) = 1;
-	if ($avp(o_fraud) =~ "^[0-9]{1,9}$")
-		$var(fraud_profile) = $(avp(o_fraud){s.int});
+	if ($avp(fraud_profile) =~ "^[0-9]{1,9}$")
+		$var(fraud_profile) = $(avp(fraud_profile){s.int});
 	check_fraud("$avp(caller)@$avp(tenant)", "$var(fraud_number)", $var(fraud_profile));
 	$var(fraud_rc) = $rc;
 	if ($var(fraud_rc) == -2) {
 		xlog("L_WARN", "call $ci: $avp(caller) to $avp(callee) refused, critical volume threshold crossed\n");
-		route(account_missed);
 		append_to_reply("Twake-Call-Refused: fraud\r\n");
 		t_reply(403, "Volume Threshold Reached");
 		exit;
@@ -2221,19 +2222,23 @@ route[emergency_fallback] {
 }
 
 # The organisation (ADR 0036) of the domain $param(1): $avp(tenant) and $avp(domain) (lowercase), from `sip_domains`,
-# which the Gateway keeps (a domain is one organisation's), read through the cache (60 s; an unknown domain 10 s).
+# which the Gateway keeps (a domain is one organisation's), and its profile of fraud_detection ($avp(fraud_profile),
+# outbound_settings, 1 without one: route[outbound_fraud] checks it before anything else is read, ADR 0017); read
+# through the cache (30 s; an unknown domain 10 s).
 # 1 when the domain is an organisation's, -1 otherwise (both unset then). A tenant that could not go into a query
 # (a quote) is none.
 route[tenant] {
 	$(avp(tenant)[*]) = NULL;
 	$(avp(domain)[*]) = NULL;
+	$(avp(fraud_profile)[*]) = NULL;
 	$var(t_dom) = $(param(1){s.tolower});
 	if (!($var(t_dom) =~ "^[a-z0-9.-]{1,253}$"))
 		return(-1);
 	$var(t_key) = "dom:" + $var(t_dom);
 	$var(t_id) = "";
 	if (!cache_fetch("local", "$var(t_key)", $var(t_id))) {
-		if (!sql_query_one("SELECT tenant_id FROM sip_domains WHERE domain = '$var(t_dom)'", "$avp(tenant)")) {
+		$var(t_fp) = 1;
+		if (!sql_query_one("SELECT d.tenant_id, coalesce((SELECT o.fraud_profile FROM outbound_settings o WHERE o.tenant_id = d.tenant_id), 1) FROM sip_domains d WHERE d.domain = '$var(t_dom)'", "$avp(tenant);$var(t_fp)")) {
 			$var(t_rc) = $rc;
 			$(avp(tenant)[*]) = NULL;
 			if ($var(t_rc) == -2)
@@ -2242,15 +2247,17 @@ route[tenant] {
 				xlog("L_WARN", "sip_domains not read ($var(t_rc)): the request to $var(t_dom) is refused\n");
 			return(-1);
 		}
-		$var(t_id) = $avp(tenant);
+		# "<tenant>|<profile>"
+		$var(t_id) = $avp(tenant) + "|" + $var(t_fp);
 		$(avp(tenant)[*]) = NULL;
-		if (!($var(t_id) =~ "^[A-Za-z0-9._:-]{1,128}$"))
+		if (!($var(t_id) =~ "^[A-Za-z0-9._:-]{1,128}[|][0-9]{1,9}$"))
 			$var(t_id) = "-";
-		cache_store("local", "$var(t_key)", "$var(t_id)", 60);
+		cache_store("local", "$var(t_key)", "$var(t_id)", 30);
 	}
-	if ($var(t_id) == "-" || !($var(t_id) =~ "^[A-Za-z0-9._:-]{1,128}$"))
+	if (!($var(t_id) =~ "^[A-Za-z0-9._:-]{1,128}[|][0-9]{1,9}$"))
 		return(-1);
-	$avp(tenant) = $var(t_id);
+	$avp(tenant) = $(var(t_id){s.select,0,|});
+	$avp(fraud_profile) = $(var(t_id){s.select,1,|});
 	$avp(domain) = $var(t_dom);
 	return(1);
 }
