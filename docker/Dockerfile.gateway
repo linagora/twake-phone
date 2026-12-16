@@ -3,7 +3,7 @@ FROM node:24-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee
 WORKDIR /app
 # PID 1 that forwards SIGTERM and reaps children: the Gateway's drain (shutdown.ts) needs the signal.
 # The pinned base lags Debian's security fixes: upgrade.
-RUN apt-get update -qq && apt-get -y upgrade && apt-get install -y --no-install-recommends tini && rm -rf /var/lib/apt/lists/*
+RUN apt-get -o Acquire::Retries=5 update -qq && apt-get -o Acquire::Retries=5 -y upgrade && apt-get -o Acquire::Retries=5 install -y --no-install-recommends tini && rm -rf /var/lib/apt/lists/*
 COPY package.json yarn.lock tsconfig.base.json ./
 COPY packages ./packages
 COPY apps/gateway ./apps/gateway
