@@ -70,9 +70,9 @@ describe('storedOpensipsFactory', () => {
     const insert = queries.findIndex(q => /INSERT INTO call_groups/.test(q))
     expect(create).toBeGreaterThanOrEqual(0)
     expect(insert).toBeGreaterThan(create)
-    // Created only where OpenSIPS has no account of that number.
+    // Created only where OpenSIPS has no account of that number in the tenant's domain.
     expect(queries[insert]).toMatch(/NOT EXISTS \(SELECT 1 FROM subscriber/)
-    expect(values[insert]).toEqual(['200', 't', 'Accueil', ['101', '102']])
+    expect(values[insert]).toEqual(['200', 't', 'Accueil', ['101', '102'], 'sip.test'])
     await provider.syncExtensions!([{ extension: '101', userId: 'alice', displayName: 'Alice Martin' }])
     const names = queries.findIndex(q => /INSERT INTO display_names/.test(q))
     expect(values[names]).toEqual(['t', ['101'], ['Alice Martin']])

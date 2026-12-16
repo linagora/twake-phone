@@ -47,20 +47,22 @@ describe('CallGroups', () => {
     expect(db.queries[0]).toMatchObject({ text: 'SELECT number, name, members FROM call_groups WHERE tenant_id = $1 ORDER BY number', values: ['A'] })
   })
 
-  it('creates a group only on a number that is no account of OpenSIPS and no group yet', async () => {
+  it('creates a group only on a number that is no account of its domain and no group of its tenant yet', async () => {
     const db = recorder()
-    const groups = new CallGroups({ pool: db.pool, tenantId: 'A' })
+    const groups = new CallGroups({ pool: db.pool, tenantId: 'A', domain: 'a.example.test' })
     await groups.set({ number: '200', name: ' Accueil  "central" ', members: ['101', '102', '101'] }, 'create')
-    expect(db.queries[0]!.text).toMatch(/^INSERT INTO call_groups .* WHERE NOT EXISTS \(SELECT 1 FROM subscriber s WHERE s.username = \$1::text\) ON CONFLICT \(number\) DO NOTHING$/)
-    // The name as SIP will carry it, the members once each, in order.
-    expect(db.queries[0]!.values).toEqual(['200', 'A', 'Accueil central', ['101', '102']])
+    // The account looked for in the tenant's domain only, the conflict on the tenant's number only (ADR 0036).
+    expect(db.queries[0]!.text).toMatch(/^INSERT INTO call_groups .* WHERE NOT EXISTS \(SELECT 1 FROM subscriber s WHERE s.username = \$1::text AND .*s.domain = \$5::text.*\) ON CONFLICT \(tenant_id, number\) DO NOTHING$/)
+    // The name as SIP will carry it, the members once each, in order; the domain of the tenant.
+    expect(db.queries[0]!.values).toEqual(['200', 'A', 'Accueil central', ['101', '102'], 'a.example.test'])
     // Nothing written, a group of the tenant has the number: said so.
     await expect(new CallGroups({ pool: recorder([{ tenant_id: 'A' }], 0).pool, tenantId: 'A' }).set({ number: '200', name: 'x', members: ['101'] }, 'create')).rejects.toMatchObject({ statusCode: 409, code: 'GROUP_EXISTS' })
-    // Nothing written, an account or another tenant's group has it: the same words for both, nothing about the other tenant.
-    for (const rows of [[], [{ tenant_id: 'B' }]]) {
-      const err = await new CallGroups({ pool: recorder(rows, 0).pool, tenantId: 'A' }).set({ number: '200', name: 'x', members: ['101'] }, 'create').catch((e: Error) => e)
-      expect(err).toMatchObject({ statusCode: 409, code: 'GROUP_NUMBER_TAKEN', message: 'this number is taken' })
-    }
+    // Nothing written and no group of the tenant: an account of its domain has it.
+    const taken = recorder([], 0)
+    const err = await new CallGroups({ pool: taken.pool, tenantId: 'A' }).set({ number: '200', name: 'x', members: ['101'] }, 'create').catch((e: Error) => e)
+    expect(err).toMatchObject({ statusCode: 409, code: 'GROUP_NUMBER_TAKEN', message: 'this number is taken' })
+    // The group looked for is the tenant's own, never another tenant's.
+    expect(taken.queries[1]).toMatchObject({ text: expect.stringMatching(/WHERE number = \$1 AND tenant_id = \$2$/), values: ['200', 'A'] })
   })
 
   it('replaces a group of its tenant only, and says when it has none', async () => {

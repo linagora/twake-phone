@@ -41,7 +41,9 @@ describe('CallFlows', () => {
     expect(db.queries).toHaveLength(1)
     expect(db.queries[0]!.values).toEqual(['A', ['801', '800'], ['queue|g1|120', 'menu|1=e:102~2=q:g1:120|twake-menu']])
     expect(db.queries[0]!.text).toContain('DELETE FROM call_flows WHERE tenant_id = $1 AND NOT (number = ANY($2::text[]))')
-    expect(db.queries[0]!.text).toContain('WHERE call_flows.tenant_id = EXCLUDED.tenant_id')
+    // Keyed by tenant and number (ADR 0036): another tenant's 801 is another row; a route already right is not written again.
+    expect(db.queries[0]!.text).toContain('ON CONFLICT (tenant_id, number) DO UPDATE')
+    expect(db.queries[0]!.text).toContain('WHERE call_flows.route IS DISTINCT FROM EXCLUDED.route')
   })
 
   it('waits for the schema check of the provider before each query', async () => {

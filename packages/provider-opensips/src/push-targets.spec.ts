@@ -45,8 +45,9 @@ describe('PushTargets', () => {
     ])
     expect(db.queries[1]!.text).toContain('coalesce($4::timestamptz, now())')
     expect(db.queries[0]!.text).toMatch(/^DELETE FROM push_targets p WHERE p.tenant_id = \$1 AND NOT EXISTS/)
-    // Another tenant's row on the same extension stays theirs; a row already right is not written again.
-    expect(db.queries[1]!.text).toContain('WHERE push_targets.tenant_id = EXCLUDED.tenant_id AND push_targets.holder IS DISTINCT FROM EXCLUDED.holder')
+    // Keyed by tenant and extension (ADR 0036): another tenant's row stays theirs; a row already right is not written again.
+    expect(db.queries[1]!.text).toContain('ON CONFLICT (tenant_id, extension) DO UPDATE')
+    expect(db.queries[1]!.text).toContain('WHERE push_targets.holder IS DISTINCT FROM EXCLUDED.holder')
     // Nobody: the tenant's rows go, nothing is inserted.
     const none = recorder()
     await new PushTargets({ pool: none.pool }).set([])

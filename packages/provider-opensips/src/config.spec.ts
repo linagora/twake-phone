@@ -98,13 +98,16 @@ describe.skipIf(!hasEnvsubst)('docker/opensips', () => {
     expect(register).toContain('$tU =~ "^[0-9]{1,40}$"')
     // A "no line" read in the table is never kept: it would hide for 60 s the line the Gateway writes meanwhile.
     expect(register).toContain('if ($var(wl_line) == 1)\n\t\t\t\t\t\tcache_store("local", "$var(wl_key)", "1", 60);')
+    // The line is the tenant's (ADR 0036): read and cached for the extension of the request's organisation only.
+    expect(register).toContain(`$var(wl_key) = "wazo:line:" + $avp(tenant) + ":" + $tU;`)
+    expect(register).toContain(`FROM wazo_lines WHERE extension = '$tU' AND tenant_id = '$avp(tenant)'`)
     // mid_registrar is called nowhere else, and never with the lines off (the shared variable guards its only call).
     expect(cfg.match(/mid_registrar_save\(/g)).toHaveLength(1)
     expect(cfg).not.toContain('mid_registrar_lookup')
     // The failure: a challenge answered once with the line's password, a server that does not answer left out 30 s, a
     // line that is refused 5 minutes, the window told 503 and nothing saved.
     const failure = cfg.slice(cfg.indexOf('failure_route[wazo_register_failed] {'))
-    for (const part of ['uac_auth()', '$shv(wazo_lines_mute_until) = $Ts + 30;', 'cache_store("local", "wazo:line:$tU", "0", 300);', 't_reply(503, "Service Unavailable");'])
+    for (const part of ['uac_auth()', '$shv(wazo_lines_mute_until) = $Ts + 30;', 'cache_store("local", "wazo:line:$avp(tenant):$tU", "0", 300);', 't_reply(503, "Service Unavailable");'])
       expect(failure.slice(0, failure.indexOf('\n}\n')), part).toContain(part)
     // Wazo's socket: its address only, nothing in a call it did not place, nothing but its INVITE out of a call.
     expect(cfg).toContain('if ($shv(wazo_lines_on) != 1 || $si != "127.0.0.1") {')
@@ -131,7 +134,7 @@ describe.skipIf(!hasEnvsubst)('docker/opensips', () => {
     expect(cfg).toContain('} else if ($avp(meet_room) != "click-to-call")\n\t\tappend_hf("Twake-Room: meet\\r\\n");')
     // Never a room's grant for Wazo's call, nor a click-to-call's for a room's.
     expect(cfg).toContain('$var(grant_ctc) = "false";\n\tif ($var(ctc_call) == 1)\n\t\t$var(grant_ctc) = "true";')
-    expect(cfg).toContain(`AND (coalesce(g.room, '') = 'click-to-call') = " + $var(grant_ctc) + " AND EXISTS`)
+    expect(cfg).toContain(`AND (coalesce(g.room, '') = 'click-to-call') = " + $var(grant_ctc) + " AND g.tenant_id = '" + $avp(tenant) + "' AND EXISTS`)
     // An offer, and nothing of what Wazo's INVITE writes passes on.
     expect(cfg).toContain('remove_hf_glob("X-Twake-*");\n\t\tremove_hf_glob("Twake-*");')
     expect(cfg).toContain('if ($var(ctc_call) == 1) {\n\t\t$dlg_val(wline) = "1";\n\t\t$acc_extra(via) = "click-to-call";')
@@ -147,8 +150,9 @@ describe.skipIf(!hasEnvsubst)('docker/opensips', () => {
   it('sends the call to a number of `call_flows` to Wazo as it sends one to a mailbox, only with the lines on, before any ring group, and refuses what cannot go there as unreachable, never as a number that does not exist (step 11c-2, ADR 0028)', () => {
     const key = 'twake-wazo-line-test-key-0123456789abcdef'
     const { cfg } = renderWhole({ WAZO_SIP: '127.0.0.1:5100', WAZO_LINES: '1', WAZO_LINE_KEY: key })
-    // Read with the rules of the number dialled, one more column of the first query, never for an account an extension holds.
-    expect(cfg).toContain(`$var(flow_join) = " LEFT JOIN call_flows f ON f.number = '" + $rU + "' AND length(f.route) <= 2000 AND f.route ~ '^[A-Za-z0-9_.:=/~|-]+$' AND NOT EXISTS (SELECT 1 FROM subscriber s WHERE s.username = '" + $rU + "')";`)
+    // Read with the rules of the number dialled, one more column of the first query, never for an account an extension holds:
+    // the flow of the request's organisation, the account of its domain (ADR 0036).
+    expect(cfg).toContain(`$var(flow_join) = " LEFT JOIN call_flows f ON f.tenant_id = '" + $avp(tenant) + "' AND f.number = '" + $rU + "' AND length(f.route) <= 2000 AND f.route ~ '^[A-Za-z0-9_.:=/~|-]+$' AND NOT EXISTS (SELECT 1 FROM subscriber s WHERE s.domain = '" + $avp(domain) + "' AND s.username = '" + $rU + "')";`)
     // After the join of the rules, never among the columns: pg_stat_activity shows 1023 characters of a query, and the SIP e2e looks for that join in it.
     expect(cfg).toContain('$var(flow_col) + $var(rules_from) + $var(flow_join);')
     expect(cfg).toContain('$avp(vm_box);$avp(r_flow)"), rules_loaded);')
@@ -314,7 +318,7 @@ describe.skipIf(!hasEnvsubst)('docker/opensips', () => {
       }
     }
     // The mailbox is read with the first rules only while Wazo is on and the table is there (route[read_failed]).
-    expect(on.cfg).toContain(`$var(vm_col) = ", (SELECT v.mailbox FROM voicemail_boxes v WHERE v.extension = '" + $rU + "' AND v.mailbox ~ '^[0-9]{1,40}@[A-Za-z0-9_-]{1,79}$')";`)
+    expect(on.cfg).toContain(`$var(vm_col) = ", (SELECT v.mailbox FROM voicemail_boxes v WHERE v.tenant_id = '" + $avp(tenant) + "' AND v.extension = '" + $rU + "' AND v.mailbox ~ '^[0-9]{1,40}@[A-Za-z0-9_-]{1,79}$')";`)
     expect(on.cfg).toContain('if ($shv(wazo_on) == 1 && $shv(no11_until) <= $Ts) {')
     expect(on.cfg).toContain('if ($avp(q11) == 1 && route(table_11_missing)) {\n\t\t$shv(no11_until) = $Ts + 30;')
     // Twelve SIP processes with Wazo's socket for the connections the database must take.
@@ -357,8 +361,8 @@ describe.skipIf(!hasEnvsubst)('docker/opensips', () => {
     // OpenSIPS itself): the calls of a caller, of those with no number at a mailbox and at all of them, and of all at
     // the same time, and those of a caller to one mailbox in an hour, all read and counted under one lock; counted in
     // the hour only once the call has its place, counted out when the mailbox does not take it.
-    expect(cfg).toContain('modparam("dialog", "profiles_with_value", "trunk_caller;meet_caller;vm_caller;flow_caller")')
-    expect(cfg).toContain('modparam("dialog", "profiles_no_value", "trunk_out;trunk_emergency;meet_all;vm_all;vm_hidden;flow_all")')
+    expect(cfg).toContain('modparam("dialog", "profiles_with_value", "trunk_caller;trunk_out;meet_caller;vm_caller;flow_caller")')
+    expect(cfg).toContain('modparam("dialog", "profiles_no_value", "trunk_emergency;meet_all;vm_all;vm_hidden;flow_all")')
     const room = vm.slice(vm.indexOf('get_static_lock("vm_count");'), vm.indexOf('release_static_lock("vm_count");'))
     const order = ['get_profile_size("vm_caller"', 'get_profile_size("vm_all"', 'get_profile_size("vm_hidden"', 'cache_add("local", "vm:h:', 'set_dlg_profile("vm_caller"', 'set_dlg_profile("vm_all")', 'set_dlg_profile("vm_hidden")']
     for (const [i, step] of order.entries()) {
@@ -502,7 +506,7 @@ describe.skipIf(!hasEnvsubst)('docker/opensips', () => {
     expect(source.indexOf('t_reply(403, "Not Granted");')).toBeLessThan(source.indexOf('async(sql_query_one('))
     // Marked with the call that takes it as it is read (review 8b, n°3: its From tag and Call-ID, for the Gateway to
     // compare with its own), kept 10 minutes for that: used once, before its expiry, for this person and number only.
-    expect(source).toContain(`"UPDATE dial_out_grants g SET used_by = '" + $ft + "', used_call = '" + $ci + "', expires_at = now() + interval '10 minutes' WHERE g.token = '" + $avp(meet_grant) + "' AND g.used_by IS NULL AND g.extension = '" + $fU + "' AND g.number = '" + $rU + "' AND g.expires_at > now() AND (coalesce(g.room, '') = 'click-to-call') = " + $var(grant_ctc) + " AND EXISTS (SELECT 1 FROM subscriber s WHERE s.username = g.extension) RETURNING 1, coalesce(g.replaces, ''), coalesce(g.join_token, ''), coalesce(g.room, '')"`)
+    expect(source).toContain(`"UPDATE dial_out_grants g SET used_by = '" + $ft + "', used_call = '" + $ci + "', expires_at = now() + interval '10 minutes' WHERE g.token = '" + $avp(meet_grant) + "' AND g.used_by IS NULL AND g.extension = '" + $fU + "' AND g.number = '" + $rU + "' AND g.expires_at > now() AND (coalesce(g.room, '') = 'click-to-call') = " + $var(grant_ctc) + " AND g.tenant_id = '" + $avp(tenant) + "' AND EXISTS (SELECT 1 FROM subscriber s WHERE s.username = g.extension AND s.domain = '" + $avp(domain) + "') RETURNING 1, coalesce(g.replaces, ''), coalesce(g.join_token, ''), coalesce(g.room, '')"`)
     expect(cfg).not.toContain('DELETE FROM dial_out_grants')
     const loaded = section('route[meet_source_loaded]', 'route[meet_call]')
     expect(loaded).toContain('if ($var(meet_rc) == -2) {')
@@ -538,7 +542,7 @@ describe.skipIf(!hasEnvsubst)('docker/opensips', () => {
     // reserved for a call it then refuses goes (review 8b, n°5).
     const outbound = section('route[outbound_loaded]', 'route[outbound_rights]')
     expect(outbound).not.toContain('read_again')
-    expect(outbound).toContain('\t\t$var(o_key) = $(ci{s.md5});\n\t\tsql_query("DELETE FROM outbound_reservations WHERE call_key = \'$var(o_key)\'");')
+    expect(outbound).toContain('\t\t$var(o_key) = $(ci{s.md5});\n\t\tsql_query("DELETE FROM outbound_reservations WHERE call_key = \'$var(o_key)\' AND tenant_id = \'$avp(tenant)\'");')
     expect(outbound.indexOf('DELETE FROM outbound_reservations')).toBeLessThan(outbound.indexOf('t_reply(503, "Call Rules Unavailable");'))
     expect(section('route[meet_source_loaded]', 'route[conference_leg]')).not.toContain('read_again')
     expect(cfg.match(/route\(read_again\)/g)).toHaveLength(2)
@@ -650,7 +654,7 @@ describe.skipIf(!hasEnvsubst)('docker/opensips', () => {
     expect(cfg).toContain('modparam("cfgutils", "shvset", "meet_max_sec=i:1800")')
     expect(call).toContain('if ($dlg_val(trunk) == NULL)\n\t\tcreate_dialog("B");\n\tif ($DLG_timeout > $shv(meet_max_sec))\n\t\t$DLG_timeout = $shv(meet_max_sec);')
     expect(cfg).toContain('if ($dlg_val(meet) == "caller" && $DLG_timeout > $shv(meet_max_sec))\n\t\t$DLG_timeout = $shv(meet_max_sec);')
-    expect(cfg).toContain('modparam("dialog", "profiles_with_value", "trunk_caller;meet_caller;vm_caller;flow_caller")')
+    expect(cfg).toContain('modparam("dialog", "profiles_with_value", "trunk_caller;trunk_out;meet_caller;vm_caller;flow_caller")')
     // The defaults.
     const defaults = render({ MEET_SIP: '192.0.2.20:5080', MEET_SIP_PASSWORD: 'not-a-real-secret-0' }).cfg
     expect(defaults).toContain('$var(pin_cap) = 10;\n\t$var(m_cap) = 2;')
@@ -933,12 +937,12 @@ describe.skipIf(!hasEnvsubst)('docker/opensips', () => {
     const check = preload.indexOf('if (!($avp(callee) =~ "^[A-Za-z0-9._+-]{1,64}$"))')
     expect(check).toBeGreaterThan(0)
     expect(preload.indexOf('$var(preload_query) = "WITH RECURSIVE')).toBeGreaterThan(check)
-    expect(preload).toContain(`WHERE c.extension = '" + $avp(callee) + "'`)
+    expect(preload).toContain(`WHERE c.tenant_id = '" + $avp(tenant) + "' AND c.extension = '" + $avp(callee) + "'`)
     expect(preload).toContain('r.depth < 3')
     // Every list emptied first: sql_query adds to them.
     for (const avp of ['p_ext', 'p_always', 'p_busy', 'p_noanswer', 'p_delay', 'p_dnd', 'p_message', 'p_retry', 'p_name']) expect(preload).toContain(`$(avp(${avp})[*]) = NULL;`)
     // One row per extension reached, with or without rules, and no NULL (sql_query would add "<null>"): the lists stay aligned.
-    expect(preload).toContain('FROM (SELECT DISTINCT extension FROM reach) AS x LEFT JOIN call_rules r ON r.extension = x.extension')
+    expect(preload).toContain(`FROM (SELECT DISTINCT extension FROM reach) AS x LEFT JOIN call_rules r ON r.tenant_id = '" + $avp(tenant) + "' AND r.extension = x.extension`)
     // Each query is asynchronous (the rules, the first of them with the caller's name, the names of a Replaces, the
     // members of a group, the preload, whether the callee can be woken), none is run where async is not available.
     // The trunk of a call to the public network, the direct number of a call from it: step 6; the caller's rights and
@@ -948,11 +952,18 @@ describe.skipIf(!hasEnvsubst)('docker/opensips', () => {
     // the default trunk, the direct numbers and the sites on it every 15 s, in a timer of its own, never in a call (an emergency
     // call's fallback when the trunk of the call cannot be read, with its caller's own number or site). The last two make the
     // direct number's and the trunk's reads again, synchronously, when OpenSIPS dropped them (route[read_again]).
-    // One more withdraws what twake_outbound() reserved for a call it refuses after all (review 8b, n°5).
-    expect(cfg.match(/sql_query/g)).toHaveLength(19)
+    // One more withdraws what twake_outbound() reserved for a call it refuses after all (review 8b, n°5). ADR 0036: the
+    // organisation of a request's domain and that of a trunk's server, each read through the cache (only when it has
+    // not got it), and the organisation the default trunk of the timer is read for.
+    expect(cfg.match(/sql_query/g)).toHaveLength(22)
+    const tenant = section('route[tenant]', 'route[trunk_in]')
+    expect(tenant.indexOf('if (!cache_fetch("local", "$var(t_key)", $var(t_id))) {')).toBeLessThan(tenant.indexOf('sql_query_one('))
+    const trunkIn = section('route[trunk_in]', 'route[trunk_in_loaded]')
+    expect(trunkIn.indexOf('if (!cache_fetch("local", "$var(tt_key)", $var(tt_dom))) {')).toBeLessThan(trunkIn.indexOf('sql_query_one("SELECT sd.domain FROM dispatcher'))
     expect(cfg.match(/async\(sql_query/g)).toHaveLength(10)
     const timer = cfg.slice(cfg.indexOf('\ntimer_route[default_trunk, 15] {'), cfg.indexOf('\nroute[emergency_failed] {'))
-    expect(timer.match(/sql_query(_one)?\(/g)).toHaveLength(3)
+    // The organisation the default trunk is read for, then its trunk, direct numbers and sites.
+    expect(timer.match(/sql_query(_one)?\(/g)).toHaveLength(4)
     expect(section('route[tables_4c_missing]', 'route[table_11_missing]').match(/sql_query_one\(/g)).toHaveLength(1)
     expect(section('route[table_11_missing]', 'route[table_5_missing]').match(/sql_query_one\(/g)).toHaveLength(1)
     expect(cfg.match(/route\(table_11_missing\)/g)).toHaveLength(1)
@@ -982,7 +993,7 @@ describe.skipIf(!hasEnvsubst)('docker/opensips', () => {
     const check = query.indexOf('if (!($rU =~ "^[A-Za-z0-9._+-]{1,64}$"))')
     expect(check).toBeGreaterThan(0)
     expect(query.indexOf('$var(rules_query) = "SELECT')).toBeGreaterThan(check)
-    expect(query).toContain(`FROM (SELECT 1) AS one LEFT JOIN call_rules r ON r.extension = '" + $rU + "'"`)
+    expect(query).toContain(`FROM (SELECT 1) AS one LEFT JOIN call_rules r ON r.tenant_id = '" + $avp(tenant) + "' AND r.extension = '" + $rU + "'"`)
     expect(query).toContain('dnd_until > now()')
     // One query, built in one place (the first read adds the caller's name and the group check), read asynchronously.
     expect(cfg.match(/sql_query_one\("\$var\(rules_query\)"/g)).toHaveLength(2)
@@ -1090,8 +1101,9 @@ describe.skipIf(!hasEnvsubst)('docker/opensips', () => {
 
   it('keeps what the caller dialled in the CDRs, next to the extension the call reached', () => {
     const { cfg } = render()
-    expect(cfg).toContain('modparam("acc", "extra_fields", "db: caller; callee; dialled; external; via")')
-    expect(cfg).toContain('modparam("acc", "extra_fields", "evi: caller; callee; dialled")')
+    // With the tenant of the call (ADR 0036): two organisations' 101 never share a history.
+    expect(cfg).toContain('modparam("acc", "extra_fields", "db: caller; callee; dialled; external; via; tenant_id")')
+    expect(cfg).toContain('modparam("acc", "extra_fields", "evi: caller; callee; dialled; tenant_id")')
     expect(cfg).toContain('$acc_extra(dialled) = $rU;')
     // A number of the public network, in E.164 (step 6); the extension a direct number reaches.
     expect(cfg).toContain('$acc_extra(dialled) = $var(num);')
@@ -1147,13 +1159,15 @@ describe.skipIf(!hasEnvsubst)('docker/opensips', () => {
     const section = (name: string, next: string) => cfg.slice(cfg.indexOf(`${name} {`), cfg.indexOf(`${next} {`))
     // A group is a number no account has, checked in the first read; its members are read asynchronously.
     const next = section('route[rules_next]', 'route[rules_loaded]')
-    expect(next).toContain(`CASE WHEN EXISTS (SELECT 1 FROM call_groups g WHERE g.number = '" + $rU + "') AND NOT EXISTS (SELECT 1 FROM subscriber s WHERE s.username = '" + $rU + "') THEN 1 ELSE 0 END`)
+    // The group and the account of the request's organisation (ADR 0036).
+    expect(next).toContain(`CASE WHEN EXISTS (SELECT 1 FROM call_groups g WHERE g.tenant_id = '" + $avp(tenant) + "' AND g.number = '" + $rU + "') AND NOT EXISTS (SELECT 1 FROM subscriber s WHERE s.domain = '" + $avp(domain) + "' AND s.username = '" + $rU + "') THEN 1 ELSE 0 END`)
     const step = section('route[rules_step]', 'route[rules_decide]')
     expect(step).toContain('if ($avp(fwd_hops) == 0 && $avp(d_loaded) == NULL && $avp(r_group) == 1) {')
     expect(step.indexOf('route(group_next);')).toBeLessThan(step.indexOf('route(rules_decide);'))
     const query = section('route[group_next]', 'route[group_loaded]')
-    expect(query).toContain(`WHERE g.number = '" + $rU + "' AND x.ext <> '" + $var(group_caller) + "'`)
-    expect(query).toContain('NOT EXISTS (SELECT 1 FROM call_rules r WHERE r.extension = x.ext AND r.dnd AND (r.dnd_until IS NULL OR r.dnd_until > now()))')
+    expect(query).toContain(`WHERE g.tenant_id = '" + $avp(tenant) + "' AND g.number = '" + $rU + "' AND x.ext <> '" + $var(group_caller) + "'`)
+    // A member's "do not disturb" in the group's organisation only.
+    expect(query).toContain('NOT EXISTS (SELECT 1 FROM call_rules r WHERE r.tenant_id = g.tenant_id AND r.extension = x.ext AND r.dnd AND (r.dnd_until IS NULL OR r.dnd_until > now()))')
     expect(query).toContain('ORDER BY x.pos')
     for (const avp of ['g_ext', 'g_name']) expect(query).toContain(`$(avp(${avp})[*]) = NULL;`)
     // Each window is a branch that knows its member; nobody to ring is a refusal through the transaction.
@@ -1253,8 +1267,8 @@ describe.skipIf(!hasEnvsubst)('docker/opensips', () => {
     expect(next.indexOf('route(rtp_offer);')).toBeLessThan(next.indexOf('async('))
     // Only while a Gateway listens for the events that say whom to wake (it keeps alive_until ahead, and lets it go
     // once it stops): nobody else would wake the browser, the call would wait for nothing.
-    expect(next).toContain(`$var(wake_query) = "SELECT 1 FROM push_targets WHERE extension = '" + $avp(callee) + "' AND alive_until > now()";`)
-    expect(section('route[group_next]', 'route[group_loaded]')).toContain('EXISTS (SELECT 1 FROM push_targets p WHERE p.extension = x.ext AND p.alive_until > now())')
+    expect(next).toContain(`$var(wake_query) = "SELECT 1 FROM push_targets WHERE tenant_id = '" + $avp(tenant) + "' AND extension = '" + $avp(callee) + "' AND alive_until > now()";`)
+    expect(section('route[group_next]', 'route[group_loaded]')).toContain('EXISTS (SELECT 1 FROM push_targets p WHERE p.tenant_id = g.tenant_id AND p.extension = x.ext AND p.alive_until > now())')
     expect(next).toContain('async(sql_query_one("$var(wake_query)", "$avp(wake_row)"), wake_loaded);')
     expect(next).toContain('if ($shv(no5_until) > $Ts || ')
     // The table missing (to_regclass, never a guess): nobody woken for 30 s, the read made again without it.
@@ -1275,7 +1289,8 @@ describe.skipIf(!hasEnvsubst)('docker/opensips', () => {
     expect(hold).toContain('$var(wait) = 25;')
     expect(hold).toContain('if ($avp(r_noanswer) != NULL && $avp(r_delay) != NULL)\n\t\t$var(wait) = $avp(r_delay);')
     expect(hold.indexOf('$T_fr_inv_timeout = $var(wait);')).toBeLessThan(hold.indexOf('t_wait_for_new_branches()'))
-    expect(hold).toContain('$avp(wake_filter) = "aor=" + $avp(callee);')
+    // The window of the callee of the request's domain (use_domain 1, ADR 0036: the AOR is extension@domain).
+    expect(hold).toContain('$avp(wake_filter) = "aor=" + $avp(callee) + "@" + $avp(domain);')
     // A window that registers, or one back with the Contact it had (a WebSocket that died, reconnected).
     for (const event of ['E_UL_CONTACT_INSERT', 'E_UL_CONTACT_UPDATE']) expect(hold).toContain(`notify_on_event("${event}", $avp(wake_filter), "woken", $var(wait))`)
     // A window that registered before the registrations were followed (while the table was read) rings: not woken.
@@ -1317,7 +1332,8 @@ describe.skipIf(!hasEnvsubst)('docker/opensips', () => {
     expect(dead.indexOf('route(past_dead_branches);')).toBeLessThan(dead.indexOf('route(group_hold);'))
     expect(section('route[relay_call]', 'route[relay_failed]')).toContain('if ($var(relay_rc) == -6 && $var(relay_request) == 1 && $avp(group) != NULL && ($avp(gd_ext) != NULL || $avp(g_woken) > 0))\n\t\treturn(4);')
     expect(groupHold).toContain('$avp(ev_callee) = $var(member);')
-    expect(section('route[group_woken]', 'route[group_next]')).toContain('$(msg.branch.attr(gext)[0]) = $avp(aor);')
+    // The member is the extension of the address of record (extension@domain with use_domain 1, ADR 0036).
+    expect(section('route[group_woken]', 'route[group_next]')).toContain('$(msg.branch.attr(gext)[0]) = $(avp(aor){s.select,0,@});')
     // Only the request route holds: failure_route says so before it may relay, and never reaches the hold.
     const failure = cfg.slice(cfg.indexOf('failure_route[call_failed]'))
     expect(failure).toContain('$var(relay_request) = 0;')
@@ -1477,14 +1493,18 @@ describe.skipIf(!hasEnvsubst)('docker/opensips', () => {
     // The default trunk, read every 15 s into shared variables; none: 0.
     expect(cfg).toContain('modparam("cfgutils", "shvset", "dt_setid=i:0")')
     const timer = section('timer_route[default_trunk, 15]', 'route[emergency_failed]')
-    expect(timer).toContain('FROM trunks ORDER BY position LIMIT 1')
+    // Whose: the organisation the Gateway names in `dispatcher`, with its domain; its trunks only (ADR 0036).
+    expect(timer.indexOf('FROM dispatcher d JOIN sip_domains sd ON sd.tenant_id = substr(d.attrs, 8)')).toBeGreaterThan(0)
+    expect(timer.indexOf('FROM dispatcher d JOIN sip_domains')).toBeLessThan(timer.indexOf("FROM trunks WHERE tenant_id = '$var(tenant)' ORDER BY position LIMIT 1"))
+    expect(timer).toContain('$shv(dt_tenant) = $var(tenant);')
     expect(timer).toContain('$shv(dt_setid) = $var(d_setid);')
     expect(timer).toContain('} else if ($rc == -2) {\n\t\t# No trunk any more.\n\t\t$shv(dt_setid) = 0;')
     // Taken for an emergency call when the trunk could not be read, or none of its servers is up.
     const fallback = section('route[default_trunk]', 'timer_route[default_trunk, 15]')
-    expect(fallback).toContain('if ($shv(dt_setid) == 0 || ($var(same) == 0 && $avp(t_setid) != NULL && $avp(t_setid) == $shv(dt_setid)))\n\t\treturn(-1);')
+    // Never another organisation's trunk (ADR 0036): the memory is that of the organisation it was read for.
+    expect(fallback).toContain('if ($shv(dt_setid) == 0 || $shv(dt_tenant) != $avp(tenant) || ($var(same) == 0 && $avp(t_setid) != NULL && $avp(t_setid) == $shv(dt_setid)))\n\t\treturn(-1);')
     const loaded = section('route[trunk_out_loaded]', 'route[trunk_out_send]')
-    const send = section('route[trunk_out_send]', 'route[outbound_count]')
+    const send = section('route[trunk_out_send]', 'route[outbound_query]')
     expect(loaded).toContain('if ($avp(num_class) == "emergency" && route(default_trunk)) {')
     expect(send).toContain('if (!route(default_trunk) || !ds_select_dst($avp(t_setid), 8, "f")) {\n\t\t\troute(emergency_failed, "no server up");')
     // Never cut at TRUNK_MAX_CALL_SEC.
@@ -1492,7 +1512,11 @@ describe.skipIf(!hasEnvsubst)('docker/opensips', () => {
     // Review 6b, n°2: nothing of step 6b is read for it (rights, caps, thresholds): it goes once the trunk is known,
     // told to the Gateway, never refused for it. The others go through the rules (route[outbound_query]) first.
     const emergency = loaded.slice(loaded.lastIndexOf('if ($avp(num_class) != "emergency") {'))
-    expect(emergency).toContain('route(outbound_fraud);\n\t\troute(outbound_count);\n\t\troute(outbound_query);\n\t\texit;\n\t}')
+    // ADR 0017: the volume thresholds before the rights and the caps (an attempt refused for those still counts); the
+    // calls in progress counted, then the query.
+    expect.soft(emergency.indexOf('route(outbound_fraud);')).toBeGreaterThan(0)
+    expect.soft(emergency.indexOf('route(outbound_fraud);')).toBeLessThan(emergency.indexOf('get_static_lock("outbound_count");'))
+    expect(emergency).toContain('release_static_lock("outbound_count");\n\t\troute(outbound_query);\n\t\texit;\n\t}')
     expect(emergency.replace(/#.*$/gm, '').trimEnd().endsWith('route(emergency_event);\n\troute(trunk_out_send);\n}')).toBe(true)
     expect(section('route[trunk_out]', 'route[default_trunk]')).not.toContain('twake_outbound')
     // Every failure of it, the operator's refusal included: "call from another phone".
@@ -1517,7 +1541,8 @@ describe.skipIf(!hasEnvsubst)('docker/opensips', () => {
     expect(loaded).toContain('append_to_reply("Twake-Call-Refused: policy-unavailable\\r\\n");\n\t\tt_reply(503, "Call Rules Unavailable");')
     expect(loaded).not.toContain('no-trunk')
     // n°10: the calls in progress counted under one lock, this one in, before the query.
-    expect(section('route[outbound_count]', 'route[outbound_query]')).toContain('get_static_lock("outbound_count");\n\tset_dlg_profile("trunk_caller", "$avp(caller)");\n\tset_dlg_profile("trunk_out");\n\tget_profile_size("trunk_caller", "$avp(caller)", $var(u_active));\n\tget_profile_size("trunk_out", , $var(t_active));\n\trelease_static_lock("outbound_count");')
+    // Per caller of an organisation and per organisation (ADR 0036): two organisations' 101 are two callers.
+    expect(section('route[trunk_out_loaded]', 'route[trunk_out_send]')).toContain('get_static_lock("outbound_count");\n\t\t$var(o_who) = $avp(caller) + "@" + $avp(tenant);\n\t\tset_dlg_profile("trunk_caller", "$var(o_who)");\n\t\tset_dlg_profile("trunk_out", "$avp(tenant)");\n\t\tget_profile_size("trunk_caller", "$var(o_who)", $var(u_active));\n\t\tget_profile_size("trunk_out", "$avp(tenant)", $var(t_active));\n\t\trelease_static_lock("outbound_count");\n\t\troute(outbound_query);')
     // n°1: no redirection to the operator anywhere; the fallback is an extension or a group, rung once, never for a
     // number nobody holds, never after a CANCEL.
     expect(cfg).not.toMatch(/t_reply\(30[0-9]|trunk_fallback|fallback_number/)
@@ -1875,7 +1900,8 @@ describe.skipIf(!hasEnvsubst)('docker/opensips', () => {
     expect(out).toContain('$var(presented) = "coalesce(d.number, t.default_number)";')
     expect(out).toContain('if ($avp(num_class) == "emergency") {\n\t\t$var(presented) = "coalesce(e.number, d.number, t.default_number)";')
     // The people of a site are joined to the accounts by their holder, as the profiles of step 6b; the caller's user name is checked first.
-    expect(out).toContain('JOIN subscriber sb ON sb.holder = eu.user_id WHERE es.trunk_id = t.id AND sb.username = \'" + $var(ext) + "\'')
+    // In the caller's domain, sites of the trunk's organisation (ADR 0036).
+    expect(out).toContain(`JOIN subscriber sb ON sb.holder = eu.user_id AND sb.domain = '" + $avp(domain) + "' WHERE es.trunk_id = t.id AND es.tenant_id = t.tenant_id AND sb.username = '" + $var(ext) + "'`)
     expect(out.indexOf('if ($avp(caller) =~ "^[A-Za-z0-9._+-]{1,64}$")')).toBeLessThan(out.indexOf('emergency_sites'))
     // The site's trunk first, for an emergency call only.
     expect(out).toContain('$var(site_order) = "(e.number IS NULL), ";')
@@ -1893,12 +1919,15 @@ describe.skipIf(!hasEnvsubst)('docker/opensips', () => {
     expect(timer.indexOf('$shv(es_gen) = $var(es_next);')).toBeGreaterThan(timer.indexOf('cache_store("local", "$var(es_key)"'))
     expect(timer.match(/if \(\$rc == 1 \|\| \$rc == -2\) \{/g)).toHaveLength(2)
     expect(cfg).toContain('modparam("cfgutils", "shvset", "es_gen=i:0")')
-    expect(timer).toContain('es.trunk_id = (SELECT id FROM trunks ORDER BY position LIMIT 1)')
+    // The sites of the organisation the default trunk is read for, on that trunk (ADR 0036).
+    expect(timer).toContain(`WHERE es.tenant_id = '$var(tenant)' AND es.trunk_id = (SELECT id FROM trunks WHERE tenant_id = '$var(tenant)' ORDER BY position LIMIT 1)`)
     const fallback = section('route[default_trunk]', 'timer_route[default_trunk, 15]')
     expect(fallback).toContain('$(var(es){s.select,1,|}{s.int}) >= $shv(es_gen)')
     // The number is kept with the trunk it was read for: a default trunk that changed presents none of the old one.
     expect(fallback).toContain('$(var(es){s.select,2,|}{s.int}) == $shv(dt_setid)')
-    expect(fallback.indexOf('"es:$avp(caller)"')).toBeGreaterThan(fallback.indexOf('"dn:$avp(caller)"'))
+    // Kept per organisation and extension (ADR 0036): another organisation's 101 never presents this one's number.
+    expect(fallback.indexOf('"dn:$avp(tenant):$avp(caller)"')).toBeGreaterThan(0)
+    expect(fallback.indexOf('"es:$avp(tenant):$avp(caller)"')).toBeGreaterThan(fallback.indexOf('"dn:$avp(tenant):$avp(caller)"'))
     expect(fallback).toContain('$avp(t_presented) = $(var(es){s.select,0,|});')
   })
 
@@ -1915,7 +1944,7 @@ describe.skipIf(!hasEnvsubst)('docker/opensips', () => {
     expect(section('route[default_trunk]', 'timer_route[default_trunk, 15]')).toContain('$(var(dn){s.select,1,|}{s.int}) >= $shv(dn_gen)')
     expect(cfg).toContain('modparam("cfgutils", "shvset", "dn_gen=i:0")')
     // n°10: the emergency calls known as such in the database (their profile), a day at most, 2 h once restored.
-    expect(cfg).toContain('modparam("dialog", "profiles_no_value", "trunk_out;trunk_emergency;meet_all;vm_all;vm_hidden;flow_all")')
+    expect(cfg).toContain('modparam("dialog", "profiles_no_value", "trunk_emergency;meet_all;vm_all;vm_hidden;flow_all")')
     const entry = readFileSync(join(dir, 'entrypoint.sh'), 'utf8')
     expect(entry).toContain(`-c "SELECT twake_outbound_restart(${EMERGENCY_RESTORED_SEC})"`)
     // n°4: before OpenSIPS starts, after the tables are there.

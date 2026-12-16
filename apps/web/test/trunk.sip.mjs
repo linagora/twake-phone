@@ -242,12 +242,12 @@ const hangupOut = async (phone, call) => {
 /** What an extension used today (outbound_usage, kept as the CDRs are written: theirs all written first). */
 const usage = async ext => {
   for (const id of hungUp.splice(0)) await cdrOf(id)
-  const row = (await db.query("SELECT calls, seconds FROM outbound_usage WHERE scope = 'user' AND subject = $1 AND period = 'd' AND start = (now() AT TIME ZONE 'Europe/Paris')::date", [ext])).rows[0]
+  const row = (await db.query("SELECT calls, seconds FROM outbound_usage WHERE tenant_id = $2 AND scope = 'user' AND subject = $1 AND period = 'd' AND start = (now() AT TIME ZONE 'Europe/Paris')::date", [ext, TENANT])).rows[0]
   return { calls: Number(row?.calls ?? 0), seconds: Number(row?.seconds ?? 0) }
 }
 /** What an extension used today, as if its earlier calls had. */
 const seedUsage = (ext, calls, seconds) =>
-  db.query("INSERT INTO outbound_usage (scope, subject, period, start, calls, seconds) VALUES ('user', $1, 'd', (now() AT TIME ZONE 'Europe/Paris')::date, $2, $3) ON CONFLICT (scope, subject, period, start) DO UPDATE SET calls = EXCLUDED.calls, seconds = EXCLUDED.seconds", [ext, calls, seconds])
+  db.query("INSERT INTO outbound_usage (tenant_id, scope, subject, period, start, calls, seconds) VALUES ($4, 'user', $1, 'd', (now() AT TIME ZONE 'Europe/Paris')::date, $2, $3) ON CONFLICT (tenant_id, scope, subject, period, start) DO UPDATE SET calls = EXCLUDED.calls, seconds = EXCLUDED.seconds", [ext, calls, seconds, TENANT])
 /** How many seconds each call (by Call-ID) has left before its dialog ends it (dlg_list). */
 const dialogLeft = async callIds => {
   const dialogs = (await mi('dlg_list')).result?.Dialogs ?? []
@@ -969,7 +969,7 @@ try {
   await step('review 6b, n°1, n°3, n°9: a call from the operator to a direct number nobody takes rings its fallback inside (the number\'s own, else its trunk\'s: an extension or a ring group), counted as any call; never after a decline, a "do not disturb", a CANCEL, nor for a number nobody holds (404)', async () => {
     // Registered for 300 s at the start: registered again, the steps before took longer than that.
     for (const p of [p301, p303]) expect(`registration of ${p.user} again`, (await p.register()) === 200)
-    await db.query("INSERT INTO call_groups (number, tenant_id, name, members) VALUES ('3900', $1, 'Accueil', '{301,302}'), ('3901', $1, 'Standard', '{301}') ON CONFLICT (number) DO UPDATE SET members = EXCLUDED.members", [TENANT])
+    await db.query("INSERT INTO call_groups (number, tenant_id, name, members) VALUES ('3900', $1, 'Accueil', '{301,302}'), ('3901', $1, 'Standard', '{301}') ON CONFLICT (tenant_id, number) DO UPDATE SET members = EXCLUDED.members", [TENANT])
     const grp = { id: 'grp', trunkId: 'main', first: '+33199000304', last: '+33199000304', target: '3901', fallbackTarget: '303' }
     await tables.set([{ ...main, fallbackTarget: '3900' }, backup], [dids[0], { ...dids[1], fallbackTarget: '301' }, grp])
     const rang = (p, callId) => p.until(`the call ${callId}`, () => [...p.calls.values()].find(c => c.callId === callId && c.invite), 8_000)
@@ -1015,7 +1015,7 @@ try {
       p303.st.answerDelayMs = 200
     }
     // "Do not disturb" on the desk: its refusal, never the fallback.
-    await db.query("INSERT INTO call_rules (extension, tenant_id, dnd) VALUES ('303', $1, true) ON CONFLICT (extension) DO UPDATE SET dnd = true, dnd_until = NULL", [TENANT])
+    await db.query("INSERT INTO call_rules (extension, tenant_id, dnd) VALUES ('303', $1, true) ON CONFLICT (tenant_id, extension) DO UPDATE SET dnd = true, dnd_until = NULL", [TENANT])
     try {
       const placed = await C.call('+33199000303')
       const dnd = await placed.final
@@ -1046,7 +1046,7 @@ try {
   })
 
   await step('second review 6b, n°9: the fallback of a direct number is a ring group that holds its target (303 busy, the group 3902 of 303 and 301): 301 rings and answers, 303 is never rung again', async () => {
-    await db.query("INSERT INTO call_groups (number, tenant_id, name, members) VALUES ('3902', $1, 'Accueil et bureau', '{303,301}') ON CONFLICT (number) DO UPDATE SET members = EXCLUDED.members", [TENANT])
+    await db.query("INSERT INTO call_groups (number, tenant_id, name, members) VALUES ('3902', $1, 'Accueil et bureau', '{303,301}') ON CONFLICT (tenant_id, number) DO UPDATE SET members = EXCLUDED.members", [TENANT])
     await tables.set([main, backup], [dids[0], { ...dids[1], fallbackTarget: '3902' }])
     p303.st.answerWith = '486 Busy Here'
     try {
@@ -1178,7 +1178,7 @@ try {
       const dialog = parseDlgContext((await mi('dlg_list_ctx', { callid: x.callId })).result)
       expect('the dialog of the call, as the Gateway reads it', dialog?.state === 4 && dialog.caller === '301' && dialog.callerTag === fromTag && dialog.values.callee === '302' && dialog.values.callee_tag === rung.tag, JSON.stringify(dialog))
       // 302 forwards everything to 303 meanwhile: never the call that takes the place of its own.
-      await db.query("INSERT INTO call_rules (extension, tenant_id, forward_always) VALUES ('302', $1, '303') ON CONFLICT (extension) DO UPDATE SET forward_always = '303'", [TENANT])
+      await db.query("INSERT INTO call_rules (extension, tenant_id, forward_always) VALUES ('302', $1, '303') ON CONFLICT (tenant_id, extension) DO UPDATE SET forward_always = '303'", [TENANT])
       const at303 = p303.calls.size
       const replaces = `${x.callId};to-tag=${rung.tag};from-tag=${fromTag}`
       const lk = await room('301')

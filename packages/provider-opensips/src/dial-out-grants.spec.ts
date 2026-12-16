@@ -134,8 +134,11 @@ if (process.env.TEST_DATABASE_URL) {
 
     const tpl = readFileSync(fileURLToPath(new URL('../../../docker/opensips/opensips.cfg.tpl', import.meta.url)), 'utf8')
     const line = tpl.split('\n').find(l => l.includes('$var(meet_query) = "UPDATE dial_out_grants'))!
-    /** route[meet_source]'s query for an INVITE carrying `grant`, From `from` (its tag `tag`), to `to`, of Call-ID `callId`; a room's call, or Wazo's click-to-call (`ctc`). */
-    const query = (grant: string, from: string, to: string, tag = 'SCL_tag', callId = 'call-1', ctc = false) =>
+    /**
+     * route[meet_source]'s query for an INVITE carrying `grant`, From `from` (its tag `tag`), to `to`, of Call-ID `callId`; a room's call, or Wazo's
+     * click-to-call (`ctc`); of the tenant and domain the request came in (`org`: those of the accounts by default).
+     */
+    const query = (grant: string, from: string, to: string, tag = 'SCL_tag', callId = 'call-1', ctc = false, org = { tenant: 'spec', domain: 'sip.example.test' }) =>
       line
         .slice(line.indexOf('"') + 1, line.lastIndexOf('"'))
         .replace(`'" + $ft + "'`, `'${tag}'`)
@@ -144,7 +147,9 @@ if (process.env.TEST_DATABASE_URL) {
         .replace(`'" + $fU + "'`, `'${from}'`)
         .replace(`'" + $rU + "'`, `'${to}'`)
         .replace(`" + $var(grant_ctc) + "`, String(ctc))
-    const take = async (grant: string, from: string, to: string) => (await pool.query(query(grant, from, to))).rowCount
+        .replace(`'" + $avp(tenant) + "'`, `'${org.tenant}'`)
+        .replace(`'" + $avp(domain) + "'`, `'${org.domain}'`)
+    const take = async (grant: string, from: string, to: string, org?: { tenant: string; domain: string }) => (await pool.query(query(grant, from, to, undefined, undefined, false, org))).rowCount
     /** The same query's row, as OpenSIPS reads it into its AVPs (meet_known, meet_replaces, meet_join, meet_room). */
     const taken = async (grant: string, from: string, to: string, tag?: string, callId?: string, ctc = false) => (await pool.query({ text: query(grant, from, to, tag, callId, ctc), rowMode: 'array' })).rows
 
@@ -198,6 +203,9 @@ if (process.env.TEST_DATABASE_URL) {
     it('takes a grant once, before its expiry, for its person and its number only', async () => {
       const grants = new DialOutGrants({ pool, ready, tenantId: 'spec' })
       const token = await grants.grant('9101', '+33612345678')
+      // The 9101 of another organisation (ADR 0036), or of another domain: not that grant.
+      expect(await take(token, '9101', '+33612345678', { tenant: 'other', domain: 'sip.example.test' })).toBe(0)
+      expect(await take(token, '9101', '+33612345678', { tenant: 'spec', domain: 'other.example.test' })).toBe(0)
       // Another person, another number: not that grant.
       expect(await take(token, '9102', '+33612345678')).toBe(0)
       expect(await take(token, '9101', '+33612345679')).toBe(0)

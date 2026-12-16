@@ -1444,8 +1444,9 @@ try {
     await alice.page.locator('#group-number-error').filter({ hasText: 'Ce numéro est déjà pris' }).waitFor()
     await alice.page.getByRole('alert').filter({ hasText: '1 erreur' }).waitFor()
     // An account an older Gateway left in subscriber (nobody's extension any more): OpenSIPS would route 106 as an
-    // extension, so no group gets it either (the provider checks subscriber).
-    await db.query("INSERT INTO subscriber (username, domain, password, ha1, ha1_sha256, ha1_sha512t256) VALUES ('106', '', '', 'x', 'x', 'x') ON CONFLICT DO NOTHING")
+    // extension of this domain (ADR 0036: an account is extension@domain), so no group gets it either (the provider
+    // checks subscriber).
+    await db.query("INSERT INTO subscriber (username, domain, password, ha1, ha1_sha256, ha1_sha512t256) VALUES ('106', $1, '', 'x', 'x', 'x') ON CONFLICT DO NOTHING", [SIP_DOMAIN.toLowerCase()])
     expectEqual(await save('106'), '409 GROUP_NUMBER_TAKEN', 'creating group 106')
     // Said next to the number (its error, tied to the field), the form saying how many problems it has.
     await alice.page.locator('#group-number-error').filter({ hasText: 'Ce numéro est déjà pris' }).waitFor()
@@ -4178,7 +4179,7 @@ try {
     await step('step 11c-2: a flow Wazo no longer has (its route names a queue Asterisk lacks) is told unreachable (480, never 404) and is a missed call of the flow; a route OpenSIPS would not read is left out', async () => {
       // A row written by hand, as the Gateway's would be had Wazo lost the group meanwhile (the next round of the Gateway puts the rows right).
       const missedAfter = await lastId('missed_calls')
-      await db.query("INSERT INTO call_flows (number, tenant_id, route) VALUES ('819', $1, 'queue|grp-nobody-has-it|20') ON CONFLICT (number) DO UPDATE SET route = EXCLUDED.route", [TENANT])
+      await db.query("INSERT INTO call_flows (number, tenant_id, route) VALUES ('819', $1, 'queue|grp-nobody-has-it|20') ON CONFLICT (tenant_id, number) DO UPDATE SET route = EXCLUDED.route", [TENANT])
       try {
         const ended = await dialUntilEnded(alice.page, '819')
         expectEqual(ended.endStatus, 480, 'SIP status of a call to a flow Asterisk lacks')
@@ -4519,7 +4520,7 @@ try {
     await setStatus(jean, 'Ne pas déranger')
     const started = new Date().toISOString()
     const accFrom = await lastId('acc')
-    const usage = async () => (await db.query('SELECT coalesce(sum(calls), 0)::int AS calls, coalesce(sum(seconds), 0)::int AS seconds FROM outbound_usage')).rows[0]
+    const usage = async () => (await db.query('SELECT coalesce(sum(calls), 0)::int AS calls, coalesce(sum(seconds), 0)::int AS seconds FROM outbound_usage WHERE tenant_id = $1', [TENANT])).rows[0]
     const used = await usage()
     expectEqual((await api('PUT', '/admin/outbound', { policy: { caps: { concurrent: 1 }, fraud: FRAUD } })).statusCode, 200, 'PUT /admin/outbound (one external call at a time)')
     try {
