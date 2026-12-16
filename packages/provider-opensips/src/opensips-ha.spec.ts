@@ -46,7 +46,7 @@ describe.skipIf(!hasEnvsubst)('the standby that takes over (active/standby)', ()
 
 describe.skipIf(!hasEnvsubst)('the registration to the operator (brief §B6)', () => {
   it('registers the operator trunk from the active instance only (REGISTRANT_ENABLED), never from a hot standby; on by default', () => {
-    for (const env of [{}, { REGISTRANT_ENABLED: '1' }]) {
+    for (const env of [{}, { REGISTRANT_ENABLED: '1' }] as Record<string, string>[]) {
       const { status, stderr, cfg } = render(env)
       expect(status, stderr).toBe(0)
       expect(cfg).toContain('loadmodule "uac_registrant.so"')
