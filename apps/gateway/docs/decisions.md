@@ -4,6 +4,27 @@ Decisions taken on @twake/telephony-gateway, oldest first. Append only: a decisi
 
 Categories: UX, UI, Product, Architecture, Infra, Tech.
 
+## 2026-12-16, [Architecture] Replicas share their state through PostgreSQL, not Redis
+
+- Decision: several Gateways run behind one Service on one PostgreSQL. The event bus is LISTEN/NOTIFY (`PgEventBus`; larger messages in pieces; presence of the screens announced by each replica, lapsing after 15 s); WebSocket tickets, rate limits and the locks of the periodic jobs (`runExclusive`, `pg_try_advisory_lock`) are in the Store. The in-memory `EventBus` stays for development and tests.
+- Decided by: default choice of the orchestrator session on the HA brief of the infrastructure team (dev notes, 2026-12-16: "Bus : LISTEN/NOTIFY, pas Redis"), not yet confirmed by Clément Guyon.
+- Why: PostgreSQL is already there; Redis would add a service to run and secure for a few messages a second.
+- Scope: `apps/gateway` (`events.ts`, `auth.ts`, `contacts.ts`, `app.ts`, `directory-sync.ts`, `store/`, migration 025). LISTEN needs one direct connection per Gateway: `EVENTS_DATABASE_URL` when a pooler in transaction mode is in front.
+
+## 2026-12-16, [Architecture] Every replica listens to the provider; a lease gates what happens once
+
+- Decision: with several replicas, every Gateway subscribes to its tenants' providers, keeps its own in-memory state (call owners, current presences, woken browsers) and tells its own screens only, never through the shared bus (which carries the events the Gateway itself originates). The side effects that must happen once per event (Web Push, the call history write, the call webhooks, the alert write) are done by the holder of the lease `provider:<tenant>` only, taken through the machinery of the mailbox leases (`VoicemailLeases`, `takeWebhookLease`; `providerLeaseMs`, 45 s by default) and given back on close. It completes the decision above.
+- Decided by: the coordinator of the HA work, 2026-12-16, after a first version where only the lease holder listened left the call owners and the presences on that replica alone.
+- Why: OpenSIPS sends its events to every subscribed address, so each replica can keep its state; a single listener republishing on the bus made `/calls/:id/…` answer 404 and `/presence` stale on the others, and every replica acting on each event sent N Web Pushes.
+- Scope: `apps/gateway/src/app.ts`, `events.ts`, `voicemail-lease.ts`, ADR 0011.
+
+## 2026-12-16, [Architecture] In multi-tenant mode the tenant is the organisation and never falls back
+
+- Decision: with `MULTI_TENANT=1`, a Cozy instance without `org_id` and a JWT without the `JWT_TENANT_CLAIM` claim are refused (401), and `AUTH_MODE=jwt` without `JWT_TENANT_CLAIM` refuses to start; no fallback to `DEFAULT_TENANT`. `AUTH_MODE=dev` with `NODE_ENV=production` refuses to start. Without the flag nothing changes.
+- Decided by: ADR 0036 (one SIP domain and one Wazo tenant per organisation); the fail-closed rule from the infra team's HA and multi-tenant brief
+- Why: a fallback puts users of an unknown organisation in a shared tenant, so one customer could see another's data. The dev authenticator trusts an `x-dev-tenant` header, so it must not run in production.
+- Scope: `apps/gateway/src/auth.ts`, `docs/ARCHITECTURE.md`.
+
 ## 2026-12-16, [Architecture] The operator (OVH) and the voicemail server (Wazo) are configured per tenant, in the database
 
 - Decision: each tenant has its own OVHcloud operator and Wazo voicemail configuration, stored in `tenant_integrations` with the keys encrypted by `SECRETS_KEY`, set by the tenant's administrators (`/api/v1/admin/operator/config`, `/api/v1/admin/voicemail/config`) and built at each request from the store. The environment only seeds `DEFAULT_TENANT`, once, when nothing is stored. A tenant without a configuration keeps today's answers (409 `OPERATOR_NONE`, 501), with no fallback to `DEFAULT_TENANT`'s.

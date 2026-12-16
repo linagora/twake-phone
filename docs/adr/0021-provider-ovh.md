@@ -56,4 +56,4 @@ Il vient de `apps/gateway/src/operator.ts` et `packages/provider-ovh/src/operato
 
 ## Code
 
-`packages/provider-ovh/src/`, `apps/gateway/src/operator.ts`, `apps/gateway/src/trunks.ts`, `apps/gateway/migrations/015_operator_cdrs.sql`, `apps/gateway/migrations/025_tenant_integrations.sql`, `apps/gateway/src/tenant-integrations.ts`.
+`packages/provider-ovh/src/`, `apps/gateway/src/operator.ts`, `apps/gateway/src/trunks.ts`, `apps/gateway/migrations/015_operator_cdrs.sql`, `apps/gateway/migrations/026_tenant_integrations.sql`, `apps/gateway/src/tenant-integrations.ts`.

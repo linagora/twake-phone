@@ -5,6 +5,7 @@ import { sweepDialIns, webhookKeyFromEnv } from './conference-sweep.js'
 import { parseKey } from './crypto.js'
 import { StoreDirectory, accessNumberInUse, meetAccessMismatch, reservedInUse, seedUserMap } from './directory.js'
 import { DirectorySync, parseInterval } from './directory-sync.js'
+import { PgEventBus } from './events.js'
 import { ldapDirectoryFromEnv } from './ldap-directory.js'
 import { storedOpensipsFactory, type StoredOpensipsConfig } from './providers.js'
 import { WebPush, parsePushServices, parseVapidSubject } from './push.js'
@@ -32,6 +33,10 @@ if (env.AUTH_MODE === 'dev' && env.NODE_ENV === 'production' && env.ALLOW_DEV_AU
 
 const store = new PgStore(need('DATABASE_URL'))
 await store.migrate()
+// The events reach the screens on every replica (LISTEN/NOTIFY). LISTEN holds one direct connection for its whole
+// life: behind a pooler in transaction mode, EVENTS_DATABASE_URL gives the database's own address.
+const bus = new PgEventBus(env.EVENTS_DATABASE_URL ?? need('DATABASE_URL'))
+await bus.start()
 
 // Bootstrap of a single-tenant dev stack from the environment. It never overwrites configuration already in the database.
 const tenant = env.DEFAULT_TENANT ?? 'default'
@@ -214,6 +219,7 @@ const hstsMaxAge = env.HSTS_MAX_AGE ? Number(env.HSTS_MAX_AGE) : undefined
 if (hstsMaxAge !== undefined && !(Number.isInteger(hstsMaxAge) && hstsMaxAge >= 0)) throw new Error('HSTS_MAX_AGE must be a number of seconds')
 const app = await buildApp(registry, {
   store,
+  bus,
   directory: new StoreDirectory(store),
   ...(contacts ? { contacts } : {}),
   ...(directorySync ? { directorySync } : {}),
@@ -230,6 +236,7 @@ const app = await buildApp(registry, {
   ...(notices ? { notices: { ...notices, ...(contacts && env.LDAP_ATTR_MATRIX ? { matrixIdOf: (t: string, userId: string) => contacts.matrixIdOf(t, userId) } : {}) } } : {})
 })
 directorySync?.useLogger(app.log)
+app.addHook('onClose', async () => bus.close())
 app.addHook('onClose', async () => supervision?.close())
 const syncEvery = parseInterval(env.LDAP_SYNC_INTERVAL, 3_600_000)
 if (directorySync && syncEvery > 0) directorySync.start(syncEvery)
