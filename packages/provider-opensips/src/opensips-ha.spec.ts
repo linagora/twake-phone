@@ -3,12 +3,10 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import pg from 'pg'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, describe, expect, it } from 'vitest'
 
-// Several OpenSIPS instances on one database (infra brief §B6, §B7; prod-readiness §7): the configuration as the
-// entrypoint renders it, OpenSIPS replaced by a stub. That the instances really share the phones is only proven by
-// SIP between two of them, which the Compose stack cannot run yet (one opensips service, host network, fixed ports).
+// One active OpenSIPS and a standby that takes over when it dies (decision of 2026-12-16, active/standby; infra brief
+// §B6, §B7; prod-readiness §7): the configuration as the entrypoint renders it, OpenSIPS replaced by a stub.
 const dir = fileURLToPath(new URL('../../../docker/opensips/', import.meta.url))
 const hasEnvsubst = spawnSync('sh', ['-c', 'command -v envsubst']).status === 0
 const tmp = mkdtempSync(join(tmpdir(), 'twakephone-opensips-ha-'))
@@ -28,75 +26,33 @@ const render = (env: Record<string, string> = {}) => {
 }
 const modparams = (cfg: string, module: string) => cfg.split('\n').filter((l) => l.startsWith(`modparam("${module}"`))
 
-// The columns usrloc 3.6 reads and writes (OpenSIPS scripts/postgres/usrloc-create.sql, table version 1013).
-const LOCATION_COLUMNS = ['contact_id', 'username', 'domain', 'contact', 'received', 'path', 'expires', 'q', 'callid', 'cseq', 'last_modified', 'flags', 'cflags', 'user_agent', 'socket', 'methods', 'sip_instance', 'kv_store', 'attr']
-const TRUNK_SQL_FILE = readFileSync(join(dir, 'trunk.sql'), 'utf8')
-
-describe.skipIf(!hasEnvsubst)('several OpenSIPS instances: the registrations (brief §B6)', () => {
-  it('keeps the registrations in the shared database, so another instance finds a phone registered on this one and a restarted one finds it again', () => {
+describe.skipIf(!hasEnvsubst)('the standby that takes over (active/standby)', () => {
+  it('restores the calls in progress from the database when it starts, so a call answered on the active one can still be ended and billed', () => {
     const url = 'postgres://twake:secret@db.internal:5432/twake'
     const { status, stderr, cfg } = render({ OPENSIPS_DB_URL: url })
     expect(status, stderr).toBe(0)
-    expect(cfg).not.toContain('single-instance-no-db')
-    // sql-only: no copy in memory, every lookup reads the table every instance writes (usrloc 3.6, working_mode_preset).
-    expect(modparams(cfg, 'usrloc')).toContain('modparam("usrloc", "working_mode_preset", "sql-only")')
-    expect(modparams(cfg, 'usrloc')).toContain(`modparam("usrloc", "db_url", "${url}")`)
-    // Still one location per organisation (ADR 0036).
-    expect(modparams(cfg, 'usrloc')).toContain('modparam("usrloc", "use_domain", 1)')
+    // dialog db_mode 2: written every db_update_period, read back at start (OpenSIPS dialog module).
+    expect(modparams(cfg, 'dialog')).toContain('modparam("dialog", "db_mode", 2)')
+    expect(modparams(cfg, 'dialog')).toContain(`modparam("dialog", "db_url", "${url}")`)
   })
 
-  it('creates the location table OpenSIPS 3.6 reads before it starts, with the tables of the trunks (trunk.sql)', () => {
-    expect(TRUNK_SQL_FILE).toMatch(/CREATE TABLE IF NOT EXISTS location \(/)
-    expect(TRUNK_SQL_FILE).toMatch(/\('location', 1013\)/)
+  it('keeps the registrations in its memory only: the browsers register again on the one that takes over', () => {
+    const { status, stderr, cfg } = render()
+    expect(status, stderr).toBe(0)
+    expect(modparams(cfg, 'usrloc')).toContain('modparam("usrloc", "working_mode_preset", "single-instance-no-db")')
+    expect(modparams(cfg, 'usrloc').some((l) => l.includes('"db_url"'))).toBe(false)
   })
 })
 
-// Against a real PostgreSQL (TEST_DATABASE_URL): the table as entrypoint.sh creates it (trunk.sql), written as usrloc
-// writes it on one instance and read as another one reads it.
-if (process.env.TEST_DATABASE_URL) {
-  describe('the location table every instance shares (brief §B6)', () => {
-    const schema = 'spec_opensips_ha'
-    const pool = new pg.Pool({ connectionString: process.env.TEST_DATABASE_URL, max: 2, options: `-c search_path=${schema} -c client_min_messages=warning` })
-    beforeAll(async () => {
-      await pool.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`)
-      await pool.query(`CREATE SCHEMA ${schema}`)
-    })
-    afterAll(async () => {
-      await pool.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`)
-      await pool.end()
-    })
-
-    it('is made by trunk.sql, again at every start without harm, at the version usrloc 3.6 checks', async () => {
-      await pool.query(TRUNK_SQL_FILE)
-      await pool.query(TRUNK_SQL_FILE)
-      const columns = await pool.query<{ column_name: string }>("SELECT column_name FROM information_schema.columns WHERE table_schema = $1 AND table_name = 'location'", [schema])
-      expect(columns.rows.map((r) => r.column_name).sort()).toEqual([...LOCATION_COLUMNS].sort())
-      const version = await pool.query<{ table_version: number }>("SELECT table_version FROM version WHERE table_name = 'location'")
-      expect(version.rows).toEqual([{ table_version: 1013 }])
-    })
-
-    it('gives the instance that looks up 101 of one organisation the contact another instance saved for it, never the 101 of another', async () => {
-      // As usrloc's sql-only mode inserts a contact (instance A, the phone's WebSocket on it).
-      const insert = 'INSERT INTO location (username, domain, contact, received, path, expires, q, callid, cseq, last_modified, flags, cflags, user_agent, socket, methods, sip_instance, kv_store, attr) VALUES ($1, $2, $3, $4, NULL, $5, 1.0, $6, 1, now(), 0, NULL, $7, $8, 8191, NULL, NULL, NULL)'
-      const expires = Math.floor(Date.now() / 1000) + 300
-      await pool.query(insert, ['101', 'acme.phone.example', 'sip:a1b2@df7jal23ls0d.invalid;transport=ws', 'sip:198.51.100.7:50001;transport=ws', expires, 'call-acme', 'JsSIP', 'ws:10.0.0.1:8088'])
-      await pool.query(insert, ['101', 'beta.phone.example', 'sip:c3d4@kq8sl2ma9z1x.invalid;transport=ws', 'sip:203.0.113.9:50002;transport=ws', expires, 'call-beta', 'JsSIP', 'ws:10.0.0.1:8088'])
-      // As instance B's lookup reads an address of record (use_domain 1).
-      const found = await pool.query<{ contact: string }>('SELECT contact FROM location WHERE username = $1 AND domain = $2 AND expires > $3', ['101', 'acme.phone.example', Math.floor(Date.now() / 1000)])
-      expect(found.rows).toEqual([{ contact: 'sip:a1b2@df7jal23ls0d.invalid;transport=ws' }])
-    })
-  })
-}
-
-describe.skipIf(!hasEnvsubst)('several OpenSIPS instances: the registration to the operator (brief §B6)', () => {
-  it('registers the operator trunk from the designated instance only (REGISTRANT_ENABLED), on by default for a single instance', () => {
+describe.skipIf(!hasEnvsubst)('the registration to the operator (brief §B6)', () => {
+  it('registers the operator trunk from the active instance only (REGISTRANT_ENABLED), never from a hot standby; on by default', () => {
     for (const env of [{}, { REGISTRANT_ENABLED: '1' }]) {
       const { status, stderr, cfg } = render(env)
       expect(status, stderr).toBe(0)
       expect(cfg).toContain('loadmodule "uac_registrant.so"')
       expect(modparams(cfg, 'uac_registrant').length).toBeGreaterThan(0)
     }
-    // Every other instance: uac_registrant never loaded, so it never REGISTERs the same AOR from another address.
+    // A hot standby: uac_registrant never loaded, so it never REGISTERs the same AOR from another address.
     const { status, stderr, cfg } = render({ REGISTRANT_ENABLED: '0' })
     expect(status, stderr).toBe(0)
     expect(cfg).not.toMatch(/^loadmodule "uac_registrant\.so"/m)
