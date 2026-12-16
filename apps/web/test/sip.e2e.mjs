@@ -1653,6 +1653,72 @@ try {
       for (const extension of [...members, '134']) await store.deleteMapping(TENANT, `ua-${extension}`)
     }
   })
+  // ADR 0036: one OpenSIPS and one database for every organisation, each on its SIP domain. Two organisations built by
+  // one factory, as one Gateway builds them, on the stack's database; user agents of this process over UDP. Each has an
+  // extension 151 and 152; only acme has 153.
+  await step("two organisations on one OpenSIPS, each with its 151: a call to 151 rings only the caller's organisation's; credentials of one domain bind nothing in the other; a domain nobody has is refused", async () => {
+    const ORGS = { 'e2e-acme': 'acme.e2e.test', 'e2e-beta': 'beta.e2e.test' }
+    const extensionsOf = { 'e2e-acme': ['151', '152', '153'], 'e2e-beta': ['151', '152'] }
+    const orgs = storedOpensipsFactory({ store, key, env: { OPENSIPS_DB_URL } })
+    const providers = []
+    const agents = []
+    const credentials = {}
+    const domains = Object.values(ORGS)
+    try {
+      for (const [tenantId, domain] of Object.entries(ORGS)) {
+        const provider = orgs.create({ websocketUrl: relayUrl, domain, subscriberDbUrlRef: 'env:OPENSIPS_DB_URL' }, { tenantId, site: 'default' })
+        providers.push(provider)
+        for (const extension of extensionsOf[tenantId]) {
+          const userId = `${tenantId}-${extension}`
+          await store.upsertMapping({ tenantId, userId, extension, displayName: `${tenantId} ${extension}` })
+          credentials[`${domain} ${extension}`] = (await provider.getSession({ id: userId, tenantId, displayName: `${tenantId} ${extension}`, extension }, { id: 'ua', type: 'browser', label: 'UA' })).credential
+        }
+      }
+      const accounts = (await db.query("SELECT domain, holder FROM subscriber WHERE username = '151' AND domain = ANY($1) ORDER BY domain", [domains])).rows
+      expectEqual(accounts.map(r => `${r.domain} ${r.holder}`), ['acme.e2e.test e2e-acme-151', 'beta.e2e.test e2e-beta-151'], 'the accounts of 151, one per domain')
+      await until('both domains in sip_domains', async () => {
+        const rows = (await db.query('SELECT domain, tenant_id FROM sip_domains WHERE domain = ANY($1) ORDER BY domain', [domains])).rows
+        return rows.length === 2 ? rows : null
+      })
+      const ua = async (extension, domain, password = credentials[`${domain} ${extension}`]) => {
+        const agent = await sipUa({ proxy: SIP_UDP, domain, user: extension, password })
+        agents.push(agent)
+        return agent
+      }
+      const acme151 = await ua('151', ORGS['e2e-acme'])
+      const beta151 = await ua('151', ORGS['e2e-beta'])
+      const acme152 = await ua('152', ORGS['e2e-acme'])
+      const beta152 = await ua('152', ORGS['e2e-beta'])
+      for (const agent of [acme151, beta151, acme152, beta152]) expectEqual(await agent.register(), 200, `registration of ${agent.user}`)
+      acme151.answer('603 Decline')
+      beta151.answer('603 Decline')
+      expectEqual(await acme152.call('151'), '603 Decline', "acme's 152 calling 151")
+      expectEqual([acme151.invites.length, beta151.invites.length], [1, 0], "INVITEs of acme's and beta's 151 once acme's 152 called 151")
+      expectEqual(await beta152.call('151'), '603 Decline', "beta's 152 calling 151")
+      expectEqual([acme151.invites.length, beta151.invites.length], [1, 1], "INVITEs of acme's and beta's 151 once beta's 152 called 151 too")
+      // acme's credentials at beta's domain: 152 (which beta has, with another secret) and 153 (which beta has not).
+      for (const extension of ['152', '153']) {
+        const impostor = await ua(extension, ORGS['e2e-beta'], credentials[`${ORGS['e2e-acme']} ${extension}`])
+        const status = await impostor.register()
+        if (status === 200 || status < 400) throw new Error(`a REGISTER of ${extension} at ${ORGS['e2e-beta']} with acme's credentials was answered ${status}, a refusal expected`)
+        impostor.answer('200 OK')
+      }
+      const toAbsent = await beta152.call('153', 10_000)
+      if (/^2/.test(toAbsent)) throw new Error(`beta's 152 calling 153 (no such extension at beta) was answered ${toAbsent}`)
+      const impostors = agents.slice(-2)
+      expectEqual(impostors.map(a => a.invites.length), [0, 0], "INVITEs of the user agents that tried acme's credentials at beta")
+      // A domain no organisation has: refused, whatever the credentials.
+      const stranger = await ua('151', 'unknown.e2e.test', credentials[`${ORGS['e2e-acme']} 151`])
+      const status = await stranger.register()
+      if (status === 200 || status < 400) throw new Error(`a REGISTER at a domain nobody has was answered ${status}, a refusal expected`)
+    } finally {
+      for (const agent of agents) await agent.close()
+      for (const provider of providers) await provider.close()
+      for (const [tenantId, list] of Object.entries(extensionsOf)) for (const extension of list) await store.deleteMapping(tenantId, `${tenantId}-${extension}`)
+      await db.query('DELETE FROM subscriber WHERE domain = ANY($1)', [domains])
+      if ((await db.query("SELECT to_regclass('sip_domains') IS NOT NULL AS ok")).rows[0].ok) await db.query('DELETE FROM sip_domains WHERE domain = ANY($1)', [domains])
+    }
+  })
   // Step 5 in SIP only (user agents of this process): the windows that come back, the dead ones, and the races a
   // browser cannot set up on purpose. 141 and 143 have windows over a WebSocket, as a browser's; 142 calls over UDP;
   // ring group 220 is 143 and 144. Their browsers can be woken: rows of push_targets, as a Gateway of another tenant

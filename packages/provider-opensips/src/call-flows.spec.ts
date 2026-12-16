@@ -68,18 +68,18 @@ if (process.env.TEST_DATABASE_URL) {
     }
     beforeAll(ready)
 
-    it('keeps each tenant to its own flows, replaces a route, drops the others, and never takes the number of another tenant', async () => {
+    it('keeps each tenant to its own flows, the same number in each (ADR 0036), replaces a route, drops the others', async () => {
       const a = new CallFlows({ pool, ready, tenantId: 'spec-A' })
       const b = new CallFlows({ pool, ready, tenantId: 'spec-B' })
       await pool.query("DELETE FROM call_flows WHERE number IN ('9800', '9801', '9802')")
       expect(await a.set([{ number: '9800', route: 'menu|1=q:g1:90|twake-menu' }, { number: '9801', route: 'queue|g1|90' }, { number: 'x', route: 'queue|g1|90' }])).toEqual({ skipped: ['x'] })
-      await b.set([{ number: '9801', route: 'seq|stolen|10' }, { number: '9802', route: 'seq|g2|10' }])
+      await b.set([{ number: '9801', route: 'seq|g3|10' }, { number: '9802', route: 'seq|g2|10' }])
       expect(await a.list()).toEqual([{ number: '9800', route: 'menu|1=q:g1:90|twake-menu' }, { number: '9801', route: 'queue|g1|90' }])
-      expect(await b.list()).toEqual([{ number: '9802', route: 'seq|g2|10' }])
+      expect(await b.list()).toEqual([{ number: '9801', route: 'seq|g3|10' }, { number: '9802', route: 'seq|g2|10' }])
       // A route changed is written; one not in the list goes; the other tenant's stay theirs.
       await a.set([{ number: '9801', route: 'queue|g1|60' }])
       expect(await a.list()).toEqual([{ number: '9801', route: 'queue|g1|60' }])
-      expect(await b.list()).toEqual([{ number: '9802', route: 'seq|g2|10' }])
+      expect(await b.list()).toEqual([{ number: '9801', route: 'seq|g3|10' }, { number: '9802', route: 'seq|g2|10' }])
       await a.set([])
       await b.set([])
       expect(await a.list()).toEqual([])

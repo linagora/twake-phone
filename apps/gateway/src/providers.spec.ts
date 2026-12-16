@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest'
+import pg from 'pg'
+import { afterAll, describe, expect, it, vi } from 'vitest'
 import { SubscriberProvisioner } from '@twake/provider-opensips'
 import { parseKey } from './crypto.js'
 import { storedOpensipsFactory } from './providers.js'
@@ -85,11 +86,13 @@ describe('storedOpensipsFactory', () => {
     const insert = queries.findIndex(q => /INSERT INTO subscriber/.test(q))
     expect(queries[insert]).toMatch(/holder = EXCLUDED\.holder/)
     expect(values[insert]![0]).toBe('101')
+    // In the domain of the tenant (ADR 0036: OpenSIPS authenticates with use_domain 1).
+    expect(values[insert]![1]).toBe('sip.test')
     expect(values[insert]!.at(-1)).toBe('alice')
     const reconciles = () => queries.flatMap((q, i) => (/WITH stale AS/.test(q) ? [values[i]] : []))
     await provider.syncExtensions!([{ extension: '101', userId: 'carol' }, { extension: '102', userId: 'bob' }])
     // The extensions and their holders, the domain the provisioner writes, the bound of the removals.
-    expect(reconciles()).toEqual([[['101', '102'], ['carol', 'bob'], '', 10, 0.25]])
+    expect(reconciles()).toEqual([[['101', '102'], ['carol', 'bob'], 'sip.test', 10, 0.25]])
     // An empty mapping removes nothing: no query.
     await provider.syncExtensions!([])
     expect(reconciles()).toHaveLength(1)
@@ -101,21 +104,27 @@ describe('storedOpensipsFactory', () => {
     await expect(provider.getSession!({ id: 'x', tenantId: 't', displayName: 'X', extension: '999' }, browser)).rejects.toMatchObject({ statusCode: 404 })
   })
 
-  it('refuses a second tenant on the OpenSIPS database of another (call_rules is keyed by extension alone)', async () => {
+  it('lets several organisations share one OpenSIPS database, each on its own SIP domain (ADR 0036)', async () => {
     const versions = { rows: [{ table_name: 'subscriber', table_version: 8 }, { table_name: 'acc', table_version: 7 }, { table_name: 'missed_calls', table_version: 5 }] }
     const provisioner = new SubscriberProvisioner({ pool: { query: async (text: string) => (/SELECT table_name, table_version/.test(text) ? versions : { rows: [] }) }, realm: 'sip.test' })
-    const env = { A_DB: 'postgres://gw:one@db.example.test/opensips', B_DB: 'postgres://other:two@DB.example.test:5432/opensips', C_DB: 'postgres://gw:one@db.example.test/opensips_c' }
+    const env = { A_DB: 'postgres://gw:one@db.example.test/opensips', B_DB: 'postgres://other:two@DB.example.test:5432/opensips' }
     const factory = storedOpensipsFactory({ store: new MemoryStore(), key, env, provisionerFor: () => provisioner })
-    const config = (ref: string) => ({ websocketUrl: 'wss://sip.test/ws', domain: 'sip.test', subscriberDbUrlRef: ref })
-    const a = factory.create(config('env:A_DB'), { tenantId: 'a', site: 'default' })
-    // The same database under other credentials and spelling is still the same one.
-    expect(() => factory.create(config('env:B_DB'), { tenantId: 'b', site: 'default' })).toThrow(/already serves tenant a/)
-    // Its own database, or the same tenant again (a provider recreated), is fine.
-    factory.create(config('env:C_DB'), { tenantId: 'c', site: 'default' })
-    factory.create(config('env:A_DB'), { tenantId: 'a', site: 'default' })
-    // Once a's provider is closed, its database is free.
-    await a.close()
-    expect(() => factory.create(config('env:B_DB'), { tenantId: 'b', site: 'default' })).not.toThrow()
+    const config = (ref: string, domain: string) => ({ websocketUrl: `wss://${domain}/ws`, domain, subscriberDbUrlRef: ref })
+    const a = factory.create(config('env:A_DB', 'acme.sip.test'), { tenantId: 'acme', site: 'default' })
+    const b = factory.create(config('env:B_DB', 'beta.sip.test'), { tenantId: 'beta', site: 'default' })
+    // The same tenant again (a provider recreated) is fine too.
+    const a2 = factory.create(config('env:A_DB', 'acme.sip.test'), { tenantId: 'acme', site: 'default' })
+    for (const p of [a, b, a2]) await p.close()
+  })
+
+  it("refuses an organisation on the SIP domain another one has on the same database: it would take the other's accounts", () => {
+    const versions = { rows: [{ table_name: 'subscriber', table_version: 8 }, { table_name: 'acc', table_version: 7 }, { table_name: 'missed_calls', table_version: 5 }] }
+    const provisioner = new SubscriberProvisioner({ pool: { query: async (text: string) => (/SELECT table_name, table_version/.test(text) ? versions : { rows: [] }) }, realm: 'sip.test' })
+    const env = { A_DB: 'postgres://gw:one@db.example.test/opensips', B_DB: 'postgres://other:two@DB.example.test:5432/opensips' }
+    const factory = storedOpensipsFactory({ store: new MemoryStore(), key, env, provisionerFor: () => provisioner })
+    const config = (ref: string, domain: string) => ({ websocketUrl: `wss://${domain}/ws`, domain, subscriberDbUrlRef: ref })
+    factory.create(config('env:A_DB', 'acme.sip.test'), { tenantId: 'acme', site: 'default' })
+    expect(() => factory.create(config('env:B_DB', 'ACME.sip.test'), { tenantId: 'beta', site: 'default' })).toThrow()
   })
 
   it('refuses to start without the secrets key', () => {
@@ -123,6 +132,60 @@ describe('storedOpensipsFactory', () => {
     expect(() => factory.create({ websocketUrl: 'wss://sip.test/ws', domain: 'sip.test', subscriberDbUrlRef: 'env:OPENSIPS_DB_URL' })).toThrow(/SECRETS_KEY/)
   })
 })
+
+// Against a real PostgreSQL (TEST_DATABASE_URL): what OpenSIPS reads to know whose a request is (ADR 0036).
+if (process.env.TEST_DATABASE_URL) {
+  describe('storedOpensipsFactory on PostgreSQL', () => {
+    const schema = 'spec_sip_domains'
+    const url = new URL(process.env.TEST_DATABASE_URL!)
+    url.searchParams.set('options', `-c search_path=${schema}`)
+    const pool = new pg.Pool({ connectionString: url.toString(), max: 2 })
+    afterAll(async () => {
+      await pool.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`)
+      await pool.end()
+    })
+    const domains = async () => {
+      const exists = (await pool.query("SELECT to_regclass('sip_domains') IS NOT NULL AS ok")).rows[0].ok
+      return exists ? (await pool.query('SELECT domain, tenant_id FROM sip_domains ORDER BY domain')).rows : null
+    }
+
+    it("maps each organisation's SIP domain to it in sip_domains, follows a change of domain, and writes its accounts in that domain", async () => {
+      await pool.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`)
+      await pool.query(`CREATE SCHEMA ${schema}`)
+      const store = new MemoryStore()
+      const factory = storedOpensipsFactory({ store, key, env: { OPENSIPS_DB_URL: url.toString() } })
+      const config = (domain: string) => ({ websocketUrl: `wss://${domain}/ws`, domain, subscriberDbUrlRef: 'env:OPENSIPS_DB_URL' })
+      const acme = factory.create(config('acme.sip.test'), { tenantId: 'acme', site: 'default' })
+      const beta = factory.create(config('beta.sip.test'), { tenantId: 'beta', site: 'default' })
+      let acme2: typeof acme | undefined
+      try {
+        await vi.waitFor(async () => expect(await domains()).toEqual([
+          { domain: 'acme.sip.test', tenant_id: 'acme' },
+          { domain: 'beta.sip.test', tenant_id: 'beta' }
+        ]), { timeout: 5_000, interval: 100 })
+        // acme moves to another domain (its provider is rebuilt with the new configuration): the old one is no longer its.
+        await acme.close()
+        acme2 = factory.create(config('acme2.sip.test'), { tenantId: 'acme', site: 'default' })
+        await vi.waitFor(async () => expect(await domains()).toEqual([
+          { domain: 'acme2.sip.test', tenant_id: 'acme' },
+          { domain: 'beta.sip.test', tenant_id: 'beta' }
+        ]), { timeout: 5_000, interval: 100 })
+        // The same extension in both: two accounts, each in its organisation's domain.
+        await store.upsertMapping({ tenantId: 'acme', userId: 'alice', extension: '101' })
+        await store.upsertMapping({ tenantId: 'beta', userId: 'bruno', extension: '101' })
+        await acme2.getSession!({ id: 'alice', tenantId: 'acme', displayName: 'Alice', extension: '101' }, browser)
+        await beta.getSession!({ id: 'bruno', tenantId: 'beta', displayName: 'Bruno', extension: '101' }, browser)
+        expect((await pool.query("SELECT domain, holder FROM subscriber WHERE username = '101' ORDER BY domain")).rows).toEqual([
+          { domain: 'acme2.sip.test', holder: 'alice' },
+          { domain: 'beta.sip.test', holder: 'bruno' }
+        ])
+      } finally {
+        await acme2?.close()
+        await beta.close()
+      }
+    })
+  })
+}
 
 describe('ProviderRegistry', () => {
   it('skips, and reports, a tenant whose provider type this Gateway no longer builds (an asterisk row from before step 4c)', () => {

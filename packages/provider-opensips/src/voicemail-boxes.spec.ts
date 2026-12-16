@@ -100,8 +100,9 @@ if (process.env.TEST_DATABASE_URL) {
         { extension: '9102', mailbox: '9102@ctx-a' },
         { extension: '9103', mailbox: '9103@ctx-a' }
       ])
-      // B cannot take A's extension, nor remove it.
+      // B's 9102 is another extension (ADR 0036): B has its mailbox, and neither takes nor removes A's.
       await b.set([{ extension: '9102', mailbox: '9102@ctx-b' }])
+      expect(await b.list()).toEqual([{ extension: '9102', mailbox: '9102@ctx-b' }])
       await b.set([])
       expect(await a.list()).toEqual([
         { extension: '9102', mailbox: '9102@ctx-a' },

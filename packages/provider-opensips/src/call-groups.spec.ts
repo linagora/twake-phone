@@ -112,21 +112,20 @@ if (process.env.TEST_DATABASE_URL) {
     }
     beforeAll(ready)
 
-    it('keeps each tenant to its own groups, and keeps the members in their order', async () => {
+    it('keeps each tenant to its own groups, the same number in each (ADR 0036), and keeps the members in their order', async () => {
       const a = new CallGroups({ pool, ready, tenantId: 'spec-A' })
       const b = new CallGroups({ pool, ready, tenantId: 'spec-B' })
       await pool.query("DELETE FROM call_groups WHERE number IN ('9200', '9201')")
       await a.set({ number: '9200', name: 'Accueil', members: ['9103', '9101', '9102'] }, 'create')
       await expect(a.set({ number: '9200', name: 'Autre', members: ['9101'] }, 'create')).rejects.toMatchObject({ statusCode: 409, code: 'GROUP_EXISTS' })
       await a.set({ number: '9200', name: 'Accueil', members: ['9102', '9101'] }, 'replace')
-      await expect(b.set({ number: '9200', name: 'Pris', members: ['9101'] }, 'create')).rejects.toMatchObject({ statusCode: 409, code: 'GROUP_NUMBER_TAKEN', message: 'this number is taken' })
       await expect(b.set({ number: '9200', name: 'Pris', members: ['9101'] }, 'replace')).rejects.toMatchObject({ statusCode: 404 })
-      await b.set({ number: '9201', name: 'Support', members: ['9104'] }, 'create')
+      await b.set({ number: '9200', name: 'Support', members: ['9104'] }, 'create')
       expect(await a.list()).toEqual([{ number: '9200', name: 'Accueil', members: ['9102', '9101'] }])
-      expect(await b.list()).toEqual([{ number: '9201', name: 'Support', members: ['9104'] }])
-      expect(await b.delete('9200')).toBe(false)
+      expect(await b.list()).toEqual([{ number: '9200', name: 'Support', members: ['9104'] }])
       expect(await a.delete('9200')).toBe(true)
-      expect(await b.delete('9201')).toBe(true)
+      expect(await b.list()).toEqual([{ number: '9200', name: 'Support', members: ['9104'] }])
+      expect(await b.delete('9200')).toBe(true)
       expect(await a.list()).toEqual([])
     })
 
@@ -176,17 +175,20 @@ if (process.env.TEST_DATABASE_URL) {
       await a.delete('9200')
     })
 
-    it("never takes over another tenant's name of an extension", async () => {
+    it("never takes over another tenant's name of an extension: each tenant has its own (ADR 0036)", async () => {
       const a = new CallGroups({ pool, ready, tenantId: 'spec-A' })
       const b = new CallGroups({ pool, ready, tenantId: 'spec-B' })
       await ready()
       await pool.query("DELETE FROM display_names WHERE extension LIKE '91%'")
       await a.reconcile([{ extension: '9101', displayName: 'Alice Martin' }])
-      // Two tenants on one database (the Gateway refuses it, ADR 0013): B's reconcile leaves A's row alone, both ways.
+      // Two tenants on one database: B's reconcile writes B's row and leaves A's alone, both ways.
       await b.reconcile([{ extension: '9101', displayName: 'Mallory' }])
       await a.reconcile([{ extension: '9101', displayName: 'Alice Martin' }])
       await b.reconcile([{ extension: '9101', displayName: 'Mallory' }])
-      expect((await pool.query("SELECT tenant_id, display_name FROM display_names WHERE extension = '9101'")).rows).toEqual([{ tenant_id: 'spec-A', display_name: 'Alice Martin' }])
+      expect((await pool.query("SELECT tenant_id, display_name FROM display_names WHERE extension = '9101' ORDER BY tenant_id")).rows).toEqual([
+        { tenant_id: 'spec-A', display_name: 'Alice Martin' },
+        { tenant_id: 'spec-B', display_name: 'Mallory' }
+      ])
     })
   })
 }
