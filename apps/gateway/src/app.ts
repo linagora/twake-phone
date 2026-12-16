@@ -16,7 +16,7 @@ import { MAX_CONTACT_ID, MAX_FAVORITES, MAX_QUERY, MAX_SEARCH, RateLimiter, type
 import { CALL_ROOM, GATEWAY_ROOM } from './conference-sweep.js'
 import { StoreDirectory, seedUserMap, type UserDirectory } from './directory.js'
 import { HOLDER_RECORD, VOICEMAIL_HELD, holderIdOf, type DirectorySync, type HolderRecord } from './directory-sync.js'
-import { EventBus } from './events.js'
+import { EventBus, PgEventBus } from './events.js'
 import { historyEntryFor } from './history.js'
 import { ENDED_TTL_SEC, MISSED_TTL_SEC, type PushMessage, type WebPush } from './push.js'
 import type { ProviderRegistry } from './registry.js'
@@ -35,7 +35,7 @@ import { DELIVERY_CURSOR, DELIVERY_ID, MAX_WEBHOOKS, WEBHOOK_ID, WEBHOOK_SECRET_
 import { MAX_DIDS, MAX_SITES, MAX_TRUNKS, TRUNK_ID, defaultTrunk, inDids, parseDid, parseOperatorLines, parseSite, parseTrunk, providerTrunks, publicDid, publicSite, publicTrunk, trunkRecord } from './trunks.js'
 import { EMPTY_OUTBOUND, PROFILE_ID, outboundVersion, parseOutbound, staleOutbound, type Outbound } from './outbound.js'
 import { MemoryStore } from './store/memory.js'
-import { ALERT_RETENTION_DAYS, clampLimit, isMissed, type AlertRecord, type HistoryEntry, type HistoryQuery, type Store, type StoredAlert, type TrunkRecord, type VisioPerson, type VisioRecord, type UserPresenceRecord, type WebhookDeliveryStatus, type WebhookSubscriptionRecord } from './store/types.js'
+import { ALERT_RETENTION_DAYS, clampLimit, isMissed, type AlertRecord, type HistoryEntry, type HistoryQuery, type ReplicaStore, type Store, type StoredAlert, type TrunkRecord, type VisioPerson, type VisioRecord, type UserPresenceRecord, type WebhookDeliveryStatus, type WebhookSubscriptionRecord } from './store/types.js'
 
 /** How long a trunk's save waits for its operator (step 10b), and a round asked from the administration. */
 const OPERATOR_APPLY_MS = 8_000
@@ -175,7 +175,7 @@ const isMediaProvider =(p: TelephonyProvider): p is TelephonyProvider & MediaPro
 
 export interface BuildOptions {
   bus?: EventBus
-  store?: Store
+  store?: ReplicaStore
   /** How long a history write may take before the event goes on without it. Default 5 s. */
   historyWriteTimeoutMs?: number
   /** How long a change to a provider's presences or forwards waits for the one before it, at most. Default 10 s. */
@@ -303,6 +303,8 @@ export interface BuildOptions {
   voicemailAccessCacheMs?: number
   /** How long the lease of the mailboxes of a tenant is taken for (VoicemailLeases): 45 s by default (tests). */
   voicemailLeaseMs?: number
+  /** How long the lease of the events of a tenant's provider is taken for, with a bus shared by replicas: 45 s by default (tests). */
+  providerLeaseMs?: number
   /** How often the Gateway that writes the mailboxes looks for a change of holders another Gateway marked: 2 s. */
   voicemailChangeMs?: number
   /** How long the synchronisation of the mailboxes fails before the administrators are told (an alert): 15 minutes. */
@@ -522,7 +524,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
   const auth = options.auth ?? authenticatorFromEnv(process.env)
   const admin = options.admin ?? adminPolicyFromEnv(process.env)
   const pseudonym = pseudonymizer(options.secretsKey)
-  const tickets = options.tickets ?? new TicketStore()
+  const tickets = options.tickets ?? new TicketStore(30_000, Date.now, store)
   const historyWriteMs = options.historyWriteTimeoutMs ?? HISTORY_WRITE_MS
   const turnMaxMs = options.turnMaxMs ?? TURN_MAX_MS
   const trunkStatusMs = options.trunkStatusCacheMs ?? 2_500
@@ -703,6 +705,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       // across lines, to follow it), the rest in the store, for the administrators.
       const { kind, param, scope, value, threshold } = alert
       app.log.warn({ tenantId, alert: { kind, param, scope, value, threshold, ...(alert.extension && pseudonym ? { ext: pseudonym(tenantId, alert.extension) } : {}) } }, `telephony alert: ${kind} ${param}`)
+      if (!(await leads(tenantId))) return
       await within(store.addAlert({ tenantId, at: event.timestamp, alert }), historyWriteMs, 'alert write').catch(err => app.log.error({ err, tenantId }, 'could not record the alert'))
       return
     }
@@ -718,8 +721,9 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       // A message of this holder gone (step 11b): its transcription goes and the bot's notice is withdrawn, by the
       // Gateway that writes the mailboxes (the others: nothing; a mailbox moved meanwhile: the reconciliation).
       if (event.type === 'voicemail.deleted') void transcripts.deleted(tenantId, holder, event.payload.id).catch((err: unknown) => app.log.error({ err, tenantId }, 'voicemail transcription not erased'))
+      // Every Gateway hears the voicemail server: each tells the screens it holds, never through the shared bus.
       if (event.type !== 'voicemail.created') {
-        bus.publish(tenantId, userId, event)
+        bus.publishHere(tenantId, userId, event)
         return
       }
       // A new message (step 11b): its screens told its transcription is on its way, the subscribers told of it (once,
@@ -727,7 +731,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       // mailboxes.
       const v = event.payload.voicemail
       const transcript = transcripts.initial(v)
-      bus.publish(tenantId, userId, transcript ? { ...event, payload: { voicemail: { ...v, transcript } } } : event)
+      bus.publishHere(tenantId, userId, transcript ? { ...event, payload: { voicemail: { ...v, transcript } } } : event)
       void publish(tenantId, {
         id: eventId(tenantId, 'voicemail.created', v.id, holder),
         type: 'voicemail.created',
@@ -747,7 +751,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
     if (event.type === 'call.taken') {
       wokenOver(tenantId, userId, event.payload.call.id, { reason: 'taken', by: event.payload.by })
       // Their phone rang for it: the subscribers' call.ringing ends, answered elsewhere.
-      for (const e of webhookEventsFor(tenantId, userId, extension, event)) void publish(tenantId, e)
+      if (await leads(tenantId)) for (const e of webhookEventsFor(tenantId, userId, extension, event)) void publish(tenantId, e)
       return
     }
     // The call no longer waits for this person: answered (on one of their browsers), or over. Nobody answered: the
@@ -759,20 +763,21 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
     if (event.type === 'presence.changed') {
       const mapped: TelephonyEvent = { ...event, payload: { ...event.payload, userId, extension } }
       presencesOf(tenantId).set(extension, { userId, presence: event.payload.presence })
-      bus.broadcast(tenantId, mapped)
+      bus.broadcastHere(tenantId, mapped)
       // Each Gateway hears it: told once, when the status changed (never for a new message alone), by the one that
       // holds the lease of the changes of state.
       publishPresence(tenantId, userId, extension, event.payload.presence.status)
       return
     }
     trackOwner(tenantId, userId, event)
+    const once = await leads(tenantId)
     // Recorded before it is told: the app reloads its history when it hears that a call ended. A database that
     // hangs holds the tenant's events for a few seconds at most, not for good.
-    const entry = historyEntryFor(tenantId, userId, event)
+    const entry = once ? historyEntryFor(tenantId, userId, event) : undefined
     if (entry) await within(store.addHistory(entry), historyWriteMs, 'history write').catch(err => app.log.error({ err, callId: entry.callId }, 'could not record call history'))
-    bus.publish(tenantId, userId, event)
+    bus.publishHere(tenantId, userId, event)
     // The subscribers (step 10a): what rang, was answered, ended or was missed for this person.
-    for (const e of webhookEventsFor(tenantId, userId, extension, event)) void publish(tenantId, e)
+    if (once) for (const e of webhookEventsFor(tenantId, userId, extension, event)) void publish(tenantId, e)
   }
   // One change at a time per tenant to what its provider keeps for each person (presences, forwards): a restore
   // hands the store's state whole, and a choice written while it runs would be undone by it. The others wait, for
@@ -998,16 +1003,16 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
     },
     () => started.keys()
   )
-  // Every Gateway tells its own screens of the transcriptions done, whichever Gateway did them (the EventBus is this
-  // process's only).
+  // Every Gateway tells its own screens of the transcriptions done, whichever Gateway did them: each watches the store,
+  // so each tells the screens it holds only (publishHere), never through the bus shared by the replicas.
   const transcriptWatcher =
     options.voicemail && options.transcription
       ? new TranscriptWatcher({
           store,
           tenants: () => started.keys(),
-          listening: (tenantId, userId) => bus.listening(tenantId, userId),
+          listening: (tenantId, userId) => bus.listeningHere(tenantId, userId),
           holderIdFor,
-          publish: (tenantId, userId, event) => bus.publish(tenantId, userId, event),
+          publish: (tenantId, userId, event) => bus.publishHere(tenantId, userId, event),
           log: app.log,
           ...(options.transcription.lang ? { lang: options.transcription.lang } : {}),
           ...(options.transcriptWatchMs !== undefined ? { everyMs: options.transcriptWatchMs } : {})
@@ -1311,9 +1316,14 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
     if (applied) app.log.warn({ tenantId, by: asked.by, park: asked.park, remove: asked.remove, of: asked.of }, 'mailboxes held back let go, as an administrator asked')
     else app.log.warn({ tenantId, by: asked.by, park: asked.park, remove: asked.remove, of: asked.of, interrupted }, 'the release an administrator asked not applied: the synchronisation found another mass, held back again')
   }
-  const syncAllVoicemail = () => {
-    for (const [tenantId, provider] of started) void syncVoicemail(tenantId, provider)
-  }
+  // The periodic jobs run on one Gateway at a time (runExclusive): the others pass that turn.
+  const exclusive = (job: string, work: () => Promise<unknown>) => () =>
+    void store
+      .runExclusive(job, async () => {
+        await work()
+      })
+      .catch((err: unknown) => app.log.error({ err, job }, 'periodic job failed, again at the next round'))
+  const syncAllVoicemail = exclusive('voicemail-sync', () => Promise.all([...started].map(([tenantId, provider]) => syncVoicemail(tenantId, provider))))
   const voicemailSyncEvery = options.voicemailSyncMs ?? 5 * 60_000
   const voicemailSyncTimer = options.voicemail && voicemailSyncEvery > 0 ? setInterval(syncAllVoicemail, voicemailSyncEvery) : undefined
   voicemailSyncTimer?.unref()
@@ -1323,13 +1333,14 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
   const voicemailChangeEvery = options.voicemailChangeMs ?? 2_000
   const voicemailChangeTimer =
     options.voicemail && voicemailChangeEvery > 0
-      ? setInterval(() => {
+      ? setInterval(
+          exclusive('voicemail-changes', async () => {
           for (const [tenantId, provider] of started) {
             if (!mayWriteVoicemail(tenantId)) {
               changeSeen.delete(tenantId)
               continue
             }
-            void store
+            await store
               .getOperatorState(tenantId, VOICEMAIL_CHANGED)
               .then(mark => {
                 const at = markOf(mark)
@@ -1339,7 +1350,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
               })
               .catch((err: unknown) => app.log.error({ err, tenantId }, 'the changes of the holders of the mailboxes not read'))
           }
-        }, voicemailChangeEvery)
+        }), voicemailChangeEvery)
       : undefined
   voicemailChangeTimer?.unref()
   // The retention period of the messages: those older are deleted, every voicemailPurgeMs and when
@@ -1362,7 +1373,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
     }
   }
   const purgeEvery = options.voicemailPurgeMs ?? 6 * 3_600_000
-  const purgeTimer = options.voicemail && retentionMs > 0 && purgeEvery > 0 ? setInterval(() => void purgeVoicemail(), purgeEvery) : undefined
+  const purgeTimer = options.voicemail && retentionMs > 0 && purgeEvery > 0 ? setInterval(exclusive('voicemail-purge', () => purgeVoicemail()), purgeEvery) : undefined
   purgeTimer?.unref()
   /** The events of each voicemail server, heard once whatever the providers of its tenant (re)made. */
   const heardVoicemail = new Set<VoicemailProvider>()
@@ -1491,7 +1502,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
     }
   }
   const sendPush = async (tenantId: string, userId: string, message: PushMessage, ttlSec: number) => {
-    if (!push) return
+    if (!push || !(await leads(tenantId))) return
     const { gone } = await push.notify(tenantId, userId, message, ttlSec)
     forgetGone(gone)
   }
@@ -1555,6 +1566,46 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
     // Extensions given to someone else, or to nobody: what was heard of them before is forgotten.
     void checkedPresences(tenantId).catch((err: unknown) => app.log.error({ err, tenantId }, 'presences not checked against the directory'))
   })
+  /** The tenants whose provider this Gateway listens to now. */
+  const listened = new Set<string>()
+  const listenTo = (tenantId: string, provider: TelephonyProvider) => {
+    if (listened.has(tenantId)) return
+    listened.add(tenantId)
+    void (async () => {
+      for await (const { extension, event } of provider.subscribe()) {
+        try {
+          await deliver(tenantId, extension, event)
+        } catch (err) {
+          app.log.error({ err, tenantId, type: event.type }, 'provider event not delivered')
+        }
+      }
+    })()
+      .catch(err => app.log.error({ err }, 'provider event stream failed'))
+      .finally(() => listened.delete(tenantId))
+  }
+  // Every Gateway listens to its tenants' providers and tells its own screens, keeping its own state (the calls, the
+  // presences, the browsers woken; ADR 0011). With replicas (a shared bus), what must happen once for an event (the
+  // Web Push, the writes, the webhooks, the alerts) is done by the holder of the lease of the provider only.
+  const providerLeases =
+    bus instanceof PgEventBus
+      ? new VoicemailLeases({
+          store,
+          holder: voicemailHolder,
+          ...(options.providerLeaseMs !== undefined ? { ms: options.providerLeaseMs } : {}),
+          role: tenantId => `provider:${tenantId}`,
+          label: 'provider events',
+          tenants: () => [...started.keys()].map(tenantId => [tenantId, 1] as const),
+          onLead: () => undefined,
+          logger: app.log
+        })
+      : undefined
+  /** Whether this Gateway does what must happen once for an event of the provider of `tenantId` (its first lease asked, awaited). */
+  const leads = async (tenantId: string) => {
+    if (!providerLeases) return true
+    await providerLeases.settled()
+    return providerLeases.mayWrite(tenantId)
+  }
+  providerLeases?.start()
   registry.onCreate = (tenantId, provider) => {
     started.set(tenantId, provider)
     void restorePresences(tenantId, provider)
@@ -1564,15 +1615,8 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
     if (options.voicemail?.(tenantId)) void voicemailLeases.renew()
     void restoreTrunks(tenantId, provider)
     void restoreOutbound(tenantId, provider)
-    void (async () => {
-      for await (const { extension, event } of provider.subscribe()) {
-        try {
-          await deliver(tenantId, extension, event)
-        } catch (err) {
-          app.log.error({ err, tenantId, type: event.type }, 'provider event not delivered')
-        }
-      }
-    })().catch(err => app.log.error({ err }, 'provider event stream failed'))
+    void providerLeases?.renew()
+    listenTo(tenantId, provider)
   }
   // The alerts past their retention go every hour (and once at start), whoever they belong to (step 6b). With them,
   // what erasures and changes of hands keep past OPERATOR_KEPT_MS, with an operator or not (third review 10b, n°3).
@@ -1591,7 +1635,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         err => app.log.error({ err }, 'erasures not purged')
       )
     ])
-  const alertPurge = setInterval(() => void purgeAlerts(), options.alertPurgeIntervalMs ?? 3_600_000)
+  const alertPurge = setInterval(exclusive('alert-purge', purgeAlerts), options.alertPurgeIntervalMs ?? 3_600_000)
   alertPurge.unref()
   /**
    * How a tenant's trunks are doing (step 7), as its SIP server says: one read for every reader within
@@ -1691,6 +1735,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
     // A transcription or a notice under way ends first: nothing written after (and nothing under a lease given back).
     await transcripts.stop()
     await voicemailLeases.stop()
+    await providerLeases?.stop()
     // A round of the mailboxes under way ends first, its write in the SIP server's database included: none after.
     await Promise.all([...syncingVoicemail.values()].map(s => s.ended))
     trunkWatch?.stop()
@@ -1847,7 +1892,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       // with, and its subscription, the person's own. Available when the Gateway has VAPID keys and the provider can
       // hold a call for someone without a window (capability `push`); a browser may always be forgotten.
       // Subscriptions given or removed per person: 20 a minute (the app gives one at each start, a click another).
-      const pushChanges = options.pushSubscriptionLimiter ?? new RateLimiter(20, 60_000)
+      const pushChanges = options.pushSubscriptionLimiter ?? new RateLimiter(20, 60_000, Date.now, store, 'push-subscriptions')
       const pushState = async (user: User, provider: TelephonyProvider) => {
         const publicKey = push && user.extension && (await provider.getCapabilities()).push ? await push.publicKey() : null
         return publicKey ? { available: true, publicKey, subscriptions: (await store.listPushSubscriptions(user.tenantId, user.id)).length } : { available: false, subscriptions: 0 }
@@ -1861,7 +1906,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         withExtension(user)
         if (!push || !(await pushState(user, provider)).available) throw Object.assign(new Error('Notifications are not available on this platform'), { statusCode: 501 })
         // The app gives it again at each start: cheap when known, bounded when someone loops on it.
-        if (!pushChanges.allow(ownerKey(user.tenantId, user.id))) return reply.code(429).send({ error: 'too many changes to notifications, slow down' })
+        if (!(await pushChanges.allow(ownerKey(user.tenantId, user.id)))) return reply.code(429).send({ error: 'too many changes to notifications, slow down' })
         const sub = push.parseSubscription(req.body)
         await stillHolds(user)
         const saved = await push.subscribe(user.tenantId, user.id, sub)
@@ -1880,7 +1925,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       })
       v1.delete('/me/push-subscriptions', async (req, reply) => {
         const { user, provider } = await who(req)
-        if (!pushChanges.allow(ownerKey(user.tenantId, user.id))) return reply.code(429).send({ error: 'too many changes to notifications, slow down' })
+        if (!(await pushChanges.allow(ownerKey(user.tenantId, user.id)))) return reply.code(429).send({ error: 'too many changes to notifications, slow down' })
         const endpoint = (req.body as { endpoint?: unknown } | undefined)?.endpoint
         if (typeof endpoint !== 'string' || !endpoint || endpoint.length > 1024) throw bad('invalid endpoint')
         if (await store.deletePushSubscription(user.tenantId, user.id, endpoint)) await inTurn(user.tenantId, () => wakeableOne(user.tenantId, provider, user.id))
@@ -2007,7 +2052,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         if (!id || id.length > MAX_CONTACT_ID) throw bad('invalid contact id')
         return id
       }
-      const searches = options.directorySearchLimiter ?? new RateLimiter(30, 10_000)
+      const searches = options.directorySearchLimiter ?? new RateLimiter(30, 10_000, Date.now, store, 'directory-search')
       v1.get<{ Querystring: { q?: string; limit?: string } }>('/directory', async (req, reply) => {
         const user = await whoIs(req)
         const q = (req.query.q ?? '').trim()
@@ -2015,7 +2060,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         const limit = req.query.limit ? Number(req.query.limit) : 20
         if (!Number.isInteger(limit) || limit < 1 || limit > MAX_SEARCH) throw bad('invalid limit')
         const directory = directoryFor(user)
-        if (!searches.allow(ownerKey(user.tenantId, user.id))) return reply.code(429).send({ error: 'too many searches, slow down' })
+        if (!(await searches.allow(ownerKey(user.tenantId, user.id)))) return reply.code(429).send({ error: 'too many searches, slow down' })
         return lookup(req, () => directory.search(user.tenantId, q, limit))
       })
       v1.get<{ Params: { id: string } }>('/directory/:id', async req => {
@@ -2397,7 +2442,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       // The erasures of messages asked (DELETE /me/history with a voicemail server, POST /admin/voicemail/erase): a few
       // an hour, by person (by tenant for the administrators'), each one a round of the voicemail server for the
       // Gateway that writes the mailboxes. Counted by each Gateway, in its memory: 5 an hour of each.
-      const erasures = options.erasureLimiter ?? new RateLimiter(5, 3_600_000)
+      const erasures = options.erasureLimiter ?? new RateLimiter(5, 3_600_000, Date.now, store, 'erasures')
       const erasureRate = (reply: FastifyReply) => reply.code(429).send({ statusCode: 429, code: 'ERASURE_RATE', error: 'Too Many Requests', message: 'Erased a moment ago: wait before asking again' })
       const operatorRate = (reply: FastifyReply) => reply.code(429).send({ statusCode: 429, code: 'OPERATOR_RATE', error: 'Too Many Requests', message: 'The operator was read a moment ago: wait a minute' })
       v1.get('/admin/operator', async req => {
@@ -2539,7 +2584,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         if (listed)
           return reply.code(409).send({ statusCode: 409, code: 'VOICEMAIL_ERASE_LISTED', error: 'Conflict', message: 'The directory still lists this person: their messages are theirs to erase' })
         // Counted once asked only: a refusal above costs no place.
-        if (!erasures.allow(`admin:${user.tenantId}`)) return erasureRate(reply)
+        if (!(await erasures.allow(`admin:${user.tenantId}`))) return erasureRate(reply)
         // Without a bot any more, the notices of their messages in Chat cannot be withdrawn (step 11b): said.
         const left = await transcripts.noticesLeft(user.tenantId, await holderIdFor(user.tenantId, userId)).catch(() => false)
         await askErasure(user.tenantId, userId)
@@ -2919,7 +2964,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         // Their messages too, in every mailbox held for them: asked of the Gateway that writes the mailboxes (the only
         // one that writes the voicemail server), done at its next round, Wazo down or not.
         if (!vm) return reply.send({ deleted, ...recorded } satisfies HistoryErasure)
-        if (!erasures.allow(`user:${user.tenantId}\u0000${user.id}`)) return reply.send({ deleted, ...recorded, voicemailErasure: 'limited' } satisfies HistoryErasure)
+        if (!(await erasures.allow(`user:${user.tenantId}\u0000${user.id}`))) return reply.send({ deleted, ...recorded, voicemailErasure: 'limited' } satisfies HistoryErasure)
         // Their transcriptions are erased whether the transcription and the bot are on or not (step 11b); without a bot
         // any more, the notices of their messages in Chat cannot be withdrawn: said.
         const left = await transcripts.noticesLeft(user.tenantId, await holderIdFor(user.tenantId, user.id)).catch(() => false)
@@ -3134,12 +3179,12 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       // anything else is 400. A new room is CONFERENCE_LIMIT (429) past the rooms a person may open (second review n°4).
       // That limit is per process (each Gateway has its own, forgotten when it restarts); the rooms open at once are
       // bounded in the database, per person and per tenant (third review n°6): 429 CONFERENCE_LIMIT as well.
-      const newRooms = options.conferenceLimiter ?? new RateLimiter(20, 3_600_000)
+      const newRooms = options.conferenceLimiter ?? new RateLimiter(20, 3_600_000, Date.now, store, 'new-rooms')
       const tooManyRooms = { statusCode: 429, code: 'CONFERENCE_LIMIT', error: 'Too Many Requests', message: 'Too many rooms opened: wait a while' }
       const roomsPerPerson = options.conferenceCaps?.perPerson ?? 50
       const roomsPerTenant = options.conferenceCaps?.perTenant ?? 1000
       const mayOpen = async (tenantId: string, userId: string) =>
-        newRooms.allow(ownerKey(tenantId, userId)) && (await store.countConferences(tenantId, userId)) < roomsPerPerson && (await store.countConferences(tenantId)) < roomsPerTenant
+        (await newRooms.allow(ownerKey(tenantId, userId))) && (await store.countConferences(tenantId, userId)) < roomsPerPerson && (await store.countConferences(tenantId)) < roomsPerTenant
       v1.post<{ Body: { meetingId?: string; slug?: string; create?: boolean } }>('/conferences', async (req, reply) => {
         const { user, bridge, email } = await bridgeFor(req)
         const meet = options.conference?.meet
@@ -3178,10 +3223,10 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         return reply.code(201).send({ meetingId, dialIn: publicDialIn(bridge, record) })
       })
 
-      const roomReads = options.conferenceReadLimiter ?? new RateLimiter(60, 60_000)
+      const roomReads = options.conferenceReadLimiter ?? new RateLimiter(60, 60_000, Date.now, store, 'room-reads')
       v1.get<{ Params: { id: string } }>('/conferences/:id', async (req, reply) => {
         const { bridge, record, room, user, calls } = await owned(req, req.params.id, { reading: true })
-        if (!roomReads.allow(ownerKey(user.tenantId, user.id))) return reply.code(429).send({ statusCode: 429, code: 'CONFERENCE_READ_LIMIT', error: 'Too Many Requests', message: 'Too many reads of your rooms: wait a minute' })
+        if (!(await roomReads.allow(ownerKey(user.tenantId, user.id)))) return reply.code(429).send({ statusCode: 429, code: 'CONFERENCE_READ_LIMIT', error: 'Too Many Requests', message: 'Too many reads of your rooms: wait a minute' })
         if (room) {
           // The PIN and number are Meet's, read back each time so a rotation shows up here.
           return { meetingId: record.meetingId, slug: room.slug, ...(room.url ? { url: room.url } : {}), dialIn: meetDialIn(room), participants: await viaLiveKit(() => bridge.listParticipants(record.meetingId)) }
@@ -3227,7 +3272,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       // or not answering is 502 (CONFERENCE_UNAVAILABLE). DIAL_OUT_LIMIT (429) past the calls a person's rooms may place.
       // The call that took the grant must be the Gateway's own, and LiveKit's trunk must still go to the SIP server
       // (review 8b, n°3): otherwise 502, CALL_DIVERTED, the call ended and the administrators told (callDiverted).
-      const dialOuts = options.dialOutLimiter ?? new RateLimiter(10, 60_000)
+      const dialOuts = options.dialOutLimiter ?? new RateLimiter(10, 60_000, Date.now, store, 'dial-out')
       const tooManyDialOuts = { statusCode: 429, code: 'DIAL_OUT_LIMIT', error: 'Too Many Requests', message: 'Too many calls placed by your rooms: wait a minute' }
       const divertedReply = { statusCode: 502, code: 'CALL_DIVERTED', error: 'Bad Gateway', message: "A room's call did not go where it was sent: the administrators are told" }
       /**
@@ -3310,7 +3355,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         if (!/^\+?[0-9*#]{2,20}$/.test(number)) throw bad('Invalid phone number')
         const provider = registry.serves(user.tenantId) ? registry.forTenant(user.tenantId) : undefined
         if (!provider?.grantRoomCall) throw Object.assign(new Error('The SIP server cannot let a room call'), { statusCode: 501 })
-        if (!dialOuts.allow(ownerKey(user.tenantId, user.id))) return reply.code(429).send(tooManyDialOuts)
+        if (!(await dialOuts.allow(ownerKey(user.tenantId, user.id)))) return reply.code(429).send(tooManyDialOuts)
         if (!(await trunkIntact(bridge, user.tenantId, user.extension))) return reply.code(502).send(divertedReply)
         // A conference's room (step 8b) is named to the phone it calls: whoever answers sees who is in it (review 8b, n°2).
         const grant = await provider.grantRoomCall({ extension: user.extension, number, ...(CALL_ROOM.test(record.meetingId) ? { room: record.meetingId } : {}) })
@@ -3416,7 +3461,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         }
         await closeEndedCallRooms(bridge, user.tenantId, user.id)
         // Two calls of a room (review 8b, n°16), counted before a room is: refused, nothing of either is used.
-        if (!dialOuts.allow(ownerKey(user.tenantId, user.id), 2)) return reply.code(429).send(tooManyDialOuts)
+        if (!(await dialOuts.allow(ownerKey(user.tenantId, user.id), 2))) return reply.code(429).send(tooManyDialOuts)
         if (!(await mayOpen(user.tenantId, user.id))) return reply.code(429).send(tooManyRooms)
         const meetingId = `twake-call-${randomBytes(8).toString('hex')}`
         await store.claimConference({ tenantId: user.tenantId, meetingId, ownerUserId: user.id, ...(operator ? { originCall: callId } : {}), createdAt: new Date().toISOString() })
@@ -3668,7 +3713,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
               const kind = p.number && (await store.getMappingByExtension(user.tenantId, p.number)) ? 'extension' : VISIO_NUMBER.test(p.number) ? 'number' : 'other'
               people.push({ key: p.id, number: p.number, kind })
             }
-            if (!dialOuts.allow(ownerKey(user.tenantId, user.id), Math.max(people.filter(p => p.kind !== 'other').length, 1))) return reply.code(429).send(tooManyDialOuts)
+            if (!(await dialOuts.allow(ownerKey(user.tenantId, user.id), Math.max(people.filter(p => p.kind !== 'other').length, 1)))) return reply.code(429).send(tooManyDialOuts)
             if (!(await mayOpen(user.tenantId, user.id))) return reply.code(429).send(tooManyRooms)
             let room: MeetRoom
             try {
@@ -3802,10 +3847,10 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       })
 
       // Browsers cannot send headers on a WebSocket: they trade their credentials for a single-use ticket.
-      v1.post('/ws-ticket', async req => ({ ticket: tickets.issue(await auth.authenticate(req)), expiresInSec: 30 }))
+      v1.post('/ws-ticket', async req => ({ ticket: await tickets.issue(await auth.authenticate(req)), expiresInSec: 30 }))
 
       v1.get<{ Querystring: { ticket?: string } }>('/ws', { websocket: true }, async (socket, req) => {
-        const ticketed = req.query.ticket ? tickets.consume(req.query.ticket) : null
+        const ticketed = req.query.ticket ? await tickets.consume(req.query.ticket) : null
         const identity = ticketed ?? (await auth.authenticate(req).catch(() => null))
         if (!identity) return socket.close(1008, 'Unauthenticated')
         const user = await resolve(identity)
