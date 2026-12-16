@@ -15,6 +15,7 @@
     "packages/*/test/**/*.ts",
     "packages/phone-link/src/modules.d.ts",
     "apps/gateway/src/**/*.spec.ts",
+    "docker/**/*.spec.ts",
     "apps/gateway/src/store/contract.ts"
   ]
 }
