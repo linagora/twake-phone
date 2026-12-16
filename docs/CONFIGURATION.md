@@ -2,6 +2,10 @@
 
 Ce qu'il faut renseigner pour brancher l'annuaire, la téléphonie, les webhooks, OVHcloud et Wazo. Le démarrage rapide est dans le [README](../README.md#démarrer) ; le kit pilote a son propre guide, [docker/pilot/README.md](../docker/pilot/README.md).
 
+## Plusieurs réplicas
+
+Plusieurs réplicas : plusieurs passerelles peuvent tourner derrière un même Service sur la même base (`DATABASE_URL`). Elles partagent par PostgreSQL les tickets WebSocket, les limites de débit, les tâches périodiques (une passerelle à la fois) et le bus d'événements (`LISTEN`/`NOTIFY`). `LISTEN` tient **une connexion directe** pendant toute la vie de la passerelle : derrière un pooler en mode transaction (PgBouncer, le pooler d'un PostgreSQL managé), `EVENTS_DATABASE_URL` donne l'adresse directe de la base pour cette connexion (par défaut `DATABASE_URL`).
+
 ## Annuaire
 
 Annuaire : la passerelle interroge un LDAP quand `LDAP_URL` est renseigné (`ldaps://` dès que le serveur n'est pas local ; `LDAP_BASE_DN` obligatoire ; `LDAP_BIND_DN` et `LDAP_BIND_PASSWORD` pour un compte lecteur ; `LDAP_USER_FILTER`, par défaut `(objectClass=inetOrgPerson)` ; `LDAP_ATTR_ID`, `_NAME`, `_SURNAME`, `_GIVENNAME`, `_EMAIL`, `_PHONE`, `_MOBILE`, `_EXTENSION`, `_DEPARTMENT`, `_TITLE`, `_PHOTO` (`jpegPhoto` par défaut, `thumbnailPhoto` sur un Active Directory, vide pour ne pas afficher de photos ; JPEG ou PNG de 48 Kio au plus, sinon ignorée) pour un schéma qui s'écarte d'inetOrgPerson ; `LDAP_TLS_CA_FILE` pour une autorité interne). Un seul annuaire par déploiement pour l'instant, servi au tenant `LDAP_TENANT` (par défaut `DEFAULT_TENANT`) : les autres tenants n'ont pas d'annuaire, la configuration par tenant viendra avec l'écran d'administration (étape 7). Sans `LDAP_URL`, l'app affiche que la plateforme n'a pas d'annuaire. Les favoris (100 au plus par personne) sont dans PostgreSQL.

@@ -1137,5 +1137,17 @@ export interface Store {
   close(): Promise<void>
 }
 
+/** What the Gateway replicas of one deployment share through the store (HA): tickets, periodic jobs, rate limits. */
+export interface ReplicaStore extends Store {
+  /** Keeps the identity a WebSocket ticket stands for, `ttlMs` from now: any Gateway of the deployment takes it. */
+  putTicket(ticket: string, identity: { tenantId: string; userId: string }, ttlMs: number): Promise<void>
+  /** The identity of the ticket, once, whichever Gateway asks: the ticket is burnt either way; null if unknown, used or late. */
+  takeTicket(ticket: string): Promise<{ tenantId: string; userId: string } | null>
+  /** Runs `work` unless any Gateway (this one included) runs the same `job` now; whether it ran. Held until `work` ends, thrown or not. */
+  runExclusive(job: string, work: () => Promise<void>): Promise<boolean>
+  /** True when `count` events more fit in `limit` per `windowMs` for `key`, counted by every Gateway; then they all count, otherwise none. */
+  allowRate(key: string, count: number, limit: number, windowMs: number): Promise<boolean>
+}
+
 export const MAX_PAGE = 200
 export const clampLimit = (limit?: number) => Math.min(Math.max(limit ?? 50, 1), MAX_PAGE)
