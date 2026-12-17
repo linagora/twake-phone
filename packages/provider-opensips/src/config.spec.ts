@@ -114,7 +114,12 @@ describe.skipIf(!hasEnvsubst)('docker/opensips', () => {
     expect(cfg).toContain('if ($dlg_val(wline) == "1" && is_direction("downstream"))')
     expect(cfg).toContain('if ($var(from_wline) != $var(wline)) {')
     const call = cfg.slice(cfg.indexOf('if ($var(wline) == 1 && $var(ctc_call) == 0) {\n\t\tif (is_method("ACK"))'))
-    expect(call.slice(0, call.indexOf('route(rules_step);'))).toContain('if (is_present_hf("Replaces") || !($rU =~ "^[A-Za-z0-9._+-]{1,64}$")) {')
+    const wazoCall = call.slice(0, call.indexOf('route(rules_step);'))
+    expect(wazoCall).toContain('if (is_present_hf("Replaces") || !($var(wl_ext) =~ "^[A-Za-z0-9._+-]{1,64}$")) {')
+    // The contact mid_registrar gave Wazo is 103%40<domain> (use_domain): extension and domain are read from its split on %40.
+    expect(wazoCall).toContain('$var(wl_ext) = $(rU{re.subst,/%40.*$//});')
+    expect(wazoCall).toContain('$var(wl_dom) = $(rU{re.subst,/^.*%40//});')
+    expect(wazoCall).toContain('if (!route(tenant, $var(wl_dom))) {')
     expect(call.slice(0, 2500)).not.toContain('route(voicemail')
     // A transfer of such a call is refused as one with the operator (REFER).
     expect(cfg).toContain('$dlg_val(meet) != NULL || $dlg_val(wline) == "1")) {')

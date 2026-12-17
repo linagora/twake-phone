@@ -19,6 +19,12 @@ if (base) {
   process.env.TEST_DATABASE_URL = own.toString()
   afterAll(async () => {
     process.env.TEST_DATABASE_URL = base
+    // pool.end() returns before the backend has left: dropping then kills it, and the FATAL (57P01) reaches a pool nobody listens to.
+    for (let i = 0; i < 100; i++) {
+      const { rows } = await server.query('SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()', [name])
+      if (rows[0].n === 0) break
+      await new Promise(resolve => setTimeout(resolve, 50))
+    }
     await server.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`).catch(() => undefined)
     await server.end()
   })

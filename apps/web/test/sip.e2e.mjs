@@ -568,7 +568,7 @@ await db.query('DELETE FROM wazo_lines WHERE tenant_id = $1', [TENANT])
 // Nor the account an older Gateway would have left (106), which this run writes by hand.
 await db.query("DELETE FROM subscriber WHERE username = '106'")
 // Nor anyone left to wake by an interrupted run (step 5): the Gateway writes the rows of this run's subscriptions.
-await db.query("DELETE FROM push_targets WHERE extension IN ('101', '102', '103', '104', '105') OR tenant_id = 'e2e-ua'")
+await db.query("DELETE FROM push_targets WHERE extension IN ('101', '102', '103', '104', '105') OR (tenant_id = $1 AND holder LIKE 'ua-%')", [TENANT])
 
 // A microphone that produces a tone, no permission prompt, sound allowed without a gesture, OpenSIPS's self-signed
 // certificate accepted (Firefox: through the context's ignoreHTTPSErrors). Firefox ignores ICE candidates on the
@@ -653,10 +653,13 @@ const mi = (method, params) =>
     socket.send(JSON.stringify({ jsonrpc: '2.0', method, ...(params ? { params } : {}), id: 1 }), Number(port), host)
   })
 const soundBlocked = page => page.evaluate(() => window.twakephone.soundBlocked)
+/** OpenSIPS's usrloc keys a person by extension and domain (use_domain 1). */
+const aorOf = ext => `${ext}@${SIP_DOMAIN.toLowerCase()}`
+
 /** The windows OpenSIPS keeps for `ext` (MI ul_dump), by their Contact. */
 const windowsOf = async ext => {
   const dump = (await mi('ul_dump', {})).result
-  const aor = (dump?.Domains ?? []).flatMap(d => d.AORs ?? []).find(a => a.AOR === ext)
+  const aor = (dump?.Domains ?? []).flatMap(d => d.AORs ?? []).find(a => a.AOR === aorOf(ext))
   return (aor?.Contacts ?? []).map(c => c.Contact)
 }
 /**
@@ -668,7 +671,7 @@ const windowsOf = async ext => {
  */
 const forgetWindows = async ext => {
   // Nothing to forget is not an error to us (OpenSIPS may say so): what counts is that nothing is left.
-  const res = await mi('ul_rm', ['location', ext])
+  const res = await mi('ul_rm', ['location', aorOf(ext)])
   expectEqual(await windowsOf(ext), [], `the windows of ${ext} in OpenSIPS once forgotten (MI ul_rm said ${JSON.stringify(res.error ?? 'ok')})`)
 }
 /**
@@ -975,8 +978,9 @@ try {
       // Hung up once OpenSIPS waits on the lock: the INVITE is there (a click before it leaves the browser sends nothing).
       await until("OpenSIPS's read of the rules to wait on the lock", async () => {
         // `locker` is inside its transaction, which reads pg_stat_activity once: the snapshot is cleared each time.
+        // Postgres cuts the query at 1023 bytes: the JOIN of the rules is beyond, so the start of the query and the name of 102 identify it.
         await locker.query('SELECT pg_stat_clear_snapshot()')
-        const { rows } = await locker.query("SELECT count(*)::int AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE $1", [`%JOIN call_rules r ON r.tenant_id = '${TENANT}' AND r.extension = '102'%`])
+        const { rows } = await locker.query("SELECT count(*)::int AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE 'SELECT r.forward_always, r.forward_busy%' AND query LIKE $1", [`%FROM display_names n WHERE n.tenant_id = '${TENANT}' AND n.extension = '102'%`])
         return rows[0].n > 0
       }, { timeout: 5_000, every: 20 })
       await alice.page.getByRole('button', { name: 'Raccrocher' }).click()
@@ -1722,8 +1726,8 @@ try {
   })
   // Step 5 in SIP only (user agents of this process): the windows that come back, the dead ones, and the races a
   // browser cannot set up on purpose. 141 and 143 have windows over a WebSocket, as a browser's; 142 calls over UDP;
-  // ring group 220 is 143 and 144. Their browsers can be woken: rows of push_targets, as a Gateway of another tenant
-  // writes them, alive (that Gateway listens). Nothing pushes to them: only this test opens their windows.
+  // ring group 220 is 143 and 144. Their browsers can be woken: rows of push_targets of their organisation (TENANT), as its
+  // Gateway writes them, alive (that Gateway listens). Nothing pushes to them: only this test opens their windows.
   const wakeable = { members: ['141', '143', '144'], credentials: {} }
   /** A window of `user`, over a WebSocket (a browser's) or over UDP. */
   const windowOf = (user, { ws = false } = {}) => sipUa({ ...(ws ? { ws: SIP_WS } : { proxy: SIP_UDP }), domain: SIP_DOMAIN, user, password: wakeable.credentials[user] })
@@ -1780,7 +1784,7 @@ try {
         await store.upsertMapping({ tenantId: TENANT, userId, extension, displayName: `Fenêtre ${extension}` })
         wakeable.credentials[extension] = (await registry.forTenant(TENANT).getSession({ id: userId, tenantId: TENANT, displayName: `Fenêtre ${extension}`, extension }, { id: 'ua', type: 'browser', label: 'UA' })).credential
       }
-      await db.query("INSERT INTO push_targets (extension, tenant_id, holder, alive_until) SELECT e, 'e2e-ua', 'ua-' || e, now() + interval '1 hour' FROM unnest($1::text[]) AS e", [wakeable.members])
+      await db.query("INSERT INTO push_targets (extension, tenant_id, holder, alive_until) SELECT e, $2, 'ua-' || e, now() + interval '1 hour' FROM unnest($1::text[]) AS e", [wakeable.members, TENANT])
       caller = await windowOf('142')
       admin = await asPerson(alice)
     })
@@ -1884,11 +1888,11 @@ try {
     await step('no Gateway listens for 141 any more (its row of push_targets no longer alive): the call to its dead window is not held, unreachable at once (477)', async () => {
       try {
         uas.push(await deadWindow('141'))
-        await db.query("UPDATE push_targets SET alive_until = now() WHERE extension = '141'")
+        await db.query("UPDATE push_targets SET alive_until = now() WHERE tenant_id = $1 AND extension = '141'", [TENANT])
         const dialled = await caller.dial('141')
         expectEqual(await endsWithin(dialled, 3_000), '477 Send failed', 'the answer when nobody can wake 141')
       } finally {
-        await db.query("UPDATE push_targets SET alive_until = now() + interval '1 hour' WHERE extension = '141'")
+        await db.query("UPDATE push_targets SET alive_until = now() + interval '1 hour' WHERE tenant_id = $1 AND extension = '141'", [TENANT])
         await closeAll()
       }
     })
@@ -1952,9 +1956,9 @@ try {
         await closeAll()
         await admin('DELETE', '/admin/groups/225')
         await new SubscriberProvisioner({ pool: db, realm: SIP_DOMAIN }).ensureSchema()
-        await db.query("UPDATE push_targets SET alive_until = now() + interval '1 hour' WHERE tenant_id = 'e2e-ua'")
+        await db.query("UPDATE push_targets SET alive_until = now() + interval '1 hour' WHERE tenant_id = $1 AND holder LIKE 'ua-%'", [TENANT])
       }
-      expectEqual((await db.query("SELECT count(*)::int AS n FROM push_targets WHERE tenant_id = 'e2e-ua' AND alive_until > now()")).rows[0].n, 3, 'rows of 141, 143 and 144 alive again')
+      expectEqual((await db.query("SELECT count(*)::int AS n FROM push_targets WHERE tenant_id = $1 AND holder LIKE 'ua-%' AND alive_until > now()", [TENANT])).rows[0].n, 3, 'rows of 141, 143 and 144 alive again')
     })
     await step('ring group 230 of 12 members, full: 6 windows ring, 5 members are woken (the branch that waits for them takes the last place); 157 opens two windows: the second rings nobody, it would take the place of 161; 158 to 161 each ring: 603', async () => {
       const members = Array.from({ length: 12 }, (_, i) => String(151 + i))
@@ -1965,7 +1969,7 @@ try {
       }
       // 151 to 156 have a window; 157 to 161 a browser to wake; 162 neither.
       const woken = members.slice(6, 11)
-      await db.query("INSERT INTO push_targets (extension, tenant_id, holder, alive_until) SELECT e, 'e2e-ua', 'ua-' || e, now() + interval '1 hour' FROM unnest($1::text[]) AS e", [woken])
+      await db.query("INSERT INTO push_targets (extension, tenant_id, holder, alive_until) SELECT e, $2, 'ua-' || e, now() + interval '1 hour' FROM unnest($1::text[]) AS e", [woken, TENANT])
       expectEqual((await admin('POST', '/admin/groups', { number: '230', name: 'Complet', members })).statusCode, 201, 'creating group 230')
       try {
         for (const user of members.slice(0, 6)) {
@@ -2008,7 +2012,7 @@ try {
     await closeAll()
     await caller?.close()
     await admin?.('DELETE', '/admin/groups/220')
-    await db.query("DELETE FROM push_targets WHERE tenant_id = 'e2e-ua'")
+    await db.query("DELETE FROM push_targets WHERE tenant_id = $1 AND holder LIKE 'ua-%'", [TENANT])
     // Nobody holds them any more: the next synchronisation removes their accounts (step of the names).
     for (const extension of [...wakeable.members, '142']) await store.deleteMapping(TENANT, `ua-${extension}`)
   }
@@ -3258,6 +3262,7 @@ try {
     await until('the added number in the room', async () => ((await inConference()).some(p => p.number === '+33639980007') ? true : null), { timeout: 30_000 })
     await alice.page.getByRole('button', { name: 'Retirer +33 6 39 98 00 07 de la conférence' }).click()
     await at.callState(call, 'ended', 20_000)
+    await alice.page.getByRole('button', { name: 'Retirer +33 6 39 98 00 07 de la conférence' }).waitFor({ state: 'detached', timeout: 20_000 })
     await alice.page.getByRole('button', { name: 'Terminer pour tous' }).click()
     await alice.page.getByRole('button', { name: 'Oui, terminer pour tous' }).click()
     for (const who of [alice, bob]) await until(`the end of the conference on ${who.name}'s page`, async () => ((await calls(who.page)).length === 0 ? true : null), { timeout: 20_000 })
@@ -3706,7 +3711,7 @@ try {
         throw err
       })
       expectEqual(contacts.length, 1, 'contacts of 103 at Wazo')
-      if (!/^103\/sip:103@127\.0\.0\.2:5096/.test(contacts[0])) throw new Error(`the contact of 103 at Wazo: ${contacts[0]}`)
+      if (!/^103\/sip:103%40127\.0\.0\.1@127\.0\.0\.2:5096/.test(contacts[0])) throw new Error(`the contact of 103 at Wazo: ${contacts[0]}`)
       expectEqual((await windowsOf('103')).length, 2, 'the windows of 103 in OpenSIPS')
     })
     await step('step 11c-1, the demo: Wazo calls 103 (a call it places, as an IVR or a queue would): both windows of Bob ring, the second answers; they hear each other through rtpengine; he hangs up and Wazo ends its side; the CDR says it came from Wazo', async () => {
@@ -4217,7 +4222,7 @@ try {
         await signOut(alice)
         if ((await windowsOf('101')).length) {
           const dump = (await mi('ul_dump', {})).result
-          console.log(`[11c-2] Alice's softphone said ${state} before she left; contacts: ${JSON.stringify((dump?.Domains ?? []).flatMap(d => d.AORs ?? []).filter(a => a.AOR === '101'))}`)
+          console.log(`[11c-2] Alice's softphone said ${state} before she left; contacts: ${JSON.stringify((dump?.Domains ?? []).flatMap(d => d.AORs ?? []).filter(a => a.AOR === aorOf('101')))}`)
           const said = execFileSync('docker', ['compose', '-f', COMPOSE_FILE, 'logs', '--no-color', '--no-log-prefix', '--tail', '400', 'opensips'], { encoding: 'utf8', timeout: 30_000, maxBuffer: 64 << 20 }).split('\n').filter(l => /wazo|mid_reg/i.test(l) && !/'from' key not found|failed to unregister/.test(l)).slice(-25)
           console.log(`[11c-2] OpenSIPS: ${said.join('\n')}`)
         }
@@ -4230,7 +4235,7 @@ try {
       const left = async () => Object.fromEntries(await Promise.all(['101', '102', '103'].map(async ext => [ext, (await windowsOf(ext)).length])))
       await until('the windows that signed out gone from OpenSIPS', async () => ((await left())['101'] === 0 ? true : null), { timeout: 20_000 }).catch(async err => {
         const dump = (await mi('ul_dump', {})).result
-        console.log(`[11c-2] windows left: ${JSON.stringify(await left())} ${JSON.stringify((dump?.Domains ?? []).flatMap(d => d.AORs ?? []).filter(a => a.AOR === '101'))}`)
+        console.log(`[11c-2] windows left: ${JSON.stringify(await left())} ${JSON.stringify((dump?.Domains ?? []).flatMap(d => d.AORs ?? []).filter(a => a.AOR === aorOf('101')))}`)
         const said = execFileSync('docker', ['compose', '-f', COMPOSE_FILE, 'logs', '--no-color', '--no-log-prefix', '--tail', '300', 'opensips'], { encoding: 'utf8', timeout: 30_000, maxBuffer: 64 << 20 }).split('\n').filter(l => /wazo|mid_reg|101/i.test(l) && !/'from' key not found|failed to unregister/.test(l)).slice(-30)
         console.log(`[11c-2] OpenSIPS: ${said.join('\n')}`)
         throw err

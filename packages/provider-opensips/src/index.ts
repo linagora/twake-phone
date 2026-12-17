@@ -681,6 +681,11 @@ export class OpensipsProvider implements TelephonyProvider, MediaProvider {
       ;(this.config.logger ?? console).warn(`OpenSIPS: thresholds written, fraud_reload failed (${why}): not applied until it reloads them or restarts`)
       throw Object.assign(new Error(`OpenSIPS did not reload the thresholds: ${why}`), { statusCode: 502, code: 'OUTBOUND_RELOAD_FAILED' })
     }
+    // route[tenant] caches the tenant's profile of fraud_detection with its domain (30 s): until it is read again, the
+    // calls would be checked against the profile the tenant just left (the defaults, the first time).
+    await this.events.call('cache_remove', { system: 'local', attr: `dom:${this.config.domain.toLowerCase()}` }).catch((err: unknown) =>
+      (this.config.logger ?? console).warn(`OpenSIPS: thresholds reloaded, the cached profile of ${this.config.domain} not removed (${err instanceof Error ? err.message : String(err)}): applied within 30 s`)
+    )
   }
 
   async getForwarding(user: User): Promise<ForwardingRules> {
