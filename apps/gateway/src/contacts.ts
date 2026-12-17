@@ -1,4 +1,6 @@
 import type { Contact, TenantId } from '@twake/telephony-types'
+import { MemoryStore } from './store/memory.js'
+import type { ReplicaStore } from './store/types.js'
 
 export const MAX_SEARCH = 50
 export const MAX_QUERY = 100
@@ -68,21 +70,22 @@ export class MemoryContactDirectory implements ContactDirectory {
   }
 }
 
-/** A sliding window per key: `limit` events per `windowMs`. Protects the directory from a keyboard held down. */
+/**
+ * A sliding window per key: `limit` events per `windowMs`. Protects the directory from a keyboard held down. Counted
+ * in `store`, so that every Gateway of the deployment counts the same events (a store of its own by default);
+ * `scope` keeps apart the limiters that share a store and count by the same keys (a person).
+ */
 export class RateLimiter {
-  private readonly hits = new Map<string, number[]>()
-  constructor(private readonly limit: number, private readonly windowMs: number, private readonly now: () => number = Date.now) {}
+  constructor(
+    private readonly limit: number,
+    private readonly windowMs: number,
+    now: () => number = Date.now,
+    private readonly store: Pick<ReplicaStore, 'allowRate'> = new MemoryStore(now),
+    private readonly scope = ''
+  ) {}
 
   /** True when these `count` events (one by default) are allowed; then all of them count, otherwise none. */
-  allow(key: string, count = 1): boolean {
-    const t = this.now()
-    const recent = (this.hits.get(key) ?? []).filter(h => h > t - this.windowMs)
-    if (recent.length + count > this.limit) {
-      this.hits.set(key, recent)
-      return false
-    }
-    for (let i = 0; i < count; i++) recent.push(t)
-    this.hits.set(key, recent)
-    return true
+  allow(key: string, count = 1): Promise<boolean> {
+    return this.store.allowRate(this.scope ? `${this.scope}|${key}` : key, count, this.limit, this.windowMs)
   }
 }

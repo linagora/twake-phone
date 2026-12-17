@@ -3,7 +3,7 @@ import { readdir, readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import pg from 'pg'
 import { EMPTY_OUTBOUND, outboundVersion, staleOutbound } from '../outbound.js'
-import { ALERT_DEDUP_MS, RecordingUnderWay, alertKey, clampLimit, type RecordingRecord, type AlertQuery, type AlertRecord, type StoredAlert, type ConferenceDecision, type VisioPerson, type VisioRecord, type VisioStatus, type ConferenceRecord, type DidRecord, type SiteRecord, type OutboundHand, type OutboundRecord, type OutboundRules, type HistoryEntry, type HistoryNearQuery, type HistoryPage, type HistoryQuery, type OperatorCdrOutcome, type OperatorCdrRecord, type OperatorCdrStats, type MappingSource, type ErasedCallsKept, type ProviderRecord, type PushSaveResult, type PushSubscriptionRecord, type Store, type TrunkRecord, type MappingChange, type UserMapping, type UserPresenceRecord, type VapidKeysRecord, type ClaimedDelivery, type WebhookAttemptResult, type WebhookClaimCaps, type WebhookClaimTime, allocateClaims, claimOrder, type WebhookDeliveryQuery, type WebhookLease, type WebhookSendQuota, type WebhookDeliveryRecord, type WebhookHealth, type WebhookQueueOptions, type WebhookStateChange, type WebhookStateEvent, type WebhookSubscriptionRecord, WEBHOOK_STATE_ROLE , type FencedLease, type NewTranscript, type TranscriptChange, type TranscriptLane, holderIn, holderOut, type TranscriptMatch, type TranscriptNotice, type TranscriptRecord, type CallFlowRecord } from './types.js'
+import { ALERT_DEDUP_MS, RecordingUnderWay, alertKey, clampLimit, type RecordingRecord, type AlertQuery, type AlertRecord, type StoredAlert, type ConferenceDecision, type VisioPerson, type VisioRecord, type VisioStatus, type ConferenceRecord, type DidRecord, type SiteRecord, type OutboundHand, type OutboundRecord, type OutboundRules, type HistoryEntry, type HistoryNearQuery, type HistoryPage, type HistoryQuery, type OperatorCdrOutcome, type OperatorCdrRecord, type OperatorCdrStats, type MappingSource, type ErasedCallsKept, type ProviderRecord, type IntegrationKind, type TenantIntegration, type PushSaveResult, type PushSubscriptionRecord, type ReplicaStore, type TrunkRecord, type MappingChange, type UserMapping, type UserPresenceRecord, type VapidKeysRecord, type ClaimedDelivery, type WebhookAttemptResult, type WebhookClaimCaps, type WebhookClaimTime, allocateClaims, claimOrder, type WebhookDeliveryQuery, type WebhookLease, type WebhookSendQuota, type WebhookDeliveryRecord, type WebhookHealth, type WebhookQueueOptions, type WebhookStateChange, type WebhookStateEvent, type WebhookSubscriptionRecord, WEBHOOK_STATE_ROLE , type FencedLease, type NewTranscript, type TranscriptChange, type TranscriptLane, holderIn, holderOut, type TranscriptMatch, type TranscriptNotice, type TranscriptRecord, type CallFlowRecord } from './types.js'
 import type { OperatorCdr, Recording, SupervisionLogEntry, WebhookEventType } from '@twake/telephony-types'
 
 const MIGRATIONS = fileURLToPath(new URL('../../migrations/', import.meta.url))
@@ -12,6 +12,8 @@ const MIGRATIONS = fileURLToPath(new URL('../../migrations/', import.meta.url))
 // is a claim the compiler cannot check: the storage contract (contract.ts), run against PostgreSQL, is what checks it.
 type Timestamp = Date | string
 type ProviderRow = { tenant_id: string; site: string; type: string; config: unknown }
+type IntegrationRow = { tenant_id: string; kind: IntegrationKind; type: string; config: unknown; secrets_enc: string }
+const integration = (r: IntegrationRow): TenantIntegration => ({ tenantId: r.tenant_id, kind: r.kind, type: r.type, config: r.config, secretsEnc: r.secrets_enc })
 type MappingRow = { tenant_id: string; user_id: string; extension: string; display_name: string | null; department: string | null; source: MappingSource; synced_at: Timestamp | null }
 type HistoryRow = { tenant_id: string; user_id: string; call_id: string; direction: HistoryEntry['direction']; remote_number: string; started_at: Timestamp; ended_at: Timestamp | null; duration_sec: number; state: HistoryEntry['state']; answered: boolean; conference: boolean; operator: string | null; operator_cdr: string | null; operator_only: boolean; operator_forwarded: boolean; voicemail: boolean }
 type OperatorCdrRow = { tenant_id: string; operator: string; id: string; line: string; direction: HistoryEntry['direction']; forwarded: boolean; calling: string | null; called: string | null; started_at: Timestamp; duration_sec: number; outcome: OperatorCdrRecord['outcome'] | null; call_id: string | null; user_id: string | null; invalid: string | null }
@@ -242,7 +244,7 @@ const retryable = (err: unknown) => {
 }
 
 /** PostgreSQL store. Every statement is parameterised and carries the tenant. */
-export class PgStore implements Store {
+export class PgStore implements ReplicaStore {
   private readonly pool: pg.Pool
   /** The lease of the webhook states and the clock, on a connection of their own (never behind a rush of writes). */
   private readonly leasePool: pg.Pool
@@ -315,6 +317,29 @@ export class PgStore implements Store {
        ON CONFLICT (tenant_id, site) DO UPDATE SET type = EXCLUDED.type, config = EXCLUDED.config`,
       [r.tenantId, r.site ?? 'default', r.type, JSON.stringify(r.config)]
     )
+  }
+
+  async getTenantIntegration(tenantId: string, kind: IntegrationKind) {
+    const { rows } = await this.pool.query<IntegrationRow>('SELECT tenant_id, kind, type, config, secrets_enc FROM tenant_integrations WHERE tenant_id = $1 AND kind = $2', [tenantId, kind])
+    return rows[0] && integration(rows[0])
+  }
+
+  async listTenantIntegrations(kind: IntegrationKind) {
+    const { rows } = await this.pool.query<IntegrationRow>('SELECT tenant_id, kind, type, config, secrets_enc FROM tenant_integrations WHERE kind = $1 ORDER BY tenant_id', [kind])
+    return rows.map(integration)
+  }
+
+  async upsertTenantIntegration(r: TenantIntegration) {
+    await this.pool.query(
+      `INSERT INTO tenant_integrations (tenant_id, kind, type, config, secrets_enc) VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (tenant_id, kind) DO UPDATE SET type = EXCLUDED.type, config = EXCLUDED.config, secrets_enc = EXCLUDED.secrets_enc`,
+      [r.tenantId, r.kind, r.type, JSON.stringify(r.config), r.secretsEnc]
+    )
+  }
+
+  async deleteTenantIntegration(tenantId: string, kind: IntegrationKind) {
+    const res = await this.pool.query('DELETE FROM tenant_integrations WHERE tenant_id = $1 AND kind = $2', [tenantId, kind])
+    return (res.rowCount ?? 0) > 0
   }
 
   private mapping(r: MappingRow | undefined): UserMapping | null {
@@ -1698,27 +1723,79 @@ export class PgStore implements Store {
     })
   }
 
-  async purgeWebhookDeliveries(before: string) {
+  /**
+   * Runs `work` on a connection that holds the advisory lock `name`, or nothing (undefined) while any session holds
+   * it: one Gateway works, the others pass their turn. The lock ends with `work`, or with the session if it cannot be
+   * given back (the connection is then dropped, never returned to the pool still holding it).
+   */
+  private async tryLocked<T>(name: string, work: (client: pg.PoolClient) => Promise<T>): Promise<T | undefined> {
     const client = await this.pool.connect()
+    let broken = false
     try {
-      // One Gateway purges, the others pass their turn; by batches, so that no statement holds the table long.
-      const { rows } = await client.query<{ ok: boolean }>("SELECT pg_try_advisory_lock(hashtextextended('webhook_purge', 0)) AS ok")
-      if (!rows[0]?.ok) return 0
+      const { rows } = await client.query<{ ok: boolean }>('SELECT pg_try_advisory_lock(hashtextextended($1, 0)) AS ok', [name])
+      if (!rows[0]?.ok) return undefined
       try {
-        let purged = 0
-        for (;;) {
-          const r = await client.query("DELETE FROM webhook_deliveries WHERE ctid IN (SELECT ctid FROM webhook_deliveries WHERE created_at < $1 AND status <> 'pending' LIMIT $2)", [before, PURGE_BATCH])
-          purged += r.rowCount ?? 0
-          if ((r.rowCount ?? 0) < PURGE_BATCH) break
-        }
-        await client.query("DELETE FROM webhook_state WHERE state = 'removed' AND since < $1", [before])
-        return purged
+        return await work(client)
       } finally {
-        await client.query("SELECT pg_advisory_unlock(hashtextextended('webhook_purge', 0))")
+        await client.query('SELECT pg_advisory_unlock(hashtextextended($1, 0))', [name]).catch(() => (broken = true))
       }
     } finally {
-      client.release()
+      client.release(broken)
     }
+  }
+
+  async purgeWebhookDeliveries(before: string) {
+    // By batches, so that no statement holds the table long.
+    const purged = await this.tryLocked('webhook_purge', async client => {
+      let purged = 0
+      for (;;) {
+        const r = await client.query("DELETE FROM webhook_deliveries WHERE ctid IN (SELECT ctid FROM webhook_deliveries WHERE created_at < $1 AND status <> 'pending' LIMIT $2)", [before, PURGE_BATCH])
+        purged += r.rowCount ?? 0
+        if ((r.rowCount ?? 0) < PURGE_BATCH) break
+      }
+      await client.query("DELETE FROM webhook_state WHERE state = 'removed' AND since < $1", [before])
+      return purged
+    })
+    return purged ?? 0
+  }
+
+  async runExclusive(job: string, work: () => Promise<void>) {
+    const ran = await this.tryLocked(`job|${job}`, async () => {
+      await work()
+      return true
+    })
+    return ran ?? false
+  }
+
+  async putTicket(ticket: string, identity: { tenantId: string; userId: string }, ttlMs: number) {
+    await this.pool.query('DELETE FROM ws_tickets WHERE expires_at < clock_timestamp()')
+    await this.pool.query(
+      "INSERT INTO ws_tickets (ticket, tenant_id, user_id, expires_at) VALUES ($1, $2, $3, clock_timestamp() + $4::int * interval '1 millisecond') ON CONFLICT (ticket) DO UPDATE SET tenant_id = EXCLUDED.tenant_id, user_id = EXCLUDED.user_id, expires_at = EXCLUDED.expires_at",
+      [ticket, identity.tenantId, identity.userId, ttlMs]
+    )
+  }
+
+  async takeTicket(ticket: string) {
+    const { rows } = await this.pool.query<{ tenant_id: string; user_id: string; valid: boolean }>(
+      'DELETE FROM ws_tickets WHERE ticket = $1 RETURNING tenant_id, user_id, expires_at >= clock_timestamp() AS valid',
+      [ticket]
+    )
+    const hit = rows[0]
+    return hit?.valid ? { tenantId: hit.tenant_id, userId: hit.user_id } : null
+  }
+
+  async allowRate(rawKey: string, count: number, limit: number, windowMs: number) {
+    // PostgreSQL text holds no NUL, which the Gateway's keys carry (ownerKey): encoded, one key still one row key.
+    const key = encodeURIComponent(rawKey)
+    // The key's lock makes the count and the insert one step: two Gateways never both see room for the last event.
+    return this.inTransaction(async client => {
+      await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`rate|${key}`])
+      await client.query("DELETE FROM rate_events WHERE key = $1 AND at <= clock_timestamp() - $2::int * interval '1 millisecond'", [key, windowMs])
+      const { rows } = await client.query<{ n: number }>('SELECT count(*)::int AS n FROM rate_events WHERE key = $1', [key])
+      if ((rows[0]?.n ?? 0) + count > limit) return false
+      await client.query('INSERT INTO rate_events (key, at) SELECT $1, clock_timestamp() FROM generate_series(1, $2::int)', [key, count])
+      return true
+    })
   }
 
   async eraseWebhookSubject(tenantId: string, userId: string) {
@@ -1882,7 +1959,11 @@ export class PgStore implements Store {
     return iso(rows[0]!.now)
   }
 
+  private closing: Promise<unknown> | undefined
+
+  /** Once, however many ask: the Gateway closes the store it was given, and so may whoever made it. */
   async close() {
-    await Promise.all([this.pool.end(), this.leasePool.end()])
+    this.closing ??= Promise.all([this.pool.end(), this.leasePool.end()])
+    await this.closing
   }
 }

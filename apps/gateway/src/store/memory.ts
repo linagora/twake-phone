@@ -1,5 +1,5 @@
 import type { OperatorCdr, Recording, SupervisionLogEntry } from '@twake/telephony-types'
-import { RecordingUnderWay, clampLimit, isDeclined, isMissed, type HistoryEntry, type HistoryNearQuery, type HistoryPage, type HistoryQuery, type OperatorCdrOutcome, type OperatorCdrRecord, type OperatorCdrStats, type ConferenceDecision, type VisioPerson, type VisioRecord, type VisioStatus, type ConferenceRecord, type AlertRecord, type AlertQuery, type DidRecord, type RecordingRecord, type SiteRecord, type OutboundHand, type OutboundRecord, type OutboundRules, ALERT_DEDUP_MS, alertKey, type ProviderRecord, type StoredAlert, type PushSaveResult, type PushSubscriptionRecord, type Store, type TrunkRecord, type MappingChange, type UserMapping, type UserPresenceRecord, type VapidKeysRecord, type ClaimedDelivery, type ErasedCall, type ErasedCallsKept, type WebhookAttemptResult, type WebhookClaimCaps, type WebhookClaimTime, allocateClaims, type WebhookDeliveryQuery, type WebhookLease, type WebhookSendQuota, type WebhookDeliveryRecord, type WebhookQueueOptions, type WebhookStateChange, type WebhookStateEvent, type WebhookSubscriptionRecord, WEBHOOK_STATE_ROLE, type FencedLease, type NewTranscript, type TranscriptChange, type TranscriptLane, type TranscriptMatch, type TranscriptNotice, type TranscriptRecord, type CallFlowRecord } from './types.js'
+import { RecordingUnderWay, clampLimit, isDeclined, isMissed, type HistoryEntry, type HistoryNearQuery, type HistoryPage, type HistoryQuery, type OperatorCdrOutcome, type OperatorCdrRecord, type OperatorCdrStats, type ConferenceDecision, type VisioPerson, type VisioRecord, type VisioStatus, type ConferenceRecord, type AlertRecord, type AlertQuery, type DidRecord, type RecordingRecord, type SiteRecord, type OutboundHand, type OutboundRecord, type OutboundRules, ALERT_DEDUP_MS, alertKey, type ProviderRecord, type IntegrationKind, type TenantIntegration, type StoredAlert, type PushSaveResult, type PushSubscriptionRecord, type ReplicaStore, type TrunkRecord, type MappingChange, type UserMapping, type UserPresenceRecord, type VapidKeysRecord, type ClaimedDelivery, type ErasedCall, type ErasedCallsKept, type WebhookAttemptResult, type WebhookClaimCaps, type WebhookClaimTime, allocateClaims, type WebhookDeliveryQuery, type WebhookLease, type WebhookSendQuota, type WebhookDeliveryRecord, type WebhookQueueOptions, type WebhookStateChange, type WebhookStateEvent, type WebhookSubscriptionRecord, WEBHOOK_STATE_ROLE, type FencedLease, type NewTranscript, type TranscriptChange, type TranscriptLane, type TranscriptMatch, type TranscriptNotice, type TranscriptRecord, type CallFlowRecord } from './types.js'
 import type { WebhookEventType } from '@twake/telephony-types'
 import { randomBytes } from 'node:crypto'
 import { EMPTY_OUTBOUND, outboundVersion, staleOutbound } from '../outbound.js'
@@ -41,8 +41,9 @@ const nearOrder = (a: Pick<HistoryEntry, 'startedAt' | 'callId' | 'userId'>, b: 
   a.startedAt !== b.startedAt ? (a.startedAt < b.startedAt ? -1 : 1) : a.callId !== b.callId ? (a.callId < b.callId ? -1 : 1) : a.userId === b.userId ? 0 : a.userId < b.userId ? -1 : 1
 
 /** In-memory store for tests and single-process development. Same contract as PgStore. */
-export class MemoryStore implements Store {
+export class MemoryStore implements ReplicaStore {
   private providers: ProviderRecord[] = []
+  private integrations = new Map<string, TenantIntegration>()
   private mappings = new Map<string, UserMapping>()
   private history = new Map<string, HistoryEntry>()
   private conferences = new Map<string, ConferenceRecord>()
@@ -94,6 +95,22 @@ export class MemoryStore implements Store {
     const site = record.site ?? 'default'
     this.providers = this.providers.filter(p => !(p.tenantId === record.tenantId && (p.site ?? 'default') === site))
     this.providers.push({ ...record, site })
+  }
+
+  async getTenantIntegration(tenantId: string, kind: IntegrationKind) {
+    return this.integrations.get(`${tenantId}\u0000${kind}`)
+  }
+
+  async listTenantIntegrations(kind: IntegrationKind) {
+    return [...this.integrations.values()].filter(i => i.kind === kind)
+  }
+
+  async upsertTenantIntegration(record: TenantIntegration) {
+    this.integrations.set(`${record.tenantId}\u0000${record.kind}`, { ...record })
+  }
+
+  async deleteTenantIntegration(tenantId: string, kind: IntegrationKind) {
+    return this.integrations.delete(`${tenantId}\u0000${kind}`)
   }
 
   async getMappingByUser(tenantId: string, userId: string) {
@@ -1253,6 +1270,43 @@ export class MemoryStore implements Store {
 
   async clock() {
     return new Date(this.now()).toISOString()
+  }
+
+  private tickets = new Map<string, { tenantId: string; userId: string; until: number }>()
+  private jobs = new Set<string>()
+  private rates = new Map<string, number[]>()
+
+  async putTicket(ticket: string, identity: { tenantId: string; userId: string }, ttlMs: number) {
+    const now = this.now()
+    for (const [t, v] of this.tickets) if (v.until < now) this.tickets.delete(t)
+    this.tickets.set(ticket, { tenantId: identity.tenantId, userId: identity.userId, until: now + ttlMs })
+  }
+
+  async takeTicket(ticket: string) {
+    const hit = this.tickets.get(ticket)
+    this.tickets.delete(ticket)
+    return hit && hit.until >= this.now() ? { tenantId: hit.tenantId, userId: hit.userId } : null
+  }
+
+  async runExclusive(job: string, work: () => Promise<void>) {
+    if (this.jobs.has(job)) return false
+    this.jobs.add(job)
+    try {
+      await work()
+      return true
+    } finally {
+      this.jobs.delete(job)
+    }
+  }
+
+  async allowRate(key: string, count: number, limit: number, windowMs: number) {
+    const t = this.now()
+    const recent = (this.rates.get(key) ?? []).filter(h => h > t - windowMs)
+    const allowed = recent.length + count <= limit
+    if (allowed) for (let i = 0; i < count; i++) recent.push(t)
+    if (recent.length) this.rates.set(key, recent)
+    else this.rates.delete(key)
+    return allowed
   }
 
   async close() {}

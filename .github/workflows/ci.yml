@@ -315,6 +315,17 @@ jobs:
           PILOT_URL: https://twakephone.test
           PILOT_RESOLVE: 127.0.0.1
           PILOT_INSECURE: '1'
+      # Les quatre images, avant qu'elles partent : une faille HIGH ou CRITICAL dont le correctif existe fait échouer la CI.
+      # Une exception se justifie dans .trivyignore (un CVE par ligne, avec sa raison).
+      - name: Scan Trivy des images
+        run: |
+          failed=0
+          for name in web gateway opensips rtpengine; do
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD/.trivyignore:/.trivyignore:ro" \
+              aquasec/trivy:0.67.2@sha256:e2b22eac59c02003d8749f5b8d9bd073b62e30fefaef5b7c8371204e0a4b0c08 \
+              image --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed --ignorefile /.trivyignore "twakephone-$name:local" || failed=1
+          done
+          exit $failed
       # Les images que l'e2e vient de jouer, telles quelles, pour le cluster de dev (ADR 0035) : sur main, sur un tag de version et à la demande,
       # jamais sur une PR. Le tag est le commit ; latest suit main. Un tag Git vX.Y.Z publie X.Y.Z.
       # Le compte du dépôt (HARBOR_USER, HARBOR_PASSWORD, comme twake-space-chat) : celui de l'organisation n'a pas le droit

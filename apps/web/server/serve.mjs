@@ -47,6 +47,10 @@ export const serveApp = ({ dir, port, host = '127.0.0.1', config, policy = {} })
       return res.end()
     }
     const url = new URL(req.url ?? '/', 'http://x')
+    if (url.pathname === '/healthz') {
+      res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' })
+      return res.end(req.method === 'HEAD' ? undefined : 'ok')
+    }
     if (url.pathname === '/config.json') {
       res.writeHead(200, { 'content-type': TYPES['.json'], 'cache-control': 'no-store' })
       return res.end(req.method === 'HEAD' ? undefined : configBody)

@@ -3,3 +3,45 @@
 Decisions taken on @twake/telephony-gateway, oldest first. Append only: a decision that changes gets a new entry that replaces the old one and cites it. Entry format: the `twake-decisions` skill of [linagora/twake-guidelines](https://github.com/linagora/twake-guidelines/blob/main/skills/twake-decisions/SKILL.md).
 
 Categories: UX, UI, Product, Architecture, Infra, Tech.
+
+## 2026-12-16, [Architecture] Replicas share their state through PostgreSQL, not Redis
+
+- Decision: several Gateways run behind one Service on one PostgreSQL. The event bus is LISTEN/NOTIFY (`PgEventBus`; larger messages in pieces; presence of the screens announced by each replica, lapsing after 15 s); WebSocket tickets, rate limits and the locks of the periodic jobs (`runExclusive`, `pg_try_advisory_lock`) are in the Store. The in-memory `EventBus` stays for development and tests.
+- Decided by: default choice of the orchestrator session on the HA brief of the infrastructure team (dev notes, 2026-12-16: "Bus : LISTEN/NOTIFY, pas Redis"), not yet confirmed by Clément Guyon.
+- Why: PostgreSQL is already there; Redis would add a service to run and secure for a few messages a second.
+- Scope: `apps/gateway` (`events.ts`, `auth.ts`, `contacts.ts`, `app.ts`, `directory-sync.ts`, `store/`, migration 025). LISTEN needs one direct connection per Gateway: `EVENTS_DATABASE_URL` when a pooler in transaction mode is in front.
+
+## 2026-12-16, [Architecture] Every replica listens to the provider; a lease gates what happens once
+
+- Decision: with several replicas, every Gateway subscribes to its tenants' providers, keeps its own in-memory state (call owners, current presences, woken browsers) and tells its own screens only, never through the shared bus (which carries the events the Gateway itself originates). The side effects that must happen once per event (Web Push, the call history write, the call webhooks, the alert write) are done by the holder of the lease `provider:<tenant>` only, taken through the machinery of the mailbox leases (`VoicemailLeases`, `takeWebhookLease`; `providerLeaseMs`, 45 s by default) and given back on close. It completes the decision above.
+- Decided by: the coordinator of the HA work, 2026-12-16, after a first version where only the lease holder listened left the call owners and the presences on that replica alone.
+- Why: OpenSIPS sends its events to every subscribed address, so each replica can keep its state; a single listener republishing on the bus made `/calls/:id/…` answer 404 and `/presence` stale on the others, and every replica acting on each event sent N Web Pushes.
+- Scope: `apps/gateway/src/app.ts`, `events.ts`, `voicemail-lease.ts`, ADR 0011.
+
+## 2026-12-16, [Architecture] In multi-tenant mode the tenant is the organisation and never falls back
+
+- Decision: with `MULTI_TENANT=1`, a Cozy instance without `org_id` and a JWT without the `JWT_TENANT_CLAIM` claim are refused (401), and `AUTH_MODE=jwt` without `JWT_TENANT_CLAIM` refuses to start; no fallback to `DEFAULT_TENANT`. `AUTH_MODE=dev` with `NODE_ENV=production` refuses to start. Without the flag nothing changes.
+- Decided by: ADR 0036 (one SIP domain and one Wazo tenant per organisation); the fail-closed rule from the infra team's HA and multi-tenant brief
+- Why: a fallback puts users of an unknown organisation in a shared tenant, so one customer could see another's data. The dev authenticator trusts an `x-dev-tenant` header, so it must not run in production.
+- Scope: `apps/gateway/src/auth.ts`, `docs/ARCHITECTURE.md`.
+
+## 2026-12-16, [Architecture] The operator (OVH) and the voicemail server (Wazo) are configured per tenant, in the database
+
+- Decision: each tenant has its own OVHcloud operator and Wazo voicemail configuration, stored in `tenant_integrations` with the keys encrypted by `SECRETS_KEY`, set by the tenant's administrators (`/api/v1/admin/operator/config`, `/api/v1/admin/voicemail/config`) and built at each request from the store. The environment only seeds `DEFAULT_TENANT`, once, when nothing is stored. A tenant without a configuration keeps today's answers (409 `OPERATOR_NONE`, 501), with no fallback to `DEFAULT_TENANT`'s.
+- Decided by: infra team brief (HA, multi-tenant and prod), chantier G `tenant-operators`, applied by the orchestrator session, 2026-12-16
+- Why: ADR 0036 makes one organisation one tenant on a shared stack; an operator account and a Wazo tenant bound to `DEFAULT_TENANT` through the environment cannot serve a second organisation, and a fallback would read another organisation's lines.
+- Scope: `apps/gateway`, `packages/provider-wazo` (`wazoTenant`, sent as `Wazo-Tenant`), ADR 0021 and `docs/CONFIGURATION.md`. Replaces the "keys in the environment only" choice of ADR 0021. The stored Wazo configuration takes one `url` or the four API URLs together (same checks as `wazoFromEnv`), so the per-API variables still seed `DEFAULT_TENANT`.
+
+## 2026-12-16, [Infra] Metrics on a port of their own, off unless METRICS_PORT is set
+
+- Decision: the Gateway serves Prometheus metrics (`GET /metrics` only, 404 elsewhere) from a second listener on `METRICS_PORT`; unset or empty, nothing listens and nothing is measured. The public application answers 404 on `/metrics`. Metrics are prefixed `twakephone_` and carry no tenant, user, extension, number or call id in a label name or value: HTTP requests by route template and status (one `unmatched` series for unknown paths), WebSocket connections, provider errors, store query duration and errors, calls in progress (a set of call ids kept in memory, shown as a count), and the Node.js defaults. rtpengine's exporter is its own HTTP listener, `RTPENGINE_METRICS_LISTEN` (`--listen-http`), off unless set.
+- Decided by: the coordinator of the HA and production work, 2026-12-16 (chantier C of the infra brief).
+- Why: a scrape endpoint on the public port would be one proxy rule from the Internet; a port apart is closed by network policy. Per-tenant labels would leak customers and multiply series.
+- Scope: `apps/gateway/src/metrics.ts`, `app.ts`, `main.ts`, `docker/rtpengine/entrypoint.sh`, `docs/CONFIGURATION.md`. Known limits: provider errors count `originate` and a lost event stream, not every provider call; a call whose end event is lost stays counted until restart; rtpengine's HTTP listener also accepts its ng control protocol, so `RTPENGINE_METRICS_LISTEN` must be a loopback or private address.
+
+## 2026-12-16, [Infra] Production hygiene of the images and the Gateway
+
+- Decision: Swagger UI (`/docs`) is served in production only when `API_DOCS=1` (read at `buildApp`), and by default elsewhere; the Gateway drains on SIGTERM and SIGINT (`shutdown.ts`: event sockets closed, `app.close()`, exit 0); every base image of `docker/` is pinned by `tag@sha256:digest`; the gateway and web images run under `tini`; OpenSIPS's `mi_fifo` is mode 0600; CI scans the four images with Trivy (HIGH and CRITICAL with a fix fail the build, `.trivyignore` for exceptions); rtpengine stays in user-space mode (`--table=-1`), kernel forwarding (xt_RTPENGINE) is not adopted.
+- Decided by: Clément, brief of the infra team (twake-phone-images-prod-readiness), 2026-12-16
+- Why: an API explorer in production is attack surface; a rolling update without a drain cuts the event streams; an unpinned base image changes under a build; the MI FIFO needs no other user (the Gateway speaks MI over UDP, the healthcheck only tests that the FIFO exists); kernel forwarding is an infrastructure choice and CPU is sized from a measured call count.
+- Scope: `apps/gateway`, `apps/web` (`/healthz`, tini), `docker/` (images, `opensips.cfg.tpl`, README), `.github/workflows/ci.yml`

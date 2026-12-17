@@ -1,6 +1,6 @@
 # ADR 0022 : la messagerie vocale sur Wazo derrière OpenSIPS : socket dédié, boîte de l'extension composée, une boîte par titulaire
 
-Date : 2026-10-18. Révisé : 2026-11-14. État : proposée. Remplacé par : aucun. Précisée par les ADR 0027 (lignes Wazo) et 0028 (parcours d'appel) ; précise l'ADR 0005. Décidée à la PR de l'étape 11a, dans le fil de discussion du projet.
+Date : 2026-10-18. Révisé : 2026-11-14, 2026-12-16 (serveur de messagerie par tenant, ADR 0036). État : proposée. Remplacé par : aucun. Précisée par les ADR 0027 (lignes Wazo) et 0028 (parcours d'appel) ; précise l'ADR 0005. Décidée à la PR de l'étape 11a, dans le fil de discussion du projet.
 
 ## Contexte
 
@@ -21,6 +21,7 @@ Un appel que la personne ne prend pas (« ne pas déranger », occupé, refusé,
 - Le compte de la passerelle a des droits limités (`TWAKE_ACL`, `docker/wazo/bootstrap.py`), mais wazo-auth n'a que des jokers : il peut créer et supprimer tout utilisateur de son organisation Wazo, qui doit donc être à lui.
 - API : `/api/v1/voicemails` (liste, audio, lu, suppression) pour la seule boîte de la personne ; capacité `voicemail` seulement si OpenSIPS a aussi Wazo (`wazo_on`). RGAA 4.1 levé par l'ADR 0023.
 - Données personnelles : conservation `VOICEMAIL_RETENTION_DAYS` ; `DELETE /me/history` et `POST /api/v1/admin/voicemail/erase` font effacer les messages par la passerelle qui écrit, jamais par celle qui reçoit la demande.
+- Serveur de messagerie par tenant (ADR 0036) : l'adresse de Wazo (`url`, ou les quatre `authUrl`, `confdUrl`, `calldUrl`, `websocketdUrl` ensemble), le compte de service (`username`, `password`) et, si les boîtes sont dans un tenant de Wazo autre que celui du compte, `wazoTenant` (envoyé en `Wazo-Tenant` à confd et calld, jamais au jeton) sont gardés en base par tenant, le mot de passe chiffré avec `SECRETS_KEY`, posés par `GET`, `PUT` et `DELETE /api/v1/admin/voicemail/config` (501 sans `SECRETS_KEY`, jamais de mot de passe rendu). Un tenant sans configuration n'a pas de boîte (501), jamais celle d'un autre. L'environnement (`WAZO_URL` ou les quatre `WAZO_*_URL`, `WAZO_USER`, `WAZO_PASSWORD`, `WAZO_TENANT`) ne fait que poser celle de `DEFAULT_TENANT` au démarrage, quand rien n'y est stocké ; le réglage des messages (`VOICEMAIL_*`) reste celui de la plateforme.
 - Stack de dev et CI : Wazo 26.10 par images officielles épinglées, sur la boucle locale (`docker/wazo/`).
 
 ## Séquence
