@@ -653,10 +653,13 @@ const mi = (method, params) =>
     socket.send(JSON.stringify({ jsonrpc: '2.0', method, ...(params ? { params } : {}), id: 1 }), Number(port), host)
   })
 const soundBlocked = page => page.evaluate(() => window.twakephone.soundBlocked)
+/** OpenSIPS's usrloc keys a person by extension and domain (use_domain 1). */
+const aorOf = ext => `${ext}@${SIP_DOMAIN.toLowerCase()}`
+
 /** The windows OpenSIPS keeps for `ext` (MI ul_dump), by their Contact. */
 const windowsOf = async ext => {
   const dump = (await mi('ul_dump', {})).result
-  const aor = (dump?.Domains ?? []).flatMap(d => d.AORs ?? []).find(a => a.AOR === ext)
+  const aor = (dump?.Domains ?? []).flatMap(d => d.AORs ?? []).find(a => a.AOR === aorOf(ext))
   return (aor?.Contacts ?? []).map(c => c.Contact)
 }
 /**
@@ -668,7 +671,7 @@ const windowsOf = async ext => {
  */
 const forgetWindows = async ext => {
   // Nothing to forget is not an error to us (OpenSIPS may say so): what counts is that nothing is left.
-  const res = await mi('ul_rm', ['location', ext])
+  const res = await mi('ul_rm', ['location', aorOf(ext)])
   expectEqual(await windowsOf(ext), [], `the windows of ${ext} in OpenSIPS once forgotten (MI ul_rm said ${JSON.stringify(res.error ?? 'ok')})`)
 }
 /**
@@ -4219,7 +4222,7 @@ try {
         await signOut(alice)
         if ((await windowsOf('101')).length) {
           const dump = (await mi('ul_dump', {})).result
-          console.log(`[11c-2] Alice's softphone said ${state} before she left; contacts: ${JSON.stringify((dump?.Domains ?? []).flatMap(d => d.AORs ?? []).filter(a => a.AOR === '101'))}`)
+          console.log(`[11c-2] Alice's softphone said ${state} before she left; contacts: ${JSON.stringify((dump?.Domains ?? []).flatMap(d => d.AORs ?? []).filter(a => a.AOR === aorOf('101')))}`)
           const said = execFileSync('docker', ['compose', '-f', COMPOSE_FILE, 'logs', '--no-color', '--no-log-prefix', '--tail', '400', 'opensips'], { encoding: 'utf8', timeout: 30_000, maxBuffer: 64 << 20 }).split('\n').filter(l => /wazo|mid_reg/i.test(l) && !/'from' key not found|failed to unregister/.test(l)).slice(-25)
           console.log(`[11c-2] OpenSIPS: ${said.join('\n')}`)
         }
@@ -4232,7 +4235,7 @@ try {
       const left = async () => Object.fromEntries(await Promise.all(['101', '102', '103'].map(async ext => [ext, (await windowsOf(ext)).length])))
       await until('the windows that signed out gone from OpenSIPS', async () => ((await left())['101'] === 0 ? true : null), { timeout: 20_000 }).catch(async err => {
         const dump = (await mi('ul_dump', {})).result
-        console.log(`[11c-2] windows left: ${JSON.stringify(await left())} ${JSON.stringify((dump?.Domains ?? []).flatMap(d => d.AORs ?? []).filter(a => a.AOR === '101'))}`)
+        console.log(`[11c-2] windows left: ${JSON.stringify(await left())} ${JSON.stringify((dump?.Domains ?? []).flatMap(d => d.AORs ?? []).filter(a => a.AOR === aorOf('101')))}`)
         const said = execFileSync('docker', ['compose', '-f', COMPOSE_FILE, 'logs', '--no-color', '--no-log-prefix', '--tail', '300', 'opensips'], { encoding: 'utf8', timeout: 30_000, maxBuffer: 64 << 20 }).split('\n').filter(l => /wazo|mid_reg|101/i.test(l) && !/'from' key not found|failed to unregister/.test(l)).slice(-30)
         console.log(`[11c-2] OpenSIPS: ${said.join('\n')}`)
         throw err
