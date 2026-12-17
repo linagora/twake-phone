@@ -952,12 +952,12 @@ try {
       busy(C)
       await atOperator(C, await p303.dial('0199000060'))
     }
-    const warning = await untilAlert('warning', (m, p) => m === 'E_FRD_WARNING' && p.user === '303')
+    const warning = await untilAlert('warning', (m, p) => m === 'E_FRD_WARNING' && p.user === `303@${TENANT}`)
     expect('the warning', warning.param === 'sequential-calls' && Number(warning.value) === 2 && Number(warning.threshold) === 2 && warning.called_number === '33199000060', JSON.stringify(warning))
     const sent = sentToOperators()
     refused('the third call', await p303.dial('0199000060'), 'fraud')
     expect('calls the operators were sent', sentToOperators() === sent)
-    const critical = await untilAlert('critical alert', (m, p) => m === 'E_FRD_CRITICAL' && p.user === '303')
+    const critical = await untilAlert('critical alert', (m, p) => m === 'E_FRD_CRITICAL' && p.user === `303@${TENANT}`)
     expect('the critical alert', critical.param === 'sequential-calls' && Number(critical.value) === 3, JSON.stringify(critical))
     // Refused by its trunk (486), an emergency call goes again through the default one (route[emergency_fallback]).
     busy(C)
@@ -1294,7 +1294,7 @@ try {
     const at = (await atOperator(A, call)).invite
     expect('the From at the operator: the direct number of 301', header(at, 'from').includes('<sip:+33199000301@operator.example>'), header(at, 'from'))
     expect('the offer at the operator: plain RTP, its codecs', / RTP\/AVP /.test(at.body) && !/a=ice|a=fingerprint|opus|G722/i.test(at.body), at.body)
-    expect('counted among the calls of 301', Number((await mi('profile_get_size', { profile: 'trunk_caller', value: '301' })).result?.Profile?.count ?? 0) === 1)
+    expect('counted among the calls of 301', Number((await mi('profile_get_size', { profile: 'trunk_caller', value: `301@${TENANT}` })).result?.Profile?.count ?? 0) === 1)
     const [left] = await dialogLeft([call.callId])
     expect('the time it may last', left <= MEET_MAX_CALL_SEC && left > MEET_MAX_CALL_SEC - 30, `${left} s`)
     await lk.hangup(call)
@@ -1330,6 +1330,8 @@ try {
     for (const [headers, shown] of [[[], true], [['Privacy: id'], false]]) {
       const received = await A.call('+33199000301', { from: '639980002', headers })
       expect(`received ${headers.join('')}`, (await received.final).status === 200)
+      // The operator's ACK may still be on its way to the dialog: it is confirmed (state 4) a moment after the 200.
+      await until('the received dialog confirmed', async () => (await read(received.callId))?.state === 4, 5_000)
       const dialog = await read(received.callId)
       expect(`received ${headers.join('') || 'with a number'}: the extension, ${shown ? 'the number shown' : 'no number'}`, dialog?.state === 4 && dialog.values.trunk === 'caller' && dialog.values.callee === '301' && (shown ? dialog.values.cli === '+33639980002' : dialog.values.cli === undefined), JSON.stringify(dialog))
       await received.hangup()

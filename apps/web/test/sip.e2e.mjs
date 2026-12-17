@@ -975,8 +975,9 @@ try {
       // Hung up once OpenSIPS waits on the lock: the INVITE is there (a click before it leaves the browser sends nothing).
       await until("OpenSIPS's read of the rules to wait on the lock", async () => {
         // `locker` is inside its transaction, which reads pg_stat_activity once: the snapshot is cleared each time.
+        // Postgres cuts the query at 1023 bytes: the JOIN of the rules is beyond, so the start of the query and the name of 102 identify it.
         await locker.query('SELECT pg_stat_clear_snapshot()')
-        const { rows } = await locker.query("SELECT count(*)::int AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE $1", [`%JOIN call_rules r ON r.tenant_id = '${TENANT}' AND r.extension = '102'%`])
+        const { rows } = await locker.query("SELECT count(*)::int AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE 'SELECT r.forward_always, r.forward_busy%' AND query LIKE $1", [`%FROM display_names n WHERE n.tenant_id = '${TENANT}' AND n.extension = '102'%`])
         return rows[0].n > 0
       }, { timeout: 5_000, every: 20 })
       await alice.page.getByRole('button', { name: 'Raccrocher' }).click()
