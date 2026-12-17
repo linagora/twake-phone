@@ -17,3 +17,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: the coordinator of the HA work, 2026-12-16, after a first version where only the lease holder listened left the call owners and the presences on that replica alone.
 - Why: OpenSIPS sends its events to every subscribed address, so each replica can keep its state; a single listener republishing on the bus made `/calls/:id/…` answer 404 and `/presence` stale on the others, and every replica acting on each event sent N Web Pushes.
 - Scope: `apps/gateway/src/app.ts`, `events.ts`, `voicemail-lease.ts`, ADR 0011.
+
+## 2026-12-17, [Tech] The long-lived Postgres pools log an idle connection that Postgres closes
+
+- Decision: `PgStore` (`pool`, `leasePool`) and `SubscriberProvisioner` (the pool it owns) have an `error` listener that logs a warning. The pool drops the broken client and connects again on the next query.
+- Decided by: default choice of the orchestrator session, not yet confirmed by Clément Guyon.
+- Why: node-postgres emits `error` on a pool when the backend of an idle client ends (restart, failover, idle kill, `DROP DATABASE ... WITH (FORCE)`); with no listener this is an uncaught exception that ends the Gateway, and made the CI of main red since #62 (uncaught 57P01).
+- Scope: `apps/gateway` (`store/pg.ts`), `packages/provider-opensips` (`subscriber.ts`).

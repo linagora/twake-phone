@@ -213,6 +213,8 @@ export class SubscriberProvisioner implements SecretProvisioner {
     this.realm = opts.realm
     this.domain = opts.domain ?? ''
     this.log = opts.logger ?? console
+    // An idle connection closed by Postgres is emitted on the pool: without a listener it ends the process. The pool reconnects on the next query.
+    this.owned?.on('error', err => this.log.warn(`postgres closed an idle connection, the pool reconnects on the next query: ${err.message}`))
     this.removedBound = opts.accountsRemoved ?? { min: ACCOUNTS_REMOVED_MIN, ratio: ACCOUNTS_REMOVED_RATIO }
   }
 

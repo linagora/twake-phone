@@ -255,6 +255,8 @@ export class PgStore implements ReplicaStore {
     // Times read and written in ISO whatever the server's or the role's DateStyle (fourth review 10b, n°8): pg reads
     // ISO dates only, and a time sent back as text must read as the same one. Queued before any query of the client.
     for (const pool of [this.pool, this.leasePool]) pool.on('connect', client => void client.query("SET DateStyle = 'ISO, MDY'").catch(() => undefined))
+    // Postgres closing an idle connection (restart, failover, kill) is emitted on the pool: without a listener it ends the process. The pool drops that client and connects again on the next query.
+    for (const pool of [this.pool, this.leasePool]) pool.on('error', err => console.warn('postgres closed an idle connection, the pool reconnects on the next query', err))
   }
 
   /**
