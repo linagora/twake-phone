@@ -70,6 +70,8 @@ export interface CozyAuthOptions {
   instancePattern: RegExp
   /** Tenant of users whose instance has no organisation. */
   defaultTenant: string
+  /** Multi-tenant: a user whose instance has no organisation is refused instead of falling back to defaultTenant. */
+  requireTenant?: boolean
   /** Reach the stack here instead of the public URL (e.g. http://cozyt:8080); the Host header carries the instance. */
   internalUrl?: string
   /** How long a verified token is trusted without asking the stack again. */
@@ -128,6 +130,7 @@ export class CozyAuthenticator implements Authenticator {
     const attrs = ((await res.json()) as { data?: { attributes?: Record<string, string> } }).data?.attributes ?? {}
     const userId = attrs.oidc_id || url.hostname.split('.')[0]
     if (!userId) throw fail(401, 'Unauthenticated')
+    if (this.opts.requireTenant && !attrs.org_id) throw fail(401, 'Unauthenticated: the instance has no organisation')
     const identity: Identity = { userId, tenantId: attrs.org_id || this.opts.defaultTenant, ...(attrs.public_name ? { displayName: attrs.public_name } : {}), ...(attrs.email ? { email: attrs.email } : {}) }
     this.cache.set(cacheKey, { identity, until: now + (this.opts.cacheMs ?? 60_000) })
     if (this.cache.size > 5000) this.cache.clear()
@@ -146,6 +149,8 @@ export interface JwtAuthOptions {
   /** Claim carrying the user's roles (e.g. "roles", or "groups" on LemonLDAP::NG). Absent: no role is read. */
   rolesClaim?: string
   defaultTenant: string
+  /** Multi-tenant: a token without the tenant claim is refused instead of falling back to defaultTenant. */
+  requireTenant?: boolean
 }
 
 /** Authenticates an OIDC access/ID token signed by the Twake SSO (LemonLDAP-NG), checked against its JWKS. */
@@ -165,6 +170,7 @@ export class JwtAuthenticator implements Authenticator {
       const userId = payload[this.opts.userClaim ?? 'preferred_username'] ?? payload.sub
       if (typeof userId !== 'string' || !userId) throw new Error('no user claim')
       const tenant = this.opts.tenantClaim ? payload[this.opts.tenantClaim] : undefined
+      if (this.opts.requireTenant && !(typeof tenant === 'string' && tenant)) throw new Error('no tenant claim')
       const roles = this.opts.rolesClaim ? rolesOf(payload[this.opts.rolesClaim]) : []
       return {
         userId,
@@ -210,18 +216,24 @@ export type AuthMode = 'dev' | 'cozy' | 'jwt'
 export const authenticatorFromEnv = (env: NodeJS.ProcessEnv): Authenticator => {
   const mode = (env.AUTH_MODE ?? 'cozy') as AuthMode
   const defaultTenant = env.DEFAULT_TENANT ?? 'default'
-  if (mode === 'dev') return new DevAuthenticator(env.DEFAULT_TENANT ?? 'dev')
+  const requireTenant = env.MULTI_TENANT === '1'
+  if (mode === 'dev') {
+    if (env.NODE_ENV === 'production') throw new Error('AUTH_MODE=dev is refused in production: the dev authenticator trusts an x-dev-tenant header')
+    return new DevAuthenticator(env.DEFAULT_TENANT ?? 'dev')
+  }
   if (mode === 'cozy') {
     if (!env.COZY_INSTANCE_PATTERN) throw new Error('COZY_INSTANCE_PATTERN is required in cozy auth mode (regex of allowed instance origins)')
-    return new CozyAuthenticator({ instancePattern: new RegExp(env.COZY_INSTANCE_PATTERN), defaultTenant, ...(env.COZY_INTERNAL_URL ? { internalUrl: env.COZY_INTERNAL_URL } : {}) })
+    return new CozyAuthenticator({ instancePattern: new RegExp(env.COZY_INSTANCE_PATTERN), defaultTenant, ...(requireTenant ? { requireTenant } : {}), ...(env.COZY_INTERNAL_URL ? { internalUrl: env.COZY_INTERNAL_URL } : {}) })
   }
   if (mode === 'jwt') {
     if (!env.JWT_JWKS_URL || !env.JWT_ISSUER || !env.JWT_AUDIENCE) throw new Error('JWT_JWKS_URL, JWT_ISSUER and JWT_AUDIENCE are required in jwt auth mode')
+    if (requireTenant && !env.JWT_TENANT_CLAIM) throw new Error('JWT_TENANT_CLAIM is required in jwt auth mode when MULTI_TENANT=1')
     return new JwtAuthenticator({
       jwksUrl: env.JWT_JWKS_URL,
       issuer: env.JWT_ISSUER,
       audience: env.JWT_AUDIENCE,
       defaultTenant,
+      ...(requireTenant ? { requireTenant } : {}),
       ...(env.JWT_USER_CLAIM ? { userClaim: env.JWT_USER_CLAIM } : {}),
       ...(env.JWT_TENANT_CLAIM ? { tenantClaim: env.JWT_TENANT_CLAIM } : {}),
       ...(env.JWT_ROLES_CLAIM ? { rolesClaim: env.JWT_ROLES_CLAIM } : {})

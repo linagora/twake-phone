@@ -1,5 +1,5 @@
 import { generateKeyPair, SignJWT, exportJWK, createLocalJWKSet } from 'jose'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createServer } from 'node:http'
 import { CozyAuthenticator, DevAuthenticator, JwtAuthenticator, TicketStore, authenticatorFromEnv, hostAwareFetch } from './auth.js'
 
@@ -145,5 +145,87 @@ describe('DevAuthenticator and configuration', () => {
     expect(() => authenticatorFromEnv({ AUTH_MODE: 'cozy' })).toThrow(/COZY_INSTANCE_PATTERN/)
     expect(() => authenticatorFromEnv({ AUTH_MODE: 'nope' })).toThrow(/Unknown AUTH_MODE/)
     expect(() => authenticatorFromEnv({ AUTH_MODE: 'jwt' })).toThrow(/JWT_JWKS_URL/)
+  })
+})
+
+describe('multi-tenant mode (MULTI_TENANT=1) fails closed on the tenant', () => {
+  const cozyEnv = { AUTH_MODE: 'cozy', COZY_INSTANCE_PATTERN: '^https://[a-z0-9-]+\\.twake\\.local$', DEFAULT_TENANT: 'pilot' }
+  const cozyCall = () => req({ authorization: 'Bearer t', 'x-cozy-instance': 'https://user1.twake.local' })
+  const withStack = (attrs: Record<string, string>) => vi.stubGlobal('fetch', cozyOk(attrs))
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('refuses a Cozy instance that has no organisation', async () => {
+    withStack({ oidc_id: 'user1' })
+    await expect(authenticatorFromEnv({ ...cozyEnv, MULTI_TENANT: '1' }).authenticate(cozyCall())).rejects.toMatchObject({ statusCode: 401 })
+  })
+
+  it('refuses a Cozy instance whose organisation is empty', async () => {
+    withStack({ oidc_id: 'user1', org_id: '' })
+    await expect(authenticatorFromEnv({ ...cozyEnv, MULTI_TENANT: '1' }).authenticate(cozyCall())).rejects.toMatchObject({ statusCode: 401 })
+  })
+
+  it('takes the tenant from the organisation, never from the instance hostname', async () => {
+    withStack({ oidc_id: 'user1', org_id: 'acme' })
+    const id = await authenticatorFromEnv({ ...cozyEnv, MULTI_TENANT: '1' }).authenticate(cozyCall())
+    expect(id.tenantId).toBe('acme')
+  })
+
+  it('keeps the single-tenant fallback to DEFAULT_TENANT when the flag is not set', async () => {
+    withStack({ oidc_id: 'user1' })
+    const id = await authenticatorFromEnv(cozyEnv).authenticate(cozyCall())
+    expect(id.tenantId).toBe('pilot')
+  })
+
+  describe('jwt', () => {
+    const serve = async () => {
+      const { publicKey, privateKey } = await generateKeyPair('RS256')
+      const jwk = { ...(await exportJWK(publicKey)), alg: 'RS256', kid: 'k1' }
+      const server = createServer((_, res) => res.end(JSON.stringify({ keys: [jwk] })))
+      await new Promise<void>(r => server.listen(0, '127.0.0.1', r))
+      const sign = (claims: object) => new SignJWT(claims as never).setProtectedHeader({ alg: 'RS256', kid: 'k1' }).setIssuer('https://auth.twake.local').setAudience('phone').setExpirationTime('5m').sign(privateKey)
+      const url = `http://127.0.0.1:${(server.address() as { port: number }).port}/jwks`
+      return { server, sign, env: { AUTH_MODE: 'jwt', JWT_JWKS_URL: url, JWT_ISSUER: 'https://auth.twake.local', JWT_AUDIENCE: 'phone', DEFAULT_TENANT: 'pilot' } }
+    }
+
+    it('refuses a token without the tenant claim', async () => {
+      const { server, sign, env } = await serve()
+      try {
+        const a = authenticatorFromEnv({ ...env, JWT_TENANT_CLAIM: 'org', MULTI_TENANT: '1' })
+        await expect(a.authenticate(req({ authorization: `Bearer ${await sign({ sub: 'alice' })}` }))).rejects.toMatchObject({ statusCode: 401 })
+      } finally { server.close() }
+    })
+
+    it('accepts a token that carries the tenant claim', async () => {
+      const { server, sign, env } = await serve()
+      try {
+        const a = authenticatorFromEnv({ ...env, JWT_TENANT_CLAIM: 'org', MULTI_TENANT: '1' })
+        expect((await a.authenticate(req({ authorization: `Bearer ${await sign({ sub: 'alice', org: 'acme' })}` }))).tenantId).toBe('acme')
+      } finally { server.close() }
+    })
+
+    it('keeps the single-tenant fallback to DEFAULT_TENANT when the flag is not set', async () => {
+      const { server, sign, env } = await serve()
+      try {
+        const a = authenticatorFromEnv({ ...env, JWT_TENANT_CLAIM: 'org' })
+        expect((await a.authenticate(req({ authorization: `Bearer ${await sign({ sub: 'alice' })}` }))).tenantId).toBe('pilot')
+      } finally { server.close() }
+    })
+
+    it('refuses to start in multi-tenant mode without JWT_TENANT_CLAIM', () => {
+      const env = { AUTH_MODE: 'jwt', JWT_JWKS_URL: 'http://127.0.0.1:1/jwks', JWT_ISSUER: 'i', JWT_AUDIENCE: 'a', MULTI_TENANT: '1' }
+      expect(() => authenticatorFromEnv(env)).toThrow(/JWT_TENANT_CLAIM/)
+      expect(() => authenticatorFromEnv({ ...env, MULTI_TENANT: undefined })).not.toThrow()
+    })
+  })
+})
+
+describe('dev auth in production', () => {
+  it('refuses to start: the dev authenticator trusts an x-dev-tenant header', () => {
+    expect(() => authenticatorFromEnv({ AUTH_MODE: 'dev', NODE_ENV: 'production' })).toThrow(/dev/i)
+  })
+
+  it('still starts outside production', () => {
+    expect(() => authenticatorFromEnv({ AUTH_MODE: 'dev' })).not.toThrow()
+    expect(() => authenticatorFromEnv({ AUTH_MODE: 'dev', NODE_ENV: 'development' })).not.toThrow()
   })
 })

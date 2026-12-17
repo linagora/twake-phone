@@ -17,3 +17,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: the coordinator of the HA work, 2026-12-16, after a first version where only the lease holder listened left the call owners and the presences on that replica alone.
 - Why: OpenSIPS sends its events to every subscribed address, so each replica can keep its state; a single listener republishing on the bus made `/calls/:id/…` answer 404 and `/presence` stale on the others, and every replica acting on each event sent N Web Pushes.
 - Scope: `apps/gateway/src/app.ts`, `events.ts`, `voicemail-lease.ts`, ADR 0011.
+
+## 2026-12-16, [Architecture] In multi-tenant mode the tenant is the organisation and never falls back
+
+- Decision: with `MULTI_TENANT=1`, a Cozy instance without `org_id` and a JWT without the `JWT_TENANT_CLAIM` claim are refused (401), and `AUTH_MODE=jwt` without `JWT_TENANT_CLAIM` refuses to start; no fallback to `DEFAULT_TENANT`. `AUTH_MODE=dev` with `NODE_ENV=production` refuses to start. Without the flag nothing changes.
+- Decided by: ADR 0036 (one SIP domain and one Wazo tenant per organisation); the fail-closed rule from the infra team's HA and multi-tenant brief
+- Why: a fallback puts users of an unknown organisation in a shared tenant, so one customer could see another's data. The dev authenticator trusts an `x-dev-tenant` header, so it must not run in production.
+- Scope: `apps/gateway/src/auth.ts`, `docs/ARCHITECTURE.md`.
