@@ -19,6 +19,7 @@ import { HOLDER_RECORD, VOICEMAIL_HELD, holderIdOf, type DirectorySync, type Hol
 import { EventBus, PgEventBus } from './events.js'
 import { historyEntryFor } from './history.js'
 import { ENDED_TTL_SEC, MISSED_TTL_SEC, type PushMessage, type WebPush } from './push.js'
+import type { Metrics } from './metrics.js'
 import type { ProviderRegistry } from './registry.js'
 import { securityHeadersFor, type SecurityOptions } from './security.js'
 import { Supervision, isSupervisor, supervisorPolicyFromEnv, type SupervisorPolicy } from './supervision.js'
@@ -175,6 +176,8 @@ const within = <T>(promise: Promise<T>, ms: number, what: string): Promise<T> =>
 const isMediaProvider =(p: TelephonyProvider): p is TelephonyProvider & MediaProvider => 'getSession' in p
 
 export interface BuildOptions {
+  /** What the Gateway measures (createMetrics); served by serveMetrics on a port of its own. Absent: nothing is measured. */
+  metrics?: Metrics
   bus?: EventBus
   store?: ReplicaStore
   /** How long a history write may take before the event goes on without it. Default 5 s. */
@@ -527,7 +530,8 @@ const publicEntry = (e: HistoryEntry) => ({
 
 export const buildApp = async (registry: ProviderRegistry, options: BuildOptions = {}) => {
   const bus = options.bus ?? new EventBus()
-  const store = options.store ?? new MemoryStore()
+  const rawStore = options.store ?? new MemoryStore()
+  const store = options.metrics ? options.metrics.store(rawStore) : rawStore
   const auth = options.auth ?? authenticatorFromEnv(process.env)
   const admin = options.admin ?? adminPolicyFromEnv(process.env)
   const pseudonym = pseudonymizer(options.secretsKey)
@@ -660,6 +664,10 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       done(Object.assign(err as Error, { statusCode: 400 }), undefined)
     }
   })
+  const metrics = options.metrics
+  if (metrics) {
+    app.addHook('onResponse', async (req, reply) => metrics.request(req.routeOptions.url, reply.statusCode, reply.elapsedTime / 1000))
+  }
   // An API answers nothing a browser should render, frame or cache.
   app.addHook('onSend', async (req, reply) => {
     for (const [name, value] of Object.entries(securityHeadersFor(req.url.split('?')[0] ?? '/', options.security))) {
@@ -1605,6 +1613,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
     listened.add(tenantId)
     void (async () => {
       for await (const { extension, event } of provider.subscribe()) {
+        if (metrics && 'call' in event.payload) metrics.call(event.payload.call.id, event.type === 'call.ended' || event.type === 'call.failed')
         try {
           await deliver(tenantId, extension, event)
         } catch (err) {
@@ -1612,7 +1621,10 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         }
       }
     })()
-      .catch(err => app.log.error({ err }, 'provider event stream failed'))
+      .catch(err => {
+        metrics?.providerError()
+        app.log.error({ err }, 'provider event stream failed')
+      })
       .finally(() => listened.delete(tenantId))
   }
   // Every Gateway listens to its tenants' providers and tells its own screens, keeping its own state (the calls, the
@@ -2055,7 +2067,13 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
           }
         }
         // TODO: E.164 validation, dialing policies, audit log.
-        const call = await provider.originate({ user, target: req.body.target, idempotencyKey: req.headers['idempotency-key'] as string | undefined })
+        const call = await provider
+          .originate({ user, target: req.body.target, idempotencyKey: req.headers['idempotency-key'] as string | undefined })
+          .catch((err: unknown) => {
+            // A refusal of the request (4xx) is the caller's mistake, not the provider's.
+            if (!((err as { statusCode?: number }).statusCode! < 500)) metrics?.providerError()
+            throw err
+          })
         const owners = callOwners.get(call.id) ?? new Set<string>()
         owners.add(ownerKey(user.tenantId, user.id))
         callOwners.set(call.id, owners)
@@ -3914,7 +3932,9 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         const send = (event: TelephonyEvent) => socket.send(JSON.stringify(event))
         const unsubscribe = bus.subscribe(user.tenantId, user.id, send)
         const unsubscribeTenant = bus.subscribeTenant(user.tenantId, send)
+        metrics?.socketOpened()
         socket.on('close', () => {
+          metrics?.socketClosed()
           unsubscribe()
           unsubscribeTenant()
         })

@@ -1,5 +1,6 @@
 import { LiveKitConferenceBridge, MeetApi } from '@twake/conference-livekit'
 import { buildApp } from './app.js'
+import { createMetrics, metricsPortFromEnv, serveMetrics } from './metrics.js'
 import { authenticatorFromEnv } from './auth.js'
 import { sweepDialIns, webhookKeyFromEnv } from './conference-sweep.js'
 import { parseKey } from './crypto.js'
@@ -217,8 +218,11 @@ const recordingRetentionDays = recordingRetentionDaysOf(env)
 if (supervision) console.info(`supervision: on, the recordings of ${JSON.stringify(tenant)} kept ${recordingRetentionDays ? `${recordingRetentionDays} days` : 'for ever'}`)
 const hstsMaxAge = env.HSTS_MAX_AGE ? Number(env.HSTS_MAX_AGE) : undefined
 if (hstsMaxAge !== undefined && !(Number.isInteger(hstsMaxAge) && hstsMaxAge >= 0)) throw new Error('HSTS_MAX_AGE must be a number of seconds')
+const metricsPort = metricsPortFromEnv(env)
+const metrics = metricsPort ? createMetrics() : undefined
 const app = await buildApp(registry, {
   store,
+  ...(metrics ? { metrics } : {}),
   bus,
   directory: new StoreDirectory(store),
   ...(contacts ? { contacts } : {}),
@@ -270,4 +274,9 @@ void notices?.bot.probe().then(
   () => notices.bot.whoami().then(me => console.info(`Matrix: the bot is ${me.userId}`)),
   (err: unknown) => console.warn(`WARNING: the Matrix bot cannot reach its homeserver or its token is refused: ${err instanceof Error ? err.message : String(err)}`)
 )
+if (metrics) {
+  const served = await serveMetrics(metrics, { port: metricsPort! })
+  app.addHook('onClose', served.close)
+  console.info(`metrics: on :${served.port}/metrics`)
+}
 await app.listen({ host: env.HOST ?? '0.0.0.0', port: Number(env.PORT ?? 8080) })
