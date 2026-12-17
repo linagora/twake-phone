@@ -683,7 +683,8 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
     allowedHeaders: ['authorization', 'content-type', 'idempotency-key', 'x-cozy-instance', 'x-twake-call']
   })
   await app.register(swagger, { openapi: { info: { title: 'Twake Telephony Gateway', version: '0.1.0' } } })
-  await app.register(swaggerUi, { routePrefix: '/docs' })
+  // The interactive docs are for development: in production they exist only when API_DOCS=1.
+  if (process.env.NODE_ENV !== 'production' || process.env.API_DOCS === '1') await app.register(swaggerUi, { routePrefix: '/docs' })
   await app.register(websocket)
 
   // The presence of every extension the providers told about, per tenant: what a directory shows next to a contact.

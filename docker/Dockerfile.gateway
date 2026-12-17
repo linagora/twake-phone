@@ -1,13 +1,19 @@
 # Build context: repository root.
-FROM node:24-slim
+FROM node:24-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8
 WORKDIR /app
+# PID 1 that forwards SIGTERM and reaps children: the Gateway's drain (shutdown.ts) needs the signal.
+# The pinned base lags Debian's security fixes: upgrade.
+RUN apt-get -o Acquire::Retries=5 update -qq && apt-get -o Acquire::Retries=5 -y upgrade && apt-get -o Acquire::Retries=5 install -y --no-install-recommends tini && rm -rf /var/lib/apt/lists/*
 COPY package.json yarn.lock tsconfig.base.json ./
 COPY packages ./packages
 COPY apps/gateway ./apps/gateway
 # Built with every dependency, then only the runtime ones are kept (no TypeScript, ESLint or test tools in the image).
 RUN yarn install --frozen-lockfile && yarn build \
-    && yarn install --frozen-lockfile --production --ignore-scripts && yarn cache clean
+    && yarn install --frozen-lockfile --production --ignore-scripts && yarn cache clean \
+    # npm bundles its own tar and yarn its own deps: neither is needed to run, and the build is done.
+    && rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /opt/yarn-* /usr/local/bin/yarn /usr/local/bin/yarnpkg
 ENV NODE_ENV=production PORT=8080
 EXPOSE 8080
 USER node
+ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["node", "apps/gateway/dist/main.js"]

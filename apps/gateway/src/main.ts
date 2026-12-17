@@ -18,6 +18,7 @@ import { absenceMsOf, holderRecordKeepMsOf, retentionDaysOf, voicemailMismatch }
 import { matrixFromEnv, transcriptionFromEnv } from './voicemail-transcripts.js'
 import { recordingRetentionDaysOf, supervisionFromEnv } from './supervision.js'
 import { networkInterfaces } from 'node:os'
+import { installShutdown } from './shutdown.js'
 import { denyNetworks, parsePorts, parseTenantNetworks } from './webhook-delivery.js'
 
 const env = process.env
@@ -280,3 +281,4 @@ if (metrics) {
   console.info(`metrics: on :${served.port}/metrics`)
 }
 await app.listen({ host: env.HOST ?? '0.0.0.0', port: Number(env.PORT ?? 8080) })
+installShutdown(app, process)
