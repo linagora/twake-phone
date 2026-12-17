@@ -9,7 +9,7 @@ const url = process.env.TEST_DATABASE_URL
 async function uncaughtDuring(run: () => Promise<void>) {
   const caught: unknown[] = []
   const saved = { uncaughtException: process.listeners('uncaughtException'), unhandledRejection: process.listeners('unhandledRejection') }
-  for (const [event, listeners] of Object.entries(saved)) for (const l of listeners) process.off(event as 'uncaughtException', l as () => void)
+  for (const [event, listeners] of Object.entries(saved)) for (const l of listeners) process.off(event, l)
   const record = (err: unknown) => void caught.push(err)
   process.on('uncaughtException', record)
   process.on('unhandledRejection', record)
