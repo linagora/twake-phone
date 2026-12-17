@@ -1728,6 +1728,7 @@ try {
   await reload().catch(() => undefined)
   for (const ext of Object.keys(secrets)) await prov.removeSipSecret(ext).catch(() => undefined)
   await db.query('DELETE FROM sip_domains WHERE tenant_id = $1', [TENANT]).catch(() => undefined)
+  await mi('cache_remove_chunk', { glob: '*dom:*' }).catch(() => undefined)
   await prov.close()
   await db.end()
   for (const op of [A, B, C, S, X]) await op.close()

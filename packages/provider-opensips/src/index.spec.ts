@@ -587,6 +587,25 @@ describe('OpensipsProvider call rules', () => {
     await expect(make().setOutboundPolicy({}, [], [])).rejects.toMatchObject({ statusCode: 501 })
   })
 
+  it('a new fraud profile applies at once: OpenSIPS drops the cached tenant of the domain after reloading the thresholds, and a refusal of it does not fail the change (step 6b)', async () => {
+    const outbound = { set: async () => ({ fraud: true }) } as unknown as OutboundTables
+    const trunks = { set: async () => ({ dispatcher: false, registrant: false }) } as unknown as TrunkTables
+    const sips = await fakeOpensips()
+    cleanups.push(sips.close)
+    const warnings: string[] = []
+    const p = new OpensipsProvider({ websocketUrl: 'wss://sip.example.test', domain: 'Sip.Example.TEST', sipSecretFor: async () => 's', events: { miUrl: sips.url, timeoutMs: 300 }, trunks, outbound, logger: { info: () => undefined, warn: m => void warnings.push(m) } })
+    cleanups.push(() => p.close())
+    await until('the subscription', () => p.getStatus() === 'CONNECTED')
+    await p.setOutboundPolicy({}, [], [])
+    const methods = sips.requests.map(r => r.method)
+    expect(methods.lastIndexOf('cache_remove')).toBeGreaterThan(methods.indexOf('fraud_reload'))
+    expect(sips.requests.find(r => r.method === 'cache_remove')!.params).toEqual({ system: 'local', attr: 'dom:sip.example.test' })
+    // The cache refusing: the thresholds are applied (within 30 s), the change stands.
+    sips.state.cacheError = { code: 500, message: 'Internal error' }
+    await expect(p.setOutboundPolicy({}, [], [])).resolves.toBeUndefined()
+    expect(warnings.at(-1)).toMatch(/not removed/)
+  })
+
   it('subscribes to the thresholds and caps of the calls to the public network, and hands their alerts on, never as a call', async () => {
     const sips = await fakeOpensips()
     cleanups.push(sips.close)
