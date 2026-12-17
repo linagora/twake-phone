@@ -6,18 +6,20 @@ import type { Queryable } from './subscriber.js'
 // reads them at each INVITE (sqlops), rings every member of a group at once, and shows each party the other's name.
 
 /**
- * One row per group. `number` is what callers dial: never an extension (the Gateway refuses both ways), and an
- * extension of that name would win anyway (the script checks `subscriber` first). `members` are extensions, in the
- * order the administrator gave. `tenant_id` is whose group it is: OpenSIPS does not read it (one tenant per
- * database), the Gateway only lists, writes and reconciles its own.
+ * One row per group of a tenant (ADR 0036: each organisation has its own numbers). `number` is what callers dial:
+ * never an extension of the tenant (the Gateway refuses both ways), and an extension of that name would win anyway
+ * (the script checks `subscriber` of the tenant's domain first). `members` are extensions, in the order the
+ * administrator gave. `tenant_id` is whose group it is: OpenSIPS reads the groups of the tenant of the call, the
+ * Gateway only lists, writes and reconciles its own.
  */
 export const CALL_GROUPS_SCHEMA = `
 CREATE TABLE IF NOT EXISTS call_groups (
-    number VARCHAR(64) PRIMARY KEY NOT NULL,
-    tenant_id TEXT DEFAULT '' NOT NULL,
+    number VARCHAR(64) NOT NULL,
+    tenant_id TEXT NOT NULL,
     name VARCHAR(64) DEFAULT '' NOT NULL,
     members VARCHAR(64)[] DEFAULT '{}' NOT NULL,
-    updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    PRIMARY KEY (tenant_id, number)
 );
 `
 
@@ -27,10 +29,11 @@ CREATE TABLE IF NOT EXISTS call_groups (
  */
 export const DISPLAY_NAMES_SCHEMA = `
 CREATE TABLE IF NOT EXISTS display_names (
-    extension VARCHAR(64) PRIMARY KEY NOT NULL,
-    tenant_id TEXT DEFAULT '' NOT NULL,
+    extension VARCHAR(64) NOT NULL,
+    tenant_id TEXT NOT NULL,
     display_name VARCHAR(64) DEFAULT '' NOT NULL,
-    updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    PRIMARY KEY (tenant_id, extension)
 );
 `
 
@@ -69,6 +72,8 @@ export interface CallGroupsOptions {
   ready?: () => Promise<void>
   /** The tenant whose groups these are. */
   tenantId?: string
+  /** The tenant's SIP domain: the accounts a group number may not take are those of `subscriber` in it (all domains when absent). */
+  domain?: string
 }
 
 /** Reads and writes the tenant's rows of `call_groups` and `display_names`. */
@@ -92,10 +97,10 @@ export class CallGroups {
 
   /**
    * Writes a group of the tenant: `create` a new one (409 `GROUP_EXISTS` when the tenant already has a group of
-   * that number, 409 `GROUP_NUMBER_TAKEN` when the number is an account of OpenSIPS or another tenant's group: the
-   * same words for both, nothing said of another tenant), or `replace` one the tenant has (404 otherwise). Checked
-   * again here (the Gateway did): a number and members that can be SIP user parts, a name that can be a display
-   * name. The account check reads `subscriber`, what OpenSIPS routes by (an extension wins over a group there).
+   * that number, 409 `GROUP_NUMBER_TAKEN` when the number is an account of the tenant's domain), or `replace` one the
+   * tenant has (404 otherwise). Another tenant's group or account of that number is another number (ADR 0036).
+   * Checked again here (the Gateway did): a number and members that can be SIP user parts, a name that can be a
+   * display name. The account check reads `subscriber`, what OpenSIPS routes by (an extension wins over a group there).
    */
   async set(group: RingGroup, mode: 'create' | 'replace' = 'replace') {
     if (!SIP_USER.test(group.number)) throw invalid('the group number is not a valid number')
@@ -111,12 +116,12 @@ export class CallGroups {
     }
     const { rowCount } = await this.query(
       `INSERT INTO call_groups (number, tenant_id, name, members)
-       SELECT $1::text, $2::text, $3::text, $4::text[] WHERE NOT EXISTS (SELECT 1 FROM subscriber s WHERE s.username = $1::text)
-       ON CONFLICT (number) DO NOTHING`,
-      [group.number, this.tenantId, name, members]
+       SELECT $1::text, $2::text, $3::text, $4::text[] WHERE NOT EXISTS (SELECT 1 FROM subscriber s WHERE s.username = $1::text AND ($5::text IS NULL OR s.domain = $5::text))
+       ON CONFLICT (tenant_id, number) DO NOTHING`,
+      [group.number, this.tenantId, name, members, this.opts.domain ?? null]
     )
     if (rowCount > 0) return
-    const { rows } = await this.query<{ tenant_id: string }>('SELECT tenant_id FROM call_groups WHERE number = $1', [group.number])
+    const { rows } = await this.query<{ tenant_id: string }>('SELECT tenant_id FROM call_groups WHERE number = $1 AND tenant_id = $2', [group.number, this.tenantId])
     if (rows[0]?.tenant_id === this.tenantId) throw Object.assign(new Error('a group of the organisation already has this number'), { statusCode: 409, code: 'GROUP_EXISTS' })
     throw Object.assign(new Error('this number is taken'), { statusCode: 409, code: 'GROUP_NUMBER_TAKEN' })
   }
@@ -129,8 +134,8 @@ export class CallGroups {
 
   /**
    * Given who holds each extension of the tenant now (and their name in the directory): the names OpenSIPS shows
-   * are replaced by those; a name of another tenant's extension is not taken over (one OpenSIPS database serves one
-   * tenant: the Gateway refuses a second one, ADR 0013). The groups keep their members: a group rings positions
+   * are replaced by those; another tenant's names are theirs (ADR 0036: one OpenSIPS database serves several
+   * tenants, each extension keyed by its tenant). The groups keep their members: a group rings positions
    * (the reception desk, the support line), whoever holds them, and a vacant one simply has no window to ring until
    * someone holds it again (the administration screen says which).
    */
@@ -145,8 +150,8 @@ export class CallGroups {
     await this.query(
       `INSERT INTO display_names (extension, tenant_id, display_name)
        SELECT n.extension, $1, n.display_name FROM unnest($2::text[], $3::text[]) AS n(extension, display_name) WHERE n.display_name <> ''
-       ON CONFLICT (extension) DO UPDATE SET display_name = EXCLUDED.display_name, updated_at = now()
-       WHERE display_names.tenant_id = EXCLUDED.tenant_id AND display_names.display_name IS DISTINCT FROM EXCLUDED.display_name`,
+       ON CONFLICT (tenant_id, extension) DO UPDATE SET display_name = EXCLUDED.display_name, updated_at = now()
+       WHERE display_names.display_name IS DISTINCT FROM EXCLUDED.display_name`,
       [this.tenantId, extensions, names]
     )
   }

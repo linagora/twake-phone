@@ -156,12 +156,15 @@ describe('projectTrunks', () => {
 })
 
 const SCRIPT = readFileSync(new URL('../../../docker/opensips/opensips.cfg.tpl', import.meta.url), 'utf8')
-/** A query of opensips.cfg.tpl (`$var(name) = "..." + $var(x) + "...";`) with the script's variables given. */
+/**
+ * A query of opensips.cfg.tpl (`$var(name) = "..." + $var(x) + "...";`) with the script's variables given; `$avp(tenant)`
+ * and `$avp(domain)` (the request's organisation, ADR 0036) are given the same way.
+ */
 const scriptQuery = (name: string, vars: Record<string, string>, nth = 0) => {
   const line = [...SCRIPT.matchAll(new RegExp(`\\$var\\(${name}\\) = (".*");$`, 'gm'))][nth]?.[1]
   if (!line) throw new Error(`no $var(${name}) in opensips.cfg.tpl`)
-  return line.slice(1, -1).replace(/" \+ \$var\((\w+)\) \+ "/g, (_, v: string) => {
-    if (!(v in vars)) throw new Error(`$var(${v}) not given`)
+  return line.slice(1, -1).replace(/" \+ \$(?:var|avp)\((\w+)\) \+ "/g, (_, v: string) => {
+    if (!(v in vars)) throw new Error(`$var(${v}) or $avp(${v}) not given`)
     return vars[v]!
   })
 }
@@ -327,11 +330,12 @@ if (process.env.TEST_DATABASE_URL) {
 
     it('answers the queries of opensips.cfg.tpl: the direct number called, the trunk and number of a caller', async () => {
       const tables = new TrunkTables({ pool, ready, tenantId: 'spec-A' })
+      const ORG = { tenant: 'spec-A', domain: 'a.example.test' }
       await tables.set([OPERATOR, { ...OPERATOR, id: 'backup', auth: 'ip', defaultNumber: '+33199000200' }], DIDS)
       // route[trunk_in], as the script builds it: the Request-URI's number first, then the To's (the To's first when
       // the Request-URI names the login a trunk registers with).
-      const DND = { dnd_sql: 'SELECT 1 FROM call_rules r WHERE r.extension = ', dnd_now: ' AND r.dnd AND (r.dnd_until IS NULL OR r.dnd_until > now())' }
-      const didRow = async (n1: string, n2: string, ruUser = '') => (await pool.query({ text: scriptQuery('did_query', { n1, n2, ru_user: ruUser, ...DND }), rowMode: 'array' })).rows[0] as unknown[] | undefined
+      const DND = { dnd_sql: scriptQuery('dnd_sql', {}), dnd_now: scriptQuery('dnd_now', {}) }
+      const didRow = async (n1: string, n2: string, ruUser = '', org = ORG) => (await pool.query({ text: scriptQuery('did_query', { n1, n2, ru_user: ruUser, ...DND, ...org }), rowMode: 'array' })).rows[0] as unknown[] | undefined
       const inbound = async (n1: string, n2: string, ruUser = '') => {
         const row = await didRow(n1, n2, ruUser)
         return row ? { target: row[0] } : undefined
@@ -343,15 +347,19 @@ if (process.env.TEST_DATABASE_URL) {
       expect(await inbound('+33199000101', '+33199000113', '0033199000100')).toMatchObject({ target: '113' })
       expect(await inbound('+33199000120', '')).toBeUndefined()
       expect(await inbound('+331990001011', '')).toBeUndefined()
+      // A number of spec-A arriving for another organisation (ADR 0036): not its number.
+      expect(await didRow('+33199000101', '', '', { tenant: 'spec-B', domain: 'b.example.test' })).toBeUndefined()
       // route[trunk_out], as the script builds it: the trunk of the caller's direct number and that number, else the
       // first trunk and its own; what it may call; and, for a number called that is one of ours, what it rings.
       // `emergency`: what the script adds for an emergency call (step 6c): the number and trunk of the caller's site.
-      const outbound = async (ext: string, called = '+33639980001', emergency = false) => {
+      const outbound = async (ext: string, called = '+33639980001', emergency = false, org = ORG) => {
         const nth = emergency ? 1 : 0
-        const vars = { ext, called, presented: scriptQuery('presented', {}, nth), site_join: scriptQuery('site_join', { ext }, nth), site_order: scriptQuery('site_order', {}, nth), site_col: scriptQuery('site_col', {}, nth) }
+        const vars = { ext, called, presented: scriptQuery('presented', {}, nth), site_join: scriptQuery('site_join', { ext, ...org }, nth), site_order: scriptQuery('site_order', {}, nth), site_col: scriptQuery('site_col', {}, nth), ...org }
         return (await pool.query(scriptQuery('trunk_query', vars))).rows[0] as Record<string, unknown> | undefined
       }
       expect(await outbound('101')).toMatchObject({ setid: 1, presented: '+33199000101', number_format: 'international-00', allowed: ',fixed,mobile,freephone,standard-rate,', internal: null })
+      // A caller of another organisation never goes out on spec-A's trunks (ADR 0036).
+      expect(await outbound('101', '+33639980001', false, { tenant: 'spec-B', domain: 'b.example.test' })).toBeUndefined()
       // Nothing of step 6b in it (review 6b, n°2): the rights and caps are a query of their own, never an emergency call's.
       expect(Object.keys((await outbound('101'))!)).not.toContain('rights')
       expect(await outbound('115')).toMatchObject({ setid: 1, presented: '+33199000115' })
@@ -381,11 +389,15 @@ if (process.env.TEST_DATABASE_URL) {
         { id: 'paris', name: 'Paris', address: '1 rue de Rivoli', trunkId: 'operator', number: '+33199000101', members: ['alice'] },
         { id: 'lyon', name: 'Lyon', address: '2 place Bellecour', trunkId: 'backup', number: '+33199000350', members: ['bob', 'carol'] }
       ]
-      await pool.query("INSERT INTO subscriber (username, domain, holder) VALUES ('101', '', 'alice'), ('102', '', 'bob'), ('103', '', 'carol'), ('104', '', 'dave')")
+      const ORG = { tenant: 'spec-A', domain: 'a.example.test' }
+      await pool.query("INSERT INTO subscriber (username, domain, holder) VALUES ('101', 'a.example.test', 'alice'), ('102', 'a.example.test', 'bob'), ('103', 'a.example.test', 'carol'), ('104', 'a.example.test', 'dave')")
       try {
         // Whether the account is written for the person (the join of the sites): not for another, not for an account without holder.
-        await pool.query("INSERT INTO subscriber (username, domain) VALUES ('105', '')")
+        await pool.query("INSERT INTO subscriber (username, domain) VALUES ('105', 'a.example.test')")
         expect([await tables.holdsAccount('101', 'alice'), await tables.holdsAccount('101', 'bob'), await tables.holdsAccount('105', 'alice'), await tables.holdsAccount('999', 'alice')]).toEqual([true, false, false, false])
+        // In the tenant's domain only (ADR 0036): alice's 101 is no account of another domain.
+        const inDomain = (domain: string) => new TrunkTables({ pool, ready, tenantId: 'spec-A', domain })
+        expect([await inDomain('a.example.test').holdsAccount('101', 'alice'), await inDomain('b.example.test').holdsAccount('101', 'alice')]).toEqual([true, false])
         await tables.set(trunks, dids, sites)
         expect((await pool.query('SELECT id, trunk_id, number FROM emergency_sites ORDER BY id')).rows).toEqual([
           { id: 'lyon', trunk_id: 'backup', number: '+33199000350' },
@@ -398,7 +410,7 @@ if (process.env.TEST_DATABASE_URL) {
         ])
         const outbound = async (ext: string, emergency: boolean) => {
           const nth = emergency ? 1 : 0
-          const vars = { ext, called: '112', presented: scriptQuery('presented', {}, nth), site_join: scriptQuery('site_join', { ext }, nth), site_order: scriptQuery('site_order', {}, nth), site_col: scriptQuery('site_col', {}, nth) }
+          const vars = { ext, called: '112', presented: scriptQuery('presented', {}, nth), site_join: scriptQuery('site_join', { ext, ...ORG }, nth), site_order: scriptQuery('site_order', {}, nth), site_col: scriptQuery('site_col', {}, nth), ...ORG }
           return (await pool.query(scriptQuery('trunk_query', vars))).rows[0] as Record<string, unknown>
         }
         // 102 (bob) has no direct number: his site's trunk and number, in place of the first trunk's number.
@@ -431,12 +443,12 @@ if (process.env.TEST_DATABASE_URL) {
     it('reads with a direct number called its fallback inside: the number\'s own, else its trunk\'s, what it is, and whether the number is anyone\'s (review 6b, n°1, n°9)', async () => {
       const tables = new TrunkTables({ pool, ready, tenantId: 'spec-A' })
       await tables.set([{ ...OPERATOR, fallbackTarget: '300' }], [DIDS[0]!, { ...DIDS[1]!, fallbackTarget: '113' }])
-      await pool.query("INSERT INTO subscriber (username, domain) VALUES ('101', ''), ('113', ''), ('114', '')")
+      await pool.query("INSERT INTO subscriber (username, domain) VALUES ('101', 'a.example.test'), ('113', 'a.example.test'), ('114', 'a.example.test')")
       await pool.query("INSERT INTO call_groups (number, tenant_id, name, members) VALUES ('300', 'spec-A', 'Accueil', '{113,114,115}')")
       try {
-        const DND = { dnd_sql: 'SELECT 1 FROM call_rules r WHERE r.extension = ', dnd_now: ' AND r.dnd AND (r.dnd_until IS NULL OR r.dnd_until > now())' }
+        const DND = { dnd_sql: scriptQuery('dnd_sql', {}), dnd_now: scriptQuery('dnd_now', {}) }
         const did = async (n: string) => {
-          const row = (await pool.query({ text: scriptQuery('did_query', { n1: n, n2: '', ru_user: '', ...DND }), rowMode: 'array' })).rows[0] as unknown[]
+          const row = (await pool.query({ text: scriptQuery('did_query', { n1: n, n2: '', ru_user: '', ...DND, tenant: 'spec-A', domain: 'a.example.test' }), rowMode: 'array' })).rows[0] as unknown[]
           return { target: row[0], fallback: row[2], kind: row[3], members: row[4], assigned: row[5] }
         }
         expect(await did('+33199000101')).toEqual({ target: '101', fallback: '113', kind: 'extension', members: '', assigned: 1 })
@@ -448,8 +460,13 @@ if (process.env.TEST_DATABASE_URL) {
         await pool.query("INSERT INTO call_rules (extension, tenant_id, dnd) VALUES ('113', 'spec-A', true), ('114', 'spec-A', true)")
         expect(await did('+33199000101')).toMatchObject({ fallback: '113', kind: '' })
         expect(await did('+33199000113')).toMatchObject({ kind: 'group', members: '115' })
+        // Another organisation's "do not disturb" on its own 113 and 115 changes nothing here (ADR 0036).
+        await pool.query("DELETE FROM call_rules WHERE extension IN ('113', '114')")
+        await pool.query("INSERT INTO call_rules (extension, tenant_id, dnd) VALUES ('113', 'spec-B', true), ('115', 'spec-B', true)")
+        expect(await did('+33199000101')).toMatchObject({ fallback: '113', kind: 'extension' })
+        expect(await did('+33199000113')).toMatchObject({ kind: 'group', members: '113|114|115' })
       } finally {
-        await pool.query("DELETE FROM call_rules WHERE extension IN ('113', '114'); DELETE FROM call_groups WHERE number = '300'; DELETE FROM subscriber WHERE username IN ('101', '113', '114')")
+        await pool.query("DELETE FROM call_rules WHERE extension IN ('113', '114', '115'); DELETE FROM call_groups WHERE number = '300'; DELETE FROM subscriber WHERE username IN ('101', '113', '114')")
         await tables.set([], [])
       }
     })

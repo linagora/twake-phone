@@ -13,8 +13,8 @@ import type { Queryable } from './subscriber.js'
 // with a later lease wrote, and leaves out every extension withdrawn since it read the holders.
 
 /**
- * One row per extension with a mailbox. `tenant_id` is whose extension it is: OpenSIPS does not read it (one tenant per
- * database), the Gateway only ever touches its own tenant's rows. `voicemail_writers` and `voicemail_withdrawals` are
+ * One row per extension of a tenant with a mailbox (ADR 0036). `tenant_id` is whose extension it is: OpenSIPS reads the
+ * rows of the tenant of the call, the Gateway only ever touches its own tenant's rows. `voicemail_writers` and `voicemail_withdrawals` are
  * the Gateway's only (OpenSIPS never reads them).
  */
 /**
@@ -26,10 +26,11 @@ export const VOICEMAIL_FENCE_RESET = 'UPDATE voicemail_writers SET fence = 0 WHE
 
 export const VOICEMAIL_BOXES_SCHEMA = `
 CREATE TABLE IF NOT EXISTS voicemail_boxes (
-    extension VARCHAR(64) PRIMARY KEY NOT NULL,
-    tenant_id TEXT DEFAULT '' NOT NULL,
+    extension VARCHAR(64) NOT NULL,
+    tenant_id TEXT NOT NULL,
     mailbox VARCHAR(128) NOT NULL,
-    updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    PRIMARY KEY (tenant_id, extension)
 );
 CREATE TABLE IF NOT EXISTS voicemail_writers (
     tenant_id TEXT PRIMARY KEY NOT NULL,
@@ -148,8 +149,8 @@ export class VoicemailBoxes {
       if (extensions.length)
         await q(
           `INSERT INTO voicemail_boxes (extension, tenant_id, mailbox) SELECT extension, $1, mailbox FROM unnest($2::text[], $3::text[]) AS w(extension, mailbox)
-           ON CONFLICT (extension) DO UPDATE SET mailbox = EXCLUDED.mailbox, updated_at = now()
-           WHERE voicemail_boxes.tenant_id = EXCLUDED.tenant_id AND voicemail_boxes.mailbox IS DISTINCT FROM EXCLUDED.mailbox`,
+           ON CONFLICT (tenant_id, extension) DO UPDATE SET mailbox = EXCLUDED.mailbox, updated_at = now()
+           WHERE voicemail_boxes.mailbox IS DISTINCT FROM EXCLUDED.mailbox`,
           [this.tenantId, extensions, mailboxes]
         )
       return { skipped, withdrawn }

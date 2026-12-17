@@ -47,20 +47,22 @@ describe('CallGroups', () => {
     expect(db.queries[0]).toMatchObject({ text: 'SELECT number, name, members FROM call_groups WHERE tenant_id = $1 ORDER BY number', values: ['A'] })
   })
 
-  it('creates a group only on a number that is no account of OpenSIPS and no group yet', async () => {
+  it('creates a group only on a number that is no account of its domain and no group of its tenant yet', async () => {
     const db = recorder()
-    const groups = new CallGroups({ pool: db.pool, tenantId: 'A' })
+    const groups = new CallGroups({ pool: db.pool, tenantId: 'A', domain: 'a.example.test' })
     await groups.set({ number: '200', name: ' Accueil  "central" ', members: ['101', '102', '101'] }, 'create')
-    expect(db.queries[0]!.text).toMatch(/^INSERT INTO call_groups .* WHERE NOT EXISTS \(SELECT 1 FROM subscriber s WHERE s.username = \$1::text\) ON CONFLICT \(number\) DO NOTHING$/)
-    // The name as SIP will carry it, the members once each, in order.
-    expect(db.queries[0]!.values).toEqual(['200', 'A', 'Accueil central', ['101', '102']])
+    // The account looked for in the tenant's domain only, the conflict on the tenant's number only (ADR 0036).
+    expect(db.queries[0]!.text).toMatch(/^INSERT INTO call_groups .* WHERE NOT EXISTS \(SELECT 1 FROM subscriber s WHERE s.username = \$1::text AND .*s.domain = \$5::text.*\) ON CONFLICT \(tenant_id, number\) DO NOTHING$/)
+    // The name as SIP will carry it, the members once each, in order; the domain of the tenant.
+    expect(db.queries[0]!.values).toEqual(['200', 'A', 'Accueil central', ['101', '102'], 'a.example.test'])
     // Nothing written, a group of the tenant has the number: said so.
     await expect(new CallGroups({ pool: recorder([{ tenant_id: 'A' }], 0).pool, tenantId: 'A' }).set({ number: '200', name: 'x', members: ['101'] }, 'create')).rejects.toMatchObject({ statusCode: 409, code: 'GROUP_EXISTS' })
-    // Nothing written, an account or another tenant's group has it: the same words for both, nothing about the other tenant.
-    for (const rows of [[], [{ tenant_id: 'B' }]]) {
-      const err = await new CallGroups({ pool: recorder(rows, 0).pool, tenantId: 'A' }).set({ number: '200', name: 'x', members: ['101'] }, 'create').catch((e: Error) => e)
-      expect(err).toMatchObject({ statusCode: 409, code: 'GROUP_NUMBER_TAKEN', message: 'this number is taken' })
-    }
+    // Nothing written and no group of the tenant: an account of its domain has it.
+    const taken = recorder([], 0)
+    const err = await new CallGroups({ pool: taken.pool, tenantId: 'A' }).set({ number: '200', name: 'x', members: ['101'] }, 'create').catch((e: Error) => e)
+    expect(err).toMatchObject({ statusCode: 409, code: 'GROUP_NUMBER_TAKEN', message: 'this number is taken' })
+    // The group looked for is the tenant's own, never another tenant's.
+    expect(taken.queries[1]).toMatchObject({ text: expect.stringMatching(/WHERE number = \$1 AND tenant_id = \$2$/), values: ['200', 'A'] })
   })
 
   it('replaces a group of its tenant only, and says when it has none', async () => {
@@ -112,21 +114,20 @@ if (process.env.TEST_DATABASE_URL) {
     }
     beforeAll(ready)
 
-    it('keeps each tenant to its own groups, and keeps the members in their order', async () => {
+    it('keeps each tenant to its own groups, the same number in each (ADR 0036), and keeps the members in their order', async () => {
       const a = new CallGroups({ pool, ready, tenantId: 'spec-A' })
       const b = new CallGroups({ pool, ready, tenantId: 'spec-B' })
       await pool.query("DELETE FROM call_groups WHERE number IN ('9200', '9201')")
       await a.set({ number: '9200', name: 'Accueil', members: ['9103', '9101', '9102'] }, 'create')
       await expect(a.set({ number: '9200', name: 'Autre', members: ['9101'] }, 'create')).rejects.toMatchObject({ statusCode: 409, code: 'GROUP_EXISTS' })
       await a.set({ number: '9200', name: 'Accueil', members: ['9102', '9101'] }, 'replace')
-      await expect(b.set({ number: '9200', name: 'Pris', members: ['9101'] }, 'create')).rejects.toMatchObject({ statusCode: 409, code: 'GROUP_NUMBER_TAKEN', message: 'this number is taken' })
       await expect(b.set({ number: '9200', name: 'Pris', members: ['9101'] }, 'replace')).rejects.toMatchObject({ statusCode: 404 })
-      await b.set({ number: '9201', name: 'Support', members: ['9104'] }, 'create')
+      await b.set({ number: '9200', name: 'Support', members: ['9104'] }, 'create')
       expect(await a.list()).toEqual([{ number: '9200', name: 'Accueil', members: ['9102', '9101'] }])
-      expect(await b.list()).toEqual([{ number: '9201', name: 'Support', members: ['9104'] }])
-      expect(await b.delete('9200')).toBe(false)
+      expect(await b.list()).toEqual([{ number: '9200', name: 'Support', members: ['9104'] }])
       expect(await a.delete('9200')).toBe(true)
-      expect(await b.delete('9201')).toBe(true)
+      expect(await b.list()).toEqual([{ number: '9200', name: 'Support', members: ['9104'] }])
+      expect(await b.delete('9200')).toBe(true)
       expect(await a.list()).toEqual([])
     })
 
@@ -176,17 +177,20 @@ if (process.env.TEST_DATABASE_URL) {
       await a.delete('9200')
     })
 
-    it("never takes over another tenant's name of an extension", async () => {
+    it("never takes over another tenant's name of an extension: each tenant has its own (ADR 0036)", async () => {
       const a = new CallGroups({ pool, ready, tenantId: 'spec-A' })
       const b = new CallGroups({ pool, ready, tenantId: 'spec-B' })
       await ready()
       await pool.query("DELETE FROM display_names WHERE extension LIKE '91%'")
       await a.reconcile([{ extension: '9101', displayName: 'Alice Martin' }])
-      // Two tenants on one database (the Gateway refuses it, ADR 0013): B's reconcile leaves A's row alone, both ways.
+      // Two tenants on one database: B's reconcile writes B's row and leaves A's alone, both ways.
       await b.reconcile([{ extension: '9101', displayName: 'Mallory' }])
       await a.reconcile([{ extension: '9101', displayName: 'Alice Martin' }])
       await b.reconcile([{ extension: '9101', displayName: 'Mallory' }])
-      expect((await pool.query("SELECT tenant_id, display_name FROM display_names WHERE extension = '9101'")).rows).toEqual([{ tenant_id: 'spec-A', display_name: 'Alice Martin' }])
+      expect((await pool.query("SELECT tenant_id, display_name FROM display_names WHERE extension = '9101' ORDER BY tenant_id")).rows).toEqual([
+        { tenant_id: 'spec-A', display_name: 'Alice Martin' },
+        { tenant_id: 'spec-B', display_name: 'Mallory' }
+      ])
     })
   })
 }

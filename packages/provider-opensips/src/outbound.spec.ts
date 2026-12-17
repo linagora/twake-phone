@@ -107,7 +107,7 @@ const SCRIPT = readFileSync(new URL('../../../docker/opensips/opensips.cfg.tpl',
 const scriptQuery = (name: string, vars: Record<string, string>) => {
   const line = new RegExp(`\\$var\\(${name}\\) = (".*");$`, 'm').exec(SCRIPT)?.[1]
   if (!line) throw new Error(`no $var(${name}) in opensips.cfg.tpl`)
-  return line.slice(1, -1).replace(/" \+ \$var\((\w+)\) \+ "/g, (_, v: string) => vars[v]!)
+  return line.slice(1, -1).replace(/" \+ \$(?:var|avp)\((\w+)\) \+ "/g, (_, v: string) => vars[v]!)
 }
 
 // Against a real PostgreSQL (TEST_DATABASE_URL): the SQL itself, and twake_outbound() on what it writes.
@@ -121,7 +121,9 @@ if (process.env.TEST_DATABASE_URL) {
       await pool.query(TRUNK_SQL)
       await pool.query(TRUNK_SQL)
       await new TrunkTables({ pool, ready, tenantId: 'spec-A' }).set([{ id: 'operator', auth: 'ip', domain: 'operator.example', codecs: ['PCMA'], numberFormat: 'e164', defaultNumber: '+33199000100' }], [])
-      await pool.query("INSERT INTO subscriber (username, domain, holder) VALUES ('101', '', 'alice'), ('102', '', 'bob'), ('103', '', 'carol')")
+      // The accounts of spec-A, in its domain (ADR 0036); spec-B has a 101 of its own, held by someone else.
+      await pool.query("INSERT INTO sip_domains (domain, tenant_id) VALUES ('a.example.test', 'spec-A'), ('b.example.test', 'spec-B')")
+      await pool.query("INSERT INTO subscriber (username, domain, holder) VALUES ('101', 'a.example.test', 'alice'), ('102', 'a.example.test', 'bob'), ('103', 'a.example.test', 'carol'), ('101', 'b.example.test', 'bruno')")
     })
     beforeEach(async () => {
       await pool.query('DELETE FROM acc; DELETE FROM missed_calls; DELETE FROM outbound_usage; DELETE FROM outbound_reservations; DELETE FROM outbound_usage_missed; DELETE FROM dialog')
@@ -130,15 +132,15 @@ if (process.env.TEST_DATABASE_URL) {
       await pool.query('DROP SCHEMA IF EXISTS spec_outbound CASCADE')
       await pool.end()
     })
-    type Verdict = { verdict: string; reason: string; reason_scope: string; max_sec: number }
-    /** twake_outbound() as route[outbound_query] asks it: the calls in progress counted with this one. */
-    const ask = async (ext: string, { cls = 'fixed', number = '33199000201', user = 1, tenant = 1, key = `k-${Math.random()}`, max = 14400, min = 60 } = {}) =>
-      (await pool.query('SELECT * FROM twake_outbound($1, $2, $3, $4, $5, md5($6), $7, $8)', [ext, cls, number, user, tenant, key, max, min])).rows[0] as Verdict
-    /** A CDR as OpenSIPS writes it at the end of a call (its trigger counts it). */
-    const cdr = (caller: string, external: string, duration: number, callid = `c-${Math.random()}`) =>
-      pool.query("INSERT INTO acc (method, callid, time, duration, caller, external) VALUES ('INVITE', $1, localtimestamp, $2, $3, $4)", [callid, duration, caller, external])
-    const usage = async (scope: string, subject: string, period = 'd') =>
-      (await pool.query("SELECT calls, seconds::int AS seconds FROM outbound_usage WHERE scope = $1 AND subject = $2 AND period = $3 AND start = (CASE WHEN $3 = 'd' THEN (now() AT TIME ZONE 'Europe/Paris')::date ELSE date_trunc('month', now() AT TIME ZONE 'Europe/Paris')::date END)", [scope, subject, period])).rows[0] as { calls: number; seconds: number } | undefined
+    type Verdict = { verdict: string; reason: string; reason_scope: string; max_sec: number; fraud_profile: number }
+    /** twake_outbound() as route[outbound_query] asks it, for the caller's tenant (`org`): the calls in progress counted with this one. */
+    const ask = async (ext: string, { org = 'spec-A', cls = 'fixed', number = '33199000201', user = 1, tenant = 1, key = `k-${Math.random()}`, max = 14400, min = 60 } = {}) =>
+      (await pool.query('SELECT * FROM twake_outbound($1, $2, $3, $4, $5, $6, md5($7), $8, $9)', [org, ext, cls, number, user, tenant, key, max, min])).rows[0] as Verdict
+    /** A CDR as OpenSIPS writes it at the end of a call, with the tenant of the call (its trigger counts it). */
+    const cdr = (caller: string, external: string, duration: number, callid = `c-${Math.random()}`, org = 'spec-A') =>
+      pool.query("INSERT INTO acc (method, callid, time, duration, caller, external, tenant_id) VALUES ('INVITE', $1, localtimestamp, $2, $3, $4, $5)", [callid, duration, caller, external, org])
+    const usage = async (scope: string, subject: string, period = 'd', org = 'spec-A') =>
+      (await pool.query("SELECT calls, seconds::int AS seconds FROM outbound_usage WHERE tenant_id = $4 AND scope = $1 AND subject = $2 AND period = $3 AND start = (CASE WHEN $3 = 'd' THEN (now() AT TIME ZONE 'Europe/Paris')::date ELSE date_trunc('month', now() AT TIME ZONE 'Europe/Paris')::date END)", [scope, subject, period, org])).rows[0] as { calls: number; seconds: number } | undefined
 
     it('writes the rules once, and says when the thresholds changed (OpenSIPS reloads them then only)', async () => {
       const t = new OutboundTables({ pool, ready, tenantId: 'spec-A' })
@@ -152,20 +154,37 @@ if (process.env.TEST_DATABASE_URL) {
       expect(await t.set({}, [...PROFILES].reverse(), [{ userId: 'alice', profileId: 'national' }])).toEqual({ fraud: false })
       expect((await pool.query('SELECT count(*)::int AS n FROM fraud_detection')).rows[0].n).toBe(18)
       expect(await t.set({ fraud: { national: { callsPerMinute: { warning: 2, critical: 3 } } } }, PROFILES, [])).toEqual({ fraud: true })
-      expect((await pool.query("SELECT cpm_warning, cpm_critical FROM fraud_detection WHERE prefix = '33'")).rows).toEqual([{ cpm_warning: 2, cpm_critical: 3 }])
+      // Thresholds of its own go to a profile of the tenant's own (ADR 0036): the default profile, every other tenant's, is untouched.
+      const profileOf = async (tenantId: string) => (await pool.query('SELECT fraud_profile FROM outbound_settings WHERE tenant_id = $1', [tenantId])).rows[0]?.fraud_profile as number
+      const national = async (profile: number) => (await pool.query("SELECT cpm_warning, cpm_critical FROM fraud_detection WHERE prefix = '33' AND profileid = $1", [profile])).rows
+      const a = await profileOf('spec-A')
+      expect(a).not.toBe(FRAUD_PROFILE)
+      expect(await national(a)).toEqual([{ cpm_warning: 2, cpm_critical: 3 }])
+      expect(await national(FRAUD_PROFILE)).toEqual([{ cpm_warning: 6, cpm_critical: 20 }])
+      expect((await ask('103', { cls: 'international' })).fraud_profile).toBe(a)
       // OpenSIPS restarting keeps them (the defaults are only written where there are none).
       await pool.query(TRUNK_SQL)
-      expect((await pool.query("SELECT cpm_warning FROM fraud_detection WHERE prefix = '33'")).rows).toEqual([{ cpm_warning: 2 }])
+      expect(await national(a)).toEqual([{ cpm_warning: 2, cpm_critical: 3 }])
+      // Another tenant of the same database has its own, in another profile; spec-A's stay as they are.
+      const b = new OutboundTables({ pool, ready, tenantId: 'spec-B' })
+      expect(await b.set({ fraud: { national: { callsPerMinute: { warning: 4, critical: 5 } } } }, [], [])).toEqual({ fraud: true })
+      const bProfile = await profileOf('spec-B')
+      expect(bProfile).not.toBe(a)
+      expect(await national(bProfile)).toEqual([{ cpm_warning: 4, cpm_critical: 5 }])
+      expect(await national(a)).toEqual([{ cpm_warning: 2, cpm_critical: 3 }])
+      expect((await ask('101', { org: 'spec-B' })).fraud_profile).toBe(bProfile)
+      // Back to the defaults: the tenant's calls are checked on the default profile again.
       expect(await t.set({}, PROFILES, [])).toEqual({ fraud: true })
-      // Another tenant of the same database: refused, as its trunks would be.
-      await expect(new OutboundTables({ pool, ready, tenantId: 'spec-B' }).set({}, [], [])).rejects.toMatchObject({ statusCode: 409, code: 'OUTBOUND_OTHER_TENANT' })
+      expect((await ask('103', { cls: 'international' })).fraud_profile).toBe(FRAUD_PROFILE)
+      expect(await b.set({}, [], [])).toEqual({ fraud: true })
+      await pool.query("DELETE FROM outbound_settings WHERE tenant_id = 'spec-B'")
     })
 
     it('gives a call the rights of its caller: their profile, the default one, or none (the trunk alone)', async () => {
       const t = new OutboundTables({ pool, ready, tenantId: 'spec-A' })
       await t.set({}, PROFILES, [{ userId: 'alice', profileId: 'national' }, { userId: 'bob', profileId: 'internal' }])
       expect(await ask('101', { cls: 'mobile' })).toMatchObject({ verdict: 'ok' })
-      expect(await ask('101', { cls: 'international' })).toEqual({ verdict: 'rights', reason: 'international', reason_scope: 'user', max_sec: 0 })
+      expect(await ask('101', { cls: 'international' })).toEqual({ verdict: 'rights', reason: 'international', reason_scope: 'user', max_sec: 0, fraud_profile: FRAUD_PROFILE })
       expect(await ask('102', { cls: 'fixed' })).toMatchObject({ verdict: 'rights', reason: 'fixed' })
       expect(await ask('103', { cls: 'international' })).toMatchObject({ verdict: 'ok' })
       await t.set({ defaultProfile: 'internal' }, PROFILES, [{ userId: 'alice', profileId: 'national' }])
@@ -180,8 +199,8 @@ if (process.env.TEST_DATABASE_URL) {
       // One call asked about again and again (its own reservation never counts against it).
       const key = 'one-call'
       expect(await ask('101', { user: 2, tenant: 2, key })).toMatchObject({ verdict: 'ok' })
-      expect(await ask('101', { user: 3, tenant: 3, key })).toEqual({ verdict: 'limit', reason: 'concurrent', reason_scope: 'user', max_sec: 0 })
-      expect(await ask('101', { user: 1, tenant: 21, key })).toEqual({ verdict: 'limit', reason: 'concurrent', reason_scope: 'tenant', max_sec: 0 })
+      expect(await ask('101', { user: 3, tenant: 3, key })).toEqual({ verdict: 'limit', reason: 'concurrent', reason_scope: 'user', max_sec: 0, fraud_profile: FRAUD_PROFILE })
+      expect(await ask('101', { user: 1, tenant: 21, key })).toEqual({ verdict: 'limit', reason: 'concurrent', reason_scope: 'tenant', max_sec: 0, fraud_profile: FRAUD_PROFILE })
       // 300 minutes a day a person, 3000 for the organisation: a call alone may have all that is left, but no more than
       // the critical duration of its number (4 h in France, 1 h abroad), and reserves no more (second review 6b, n°5).
       expect((await ask('101', { user: 1, tenant: 1, key })).max_sec).toBe(14400)
@@ -192,7 +211,7 @@ if (process.env.TEST_DATABASE_URL) {
       expect((await pool.query("SELECT seconds FROM outbound_reservations WHERE call_key = md5('abroad')")).rows).toEqual([{ seconds: 3600 }])
       const t = new OutboundTables({ pool, ready, tenantId: 'spec-A' })
       await t.set({ caps: { concurrent: null, dailyMinutes: null }, userCaps: { concurrent: null, dailyMinutes: null } }, [], [])
-      expect(await ask('101', { user: 50, tenant: 500 })).toEqual({ verdict: 'ok', reason: '', reason_scope: '', max_sec: 14400 })
+      expect(await ask('101', { user: 50, tenant: 500 })).toEqual({ verdict: 'ok', reason: '', reason_scope: '', max_sec: 14400, fraud_profile: FRAUD_PROFILE })
     })
 
     it('counts the answered calls to the public network of the day and the month as their CDR is written, never an emergency call, and reads no CDR (review 6b, n°15)', async () => {
@@ -206,10 +225,15 @@ if (process.env.TEST_DATABASE_URL) {
       expect(await usage('user', '101')).toEqual({ calls: 2, seconds: 75 })
       expect(await usage('user', '101', 'm')).toEqual({ calls: 2, seconds: 75 })
       expect(await usage('tenant', '')).toEqual({ calls: 3, seconds: 195 })
+      // spec-B's 101 is another extension: its calls count for spec-B only (ADR 0036).
+      await cdr('101', 'out', 500, undefined, 'spec-B')
+      expect(await usage('user', '101')).toEqual({ calls: 2, seconds: 75 })
+      expect(await usage('tenant', '')).toEqual({ calls: 3, seconds: 195 })
+      expect(await usage('user', '101', 'd', 'spec-B')).toEqual({ calls: 1, seconds: 500 })
       // Hers: 3 - 2 calls today, this one counted: the last; 120 s - 75 s left of her minutes today.
-      expect(await ask('101', { min: 5 })).toEqual({ verdict: 'ok', reason: 'dailyMinutes', reason_scope: 'user', max_sec: 45 })
+      expect(await ask('101', { min: 5 })).toEqual({ verdict: 'ok', reason: 'dailyMinutes', reason_scope: 'user', max_sec: 45, fraud_profile: FRAUD_PROFILE })
       await cdr('101', 'out', 10)
-      expect(await ask('101', { min: 5 })).toEqual({ verdict: 'limit', reason: 'dailyCalls', reason_scope: 'user', max_sec: 0 })
+      expect(await ask('101', { min: 5 })).toEqual({ verdict: 'limit', reason: 'dailyCalls', reason_scope: 'user', max_sec: 0, fraud_profile: FRAUD_PROFILE })
       // The CDRs are never read: what they hold is in outbound_usage (the CDRs locked, the answer all the same).
       const locker = await pool.connect()
       try {
@@ -242,12 +266,12 @@ if (process.env.TEST_DATABASE_URL) {
       await cdr('101', 'out', 50, 'a')
       expect((await pool.query('SELECT call_key FROM outbound_reservations ORDER BY call_key')).rows.map(r => r.call_key)).toEqual([...['b', 'c'].map(k => md5(k))].sort())
       // A call that rang out (its missed call) releases its own.
-      await pool.query("INSERT INTO missed_calls (method, callid, time, caller, external) VALUES ('INVITE', 'b', localtimestamp, '101', 'out')")
+      await pool.query("INSERT INTO missed_calls (method, callid, time, caller, external, tenant_id) VALUES ('INVITE', 'b', localtimestamp, '101', 'out', 'spec-A')")
       expect((await pool.query('SELECT count(*)::int AS n FROM outbound_reservations')).rows[0].n).toBe(1)
       // Left: 600 - 50 used - 50 reserved by c = 500, for c and this one.
       expect((await ask('101', { user: 2, key: 'd', min: 5 })).max_sec).toBe(250)
       // Less than the shortest call: refused.
-      expect(await ask('101', { user: 2, key: 'e', min: 400 })).toEqual({ verdict: 'limit', reason: 'dailyMinutes', reason_scope: 'user', max_sec: 0 })
+      expect(await ask('101', { user: 2, key: 'e', min: 400 })).toEqual({ verdict: 'limit', reason: 'dailyMinutes', reason_scope: 'user', max_sec: 0, fraud_profile: FRAUD_PROFILE })
       // A reservation past its time (OpenSIPS gone) holds nothing.
       await pool.query("UPDATE outbound_reservations SET until = now() - interval '1 second'")
       expect((await ask('101', { user: 1, key: 'f', min: 5 })).max_sec).toBe(550)
@@ -262,7 +286,7 @@ if (process.env.TEST_DATABASE_URL) {
         for (let i = 0; i < 10; i++) {
           await pool.query('DELETE FROM outbound_reservations')
           // As OpenSIPS counts them under its lock: one sees 1 call in progress, the other 2.
-          const asked = await Promise.all([1, 2].map(n => two.query('SELECT * FROM twake_outbound($1, $2, $3, $4, $5, md5($6), $7, $8)', ['101', 'fixed', '33199000201', n, n, `r${i}-${n}`, 14400, 60]).then(r => r.rows[0] as Verdict)))
+          const asked = await Promise.all([1, 2].map(n => two.query('SELECT * FROM twake_outbound($1, $2, $3, $4, $5, $6, md5($7), $8, $9)', ['spec-A', '101', 'fixed', '33199000201', n, n, `r${i}-${n}`, 14400, 60]).then(r => r.rows[0] as Verdict)))
           rounds.add(asked.map(v => `${v.verdict}:${v.max_sec}`).sort().join(' '))
           expect(asked.reduce((sum, v) => sum + v.max_sec, 0)).toBeLessThanOrEqual(600)
         }
@@ -348,9 +372,9 @@ if (process.env.TEST_DATABASE_URL) {
       const dialog = (callid: string, profiles: string, timeout: number) =>
         pool.query("INSERT INTO dialog (dlg_id, callid, from_uri, from_tag, to_uri, to_tag, caller_cseq, callee_cseq, caller_ping_cseq, callee_ping_cseq, caller_sock, callee_sock, state, start_time, timeout, profiles) VALUES ((random() * 1e12)::bigint, $1, 'sip:101@x', 'a', 'sip:112@x', 'b', '1', '1', 0, 0, 'udp:127.0.0.1:5060', 'udp:127.0.0.1:5070', 4, extract(epoch FROM now())::int, $2, $3)", [callid, timeout, profiles])
       const now = Math.floor(Date.now() / 1000)
-      await dialog('answered', 'trunk_caller#101#,trunk_out##', now + 3000)
+      await dialog('answered', 'trunk_caller#101@spec-A#,trunk_out#spec-A#', now + 3000)
       await dialog('sos', 'trunk_emergency##', now + 604800)
-      await pool.query("INSERT INTO outbound_reservations (call_key, subject, seconds, until) VALUES (md5('answered'), '101', 300, now() + interval '1 hour'), (md5('ringing'), '101', 300, now() + interval '1 hour')")
+      await pool.query("INSERT INTO outbound_reservations (call_key, tenant_id, subject, seconds, until) VALUES (md5('answered'), 'spec-A', '101', 300, now() + interval '1 hour'), (md5('ringing'), 'spec-A', '101', 300, now() + interval '1 hour')")
       expect(EMERGENCY_RESTORED_SEC).toBe(7200)
       expect((await pool.query('SELECT twake_outbound_restart($1) AS r', [EMERGENCY_RESTORED_SEC])).rows[0].r).toMatch(/^1 reservation\(s\) of calls lost released, 1 emergency call\(s\) bounded/)
       expect((await pool.query('SELECT call_key FROM outbound_reservations')).rows).toEqual([{ call_key: md5('answered') }])
@@ -365,10 +389,10 @@ if (process.env.TEST_DATABASE_URL) {
     it('answers the query of route[outbound_query] with the verdict and the longest the call may last', async () => {
       const t = new OutboundTables({ pool, ready, tenantId: 'spec-A' })
       await t.set({ caps: { concurrent: 5, dailyMinutes: null } }, PROFILES, [{ userId: 'alice', profileId: 'national' }])
-      const query = scriptQuery('outbound_query', { o_ext: '101', o_class: 'mobile', o_number: '33639980001', u_active: '1', t_active: '1', o_key: md5('call') }).replace('${TRUNK_MAX_CALL_SEC}', '14400').replace('${TRUNK_MIN_CALL_SEC}', '60')
+      const query = scriptQuery('outbound_query', { tenant: 'spec-A', o_ext: '101', o_class: 'mobile', o_number: '33639980001', u_active: '1', t_active: '1', o_key: md5('call') }).replace('${TRUNK_MAX_CALL_SEC}', '14400').replace('${TRUNK_MIN_CALL_SEC}', '60')
       // Mayotte (0639): an hour at most, though the 60 minutes of her day are left.
-      expect((await pool.query(query)).rows[0]).toEqual({ verdict: 'ok', reason: '', reason_scope: '', max_sec: 3600 })
-      expect((await pool.query(query.replace("'33639980001'", "'33199000201'"))).rows[0]).toEqual({ verdict: 'ok', reason: 'dailyMinutes', reason_scope: 'user', max_sec: 3600 })
+      expect((await pool.query(query)).rows[0]).toEqual({ verdict: 'ok', reason: '', reason_scope: '', max_sec: 3600, fraud_profile: FRAUD_PROFILE })
+      expect((await pool.query(query.replace("'33639980001'", "'33199000201'"))).rows[0]).toEqual({ verdict: 'ok', reason: 'dailyMinutes', reason_scope: 'user', max_sec: 3600, fraud_profile: FRAUD_PROFILE })
       // And the query of route[trunk_out] reads the trunk only (n°2): nothing of step 6b there.
       expect(scriptQuery('trunk_query', { ext: '101', called: '+33639980001' })).not.toMatch(/twake_outbound|outbound_/)
     })
