@@ -3259,6 +3259,7 @@ try {
     await until('the added number in the room', async () => ((await inConference()).some(p => p.number === '+33639980007') ? true : null), { timeout: 30_000 })
     await alice.page.getByRole('button', { name: 'Retirer +33 6 39 98 00 07 de la conférence' }).click()
     await at.callState(call, 'ended', 20_000)
+    await alice.page.getByRole('button', { name: 'Retirer +33 6 39 98 00 07 de la conférence' }).waitFor({ state: 'detached', timeout: 20_000 })
     await alice.page.getByRole('button', { name: 'Terminer pour tous' }).click()
     await alice.page.getByRole('button', { name: 'Oui, terminer pour tous' }).click()
     for (const who of [alice, bob]) await until(`the end of the conference on ${who.name}'s page`, async () => ((await calls(who.page)).length === 0 ? true : null), { timeout: 20_000 })
@@ -3707,7 +3708,7 @@ try {
         throw err
       })
       expectEqual(contacts.length, 1, 'contacts of 103 at Wazo')
-      if (!/^103\/sip:103@127\.0\.0\.2:5096/.test(contacts[0])) throw new Error(`the contact of 103 at Wazo: ${contacts[0]}`)
+      if (!/^103\/sip:103%40127\.0\.0\.1@127\.0\.0\.2:5096/.test(contacts[0])) throw new Error(`the contact of 103 at Wazo: ${contacts[0]}`)
       expectEqual((await windowsOf('103')).length, 2, 'the windows of 103 in OpenSIPS')
     })
     await step('step 11c-1, the demo: Wazo calls 103 (a call it places, as an IVR or a queue would): both windows of Bob ring, the second answers; they hear each other through rtpengine; he hangs up and Wazo ends its side; the CDR says it came from Wazo', async () => {

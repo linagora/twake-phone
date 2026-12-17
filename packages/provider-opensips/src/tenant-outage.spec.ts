@@ -161,6 +161,7 @@ const parse = (toks: Tok[]): Node => {
       eat(')')
       return { k: 'call', name: t.v, args }
     }
+    if (t.t === 'id') return { k: 'lit', value: t.v }
     throw new Error(`unexpected ${t.v}`)
   }
   const body: Node[] = []
@@ -179,6 +180,11 @@ interface World {
 interface Request {
   avp: Map<string, Value[]>
   var: Map<string, Value>
+  /** The request's user part ($rU), its rewritten URI ($ru), whether it carries Replaces, the replies it sent. */
+  rU?: string
+  ru?: string
+  replaces?: boolean
+  replies?: number[]
 }
 
 const newWorld = (db: Db): World => {
@@ -193,9 +199,12 @@ class Exited extends Error {}
 
 const num = (v: Value) => (v === null || v === '' ? 0 : Number(v))
 
-const run = (world: World, req: Request, route: string, params: Value[] = []): number => {
+const run = (world: World, req: Request, route: string, params: Value[] = [], source?: string): number => {
   let rc: number = 1
   const pvRef = (pv: string) => {
+    const ruser = /^\$\(?rU((?:\{[^}]*\})*)\)?$/.exec(pv)
+    if (ruser) return { type: 'rU', name: '', index: undefined, trans: [...ruser[1]!.matchAll(/\{([^}]*)\}/g)].map(t => t[1]!) }
+    if (pv === '$ru') return { type: 'ru', name: '', index: undefined, trans: [] as string[] }
     const m = /^\$\(?(var|avp|shv|param)\(([^)]+)\)(?:\[([^\]]+)\])?((?:\{[^}]*\})*)\)?$/.exec(pv) ?? /^\$(rc)$/.exec(pv)
     if (!m) throw new Error(`pseudo-variable not supported: ${pv}`)
     return { type: m[1]!, name: m[2] ?? '', index: m[3], trans: [...(m[4] ?? '').matchAll(/\{([^}]*)\}/g)].map(t => t[1]!) }
@@ -203,6 +212,7 @@ const run = (world: World, req: Request, route: string, params: Value[] = []): n
   const transform = (v: Value, t: string): Value => {
     const [name, ...a] = t.split(',')
     if (name === 's.select') { const parts = String(v ?? '').split(a[1] ?? ','); const i = Number(a[0]); return parts[i < 0 ? parts.length + i : i] ?? null }
+    if (name === 're.subst') { const [, pat, to] = a.join(',').split('/'); return String(v ?? '').replace(new RegExp(pat!), to ?? '') }
     if (name === 's.int') return Number.parseInt(String(v ?? '0'), 10) || 0
     if (name === 's.tolower') return v === null ? null : String(v).toLowerCase()
     if (name === 's.substr') { const s = String(v ?? ''); const len = Number(a[1]); return s.substr(Number(a[0]), len === 0 ? undefined : len) }
@@ -212,6 +222,7 @@ const run = (world: World, req: Request, route: string, params: Value[] = []): n
     const r = pvRef(pv)
     let v: Value
     if (r.type === 'rc') v = rc
+    else if (r.type === 'rU') v = req.rU ?? null
     else if (r.type === 'var') v = req.var.get(r.name) ?? null
     else if (r.type === 'shv') v = world.shv.get(r.name) ?? null
     else if (r.type === 'param') v = params[Number(r.name) - 1] ?? null
@@ -225,6 +236,7 @@ const run = (world: World, req: Request, route: string, params: Value[] = []): n
   const write = (pv: string, v: Value) => {
     const r = pvRef(pv)
     if (r.type === 'var') req.var.set(r.name, v)
+    else if (r.type === 'ru') req.ru = String(v)
     else if (r.type === 'shv') world.shv.set(r.name, v)
     else if (r.type === 'avp') {
       if (r.index === '*') { if (v === null) req.avp.delete(r.name); else throw new Error('only NULL empties an AVP') }
@@ -240,6 +252,9 @@ const run = (world: World, req: Request, route: string, params: Value[] = []): n
     const str = (i: number) => format(evaluate(args[i]!))
     switch (name) {
       case 'xlog': return 1
+      case 'is_present_hf': return req.replaces && str(0) === 'Replaces' ? 1 : -1
+      case 'send_reply': (req.replies ??= []).push(Number(evaluate(args[0]!))); return 1
+      case 'route': return run(world, req, `route[${String((args[0] as { value?: Value }).value ?? '')}]`, args.slice(1).map(evaluate))
       case 'cache_fetch': {
         const key = str(1)
         const e = world.cache.get(key)
@@ -305,7 +320,7 @@ const run = (world: World, req: Request, route: string, params: Value[] = []): n
     }
   }
   try {
-    exec(parse(tokenize(routeBody(route))))
+    exec(parse(tokenize(source ?? routeBody(route))))
     return 1
   } catch (e) {
     if (e instanceof Returned) return e.code
@@ -444,5 +459,45 @@ describe('the organisation of a request while the database is down (ADR 0036, se
     // spec-B has no trunk of its own here: the default trunk is spec-A's, never lent to spec-B with spec-A's 101 number.
     run(world, req, 'route[default_trunk]')
     expect(req.avp.get('t_presented')?.[0] ?? null).not.toBe('+33100000101')
+  })
+})
+
+// Wazo's call to a line: the contact mid_registrar gave Wazo is 103%40<domain> (usrloc use_domain, ADR 0036).
+describe('Wazo\'s call to a line reads the extension and its organisation from the contact', () => {
+  const start = TPL.indexOf("# Wazo's call to the windows of an extension")
+  const refusal = TPL.slice(start, TPL.indexOf('if (!has_body_part', start)).replace('${SIP_DOMAIN}', ORGS.A!.domain)
+  const from = TPL.indexOf('if (!route(tenant, $var(wl_dom)))', start)
+  const tenantStep = from < 0 ? '' : TPL.slice(from, TPL.indexOf('$dlg_val(tenant) = $avp(tenant);', from))
+  const wazoCall = (rU: string, replaces = false) => {
+    const world = newWorld(database(twoOrgs()))
+    const req = newRequest()
+    req.rU = rU
+    req.replaces = replaces
+    run(world, req, '', [], refusal)
+    if (req.replies?.length) return { replies: req.replies, tenant: null, ru: null }
+    run(world, req, '', [], tenantStep)
+    return { replies: req.replies ?? [], tenant: req.avp.get('tenant')?.[0] ?? null, ru: req.ru ?? null }
+  }
+
+  it('resolves the organisation of the contact\'s domain and the extension before the "%40"', () => {
+    expect(wazoCall('103%40b.example.test')).toEqual({ replies: [], tenant: 'spec-B', ru: 'sip:103@b.example.test' })
+  })
+
+  it('serves a contact Wazo kept from before (no domain) in SIP_DOMAIN\'s organisation', () => {
+    expect(wazoCall('103')).toEqual({ replies: [], tenant: 'spec-A', ru: 'sip:103@a.example.test' })
+  })
+
+  it('refuses a contact whose extension is not one the SIP server could have', () => {
+    expect(wazoCall('%40b.example.test').replies).toEqual([403])
+    expect(wazoCall('1 03%40b.example.test').replies).toEqual([403])
+    expect(wazoCall('103%40').replies).toEqual([403])
+  })
+
+  it('refuses a call that replaces another', () => {
+    expect(wazoCall('103%40b.example.test', true).replies).toEqual([403])
+  })
+
+  it('answers 404 for a contact whose domain is no organisation\'s', () => {
+    expect(wazoCall('103%40nowhere.example.test').replies).toEqual([404])
   })
 })
