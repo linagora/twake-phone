@@ -30,7 +30,7 @@ describe.skipIf(!base)('a SubscriberProvisioner whose idle connections Postgres 
     const record = (err: unknown) => void caught.push(err)
     try {
       await provisioner.ensureSchema()
-      for (const [event, listeners] of Object.entries(saved)) for (const l of listeners) process.off(event as 'uncaughtException', l as () => void)
+      for (const [event, listeners] of Object.entries(saved)) for (const l of listeners) process.off(event, l)
       process.on('uncaughtException', record)
       process.on('unhandledRejection', record)
       const killer = new pg.Client({ connectionString: url })
