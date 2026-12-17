@@ -38,3 +38,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: the brief of the multi-tenant task (main session, 2026-12-16), applying ADR 0036 (which refines ADR 0013 on this point).
 - Why: ADR 0036 decided one shared stack for every organisation.
 - Scope: subscriber.ts and the tables it creates; apps/gateway/src/providers.ts.
+
+## 2026-12-16, [Architecture] OpenSIPS runs active/standby, the registrant on the active one only
+
+- Decision: one OpenSIPS serves at a time; a hot standby starts with `REGISTRANT_ENABLED=0` (no `uac_registrant`, dispatcher/dialplan/uac_auth kept), `usrloc` stays in memory (browsers register again on the one that takes over), dialogs come back from the database (`db_mode 2`); `RTPENGINE_SOCK` takes a list in one set; `OPENSIPS_METRICS_PORT` opens `httpd` and `prometheus` (off by default, private address only). The provider treats an MI "Method not found" (-32601) for `reg_reload` and `reg_list` as "no registrant on this instance": no reload to redo, no registration state.
+- Decided by: Clément, 2026-12-16 (brief §B6), written up in ADR 0037.
+- Why: JsSIP reconnects and registers again by itself; an active/active pair would need shared registrations and one registrant per trunk.
+- Scope: docker/opensips (entrypoint.sh, opensips.cfg.tpl, Dockerfile), index.ts; docs/adr/0037, docs/CONFIGURATION.md.

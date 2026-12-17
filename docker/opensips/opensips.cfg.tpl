@@ -199,6 +199,8 @@ modparam("dialog", "profiles_with_value", "trunk_caller;trunk_out;meet_caller;vm
 modparam("dialog", "profiles_no_value", "trunk_emergency;meet_all;vm_all;vm_hidden;flow_all")
 loadmodule "rtpengine.so"
 modparam("rtpengine", "rtpengine_sock", "${RTPENGINE_SOCK}")
+# Prometheus statistics (OPENSIPS_METRICS_PORT, entrypoint.sh); httpd comes before prometheus.
+${METRICS_MODULES}
 
 #### Directory names (step 4c, ADR 0014): the display name of the From is replaced by the caller's, as `display_names`
 #### holds it (route[caller_name]). Only the display changes, never the URI or the tags: nothing to restore on the
@@ -320,10 +322,7 @@ modparam("uac_auth", "auth_password_avp", "$avp(t_pass)")
 modparam("uac_auth", "auth_realm_avp", "$avp(t_realm)")
 # The registrations to the operator, refreshed before they expire; one refused is tried again after 5 minutes only
 # (an operator stops answering an address that registers too often, ARCHITECTURE §13).
-loadmodule "uac_registrant.so"
-modparam("uac_registrant", "db_url", "${OPENSIPS_DB_URL}")
-modparam("uac_registrant", "timer_interval", 10)
-modparam("uac_registrant", "failure_retry_interval", 300)
+${REGISTRANT_MODULE}
 # Volume thresholds (step 6b, ADR 0017): fraud_detection counts, per caller and per rule (numbers in France, +33, and
 # every other one), the calls of the last minute, of the day, at the same time, in a row to the same number, and the
 # duration of each; past a warning threshold it raises E_FRD_WARNING (the Gateway keeps it for the administrators),

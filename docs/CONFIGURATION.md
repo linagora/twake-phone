@@ -28,6 +28,12 @@ OPENSIPS_WS_URL=wss://127.0.0.1:8089 OPENSIPS_DB_URL=postgres://twake:twake@127.
   DATABASE_URL=postgres://twake:twake@127.0.0.1:54320/twake SECRETS_KEY=$(openssl rand -hex 32) yarn dev:gateway
 ```
 
+OpenSIPS en actif/secours (ADR 0037), variables de `docker/opensips/entrypoint.sh` :
+
+- `REGISTRANT_ENABLED` : `1` par défaut, l'instance enregistre le trunk chez l'opérateur (`uac_registrant`). `0` sur un secours à chaud : le module n'est pas chargé, l'instance prend quand même les appels de l'opérateur et appelle par le trunk. Toute autre valeur est refusée au démarrage. La passerelle tolère l'absence du module : `reg_reload` sans effet, état d'enregistrement absent de `GET /admin/trunks/status`.
+- `RTPENGINE_SOCK` : un socket (`udp:127.0.0.1:22222`, par défaut) ou une liste séparée par des virgules ou des espaces ; tous forment un seul ensemble, les appels sont répartis et un nouvel appel passe à un autre quand l'un est perdu. Une entrée qui n'est pas `udp:hôte:port` (ou `tcp:`) est refusée.
+- `OPENSIPS_METRICS_PORT` : absent par défaut (aucun port HTTP). Un port de 1024 à 65535 charge `httpd` et `prometheus` (`/metrics`, toutes les statistiques) ; `OPENSIPS_METRICS_IP` (`127.0.0.1` par défaut) doit être une adresse de boucle locale ou privée.
+
 ## Métriques
 
 Métriques (Prometheus) : la passerelle les sert sur un port à part, `GET /metrics` seulement (404 ailleurs ; l'application publique répond 404 sur `/metrics`), quand `METRICS_PORT` est renseigné (1 à 65535 ; une autre valeur fait échouer le démarrage ; vide ou absent : rien n'écoute et rien n'est mesuré). Toutes sont préfixées `twakephone_` : requêtes HTTP par gabarit de route et statut (`twakephone_http_requests_total`, `twakephone_http_request_duration_seconds` ; un chemin inconnu tient une seule série), `twakephone_websocket_connections`, `twakephone_provider_errors_total`, `twakephone_db_query_duration_seconds`, `twakephone_db_query_errors_total`, `twakephone_calls_active`, et celles du processus Node.js. Aucune étiquette ne porte un tenant, une personne, un poste, un numéro ou un identifiant d'appel. Le port n'est pas authentifié : ne l'ouvrir qu'au scrape (politique réseau).

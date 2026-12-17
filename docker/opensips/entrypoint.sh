@@ -386,7 +386,46 @@ fi
 # script rendered here only. A call restored from the database after a restart still counts among all, under the
 # print of before.
 VOICEMAIL_CALLER_KEY=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
-export RTPENGINE_DIRECTIONS SIP_DOMAIN LISTEN_IP SIP_PORT WS_PORT WSS_PORT OPENSIPS_DB_URL OPENSIPS_RULES_DB_URL RULES_QUERY_TIMEOUT_MS DB_MAX_ASYNC_CONNECTIONS PUSH_WAIT_SEC RTPENGINE_SOCK OPENSIPS_LOG_LEVEL OPENSIPS_MPATH MI_FIFO MI_LISTEN_IP MI_PORT TLS_CERT TLS_KEY TRUNK_LISTEN_IP TRUNK_PORT TRUNK_SOCKET_AS TRUNK_MAX_CALL_SEC TRUNK_MIN_CALL_SEC CALL_PING_SEC CALL_PING_TIMEOUT_SEC TZ MEET_ON MEET_SIP MEET_SIP_IP MEET_LISTEN_IP MEET_PORT MEET_NUMBER MEET_SIP_USER MEET_SIP_HA1 MEET_SOCKET MEET_PIN_TRIES MEET_PIN_TRIES_ALL MEET_CALLS_PER_CALLER MEET_CALLS_ALL MEET_MAX_CALL_SEC WAZO_ON WAZO_SIP WAZO_SIP_IP WAZO_LISTEN_IP WAZO_PORT WAZO_SOCKET WAZO_LINES_ON WAZO_LINES_LISTEN_IP WAZO_LINES_PORT WAZO_LINES_SOCKET WAZO_LINE_KEY VOICEMAIL_MAX_CALL_SEC VOICEMAIL_CALLS_PER_CALLER VOICEMAIL_CALLS_HIDDEN VOICEMAIL_CALLS_HIDDEN_ALL VOICEMAIL_CALLS_ALL VOICEMAIL_CALLS_PER_HOUR VOICEMAIL_CALLER_KEY FLOW_CALLS_PER_CALLER FLOW_CALLS_ALL PIKE_DENSITY
+# The instance that registers the trunk with the operator (ADR 0037, active/standby): uac_registrant is loaded here by
+# default (1). A hot standby sets 0 so it never REGISTERs the same address of record from another address; it still takes
+# the operator's calls and calls out (dispatcher, dialplan, uac_auth stay). Anything else is refused rather than guessed.
+: "${REGISTRANT_ENABLED:=1}"
+case "$REGISTRANT_ENABLED" in
+  1) REGISTRANT_MODULE='loadmodule "uac_registrant.so"
+modparam("uac_registrant", "db_url", "'"$OPENSIPS_DB_URL"'")
+modparam("uac_registrant", "timer_interval", 10)
+modparam("uac_registrant", "failure_retry_interval", 300)' ;;
+  0) REGISTRANT_MODULE='# None: this instance does not register the trunk (REGISTRANT_ENABLED=0).' ;;
+  *) echo "REGISTRANT_ENABLED must be 1 or 0" >&2; exit 1 ;;
+esac
+# One rtpengine, or several in one set (comma or space separated): OpenSIPS spreads the calls over them and a new call
+# goes to another when one is lost. Each is `udp:host:port` (or tcp:), as the module reads it.
+RTPENGINE_SOCK_LIST=$(printf '%s' "$RTPENGINE_SOCK" | tr ',' ' ')
+RTPENGINE_SOCK=''
+set -f
+for sock in $RTPENGINE_SOCK_LIST; do
+  case "$sock" in
+    udp:*:* | tcp:*:*) ;;
+    *) echo "RTPENGINE_SOCK must be rtpengine control sockets (udp:host:port), comma or space separated" >&2; exit 1 ;;
+  esac
+  sock_host=${sock#*:}
+  sock_port=${sock_host##*:}
+  sock_host=${sock_host%:*}
+  case "$sock_host$sock_port" in
+    *[!A-Za-z0-9.:-]*) echo "RTPENGINE_SOCK must be rtpengine control sockets (udp:host:port), comma or space separated" >&2; exit 1 ;;
+  esac
+  case "$sock_host" in '' | *:*) echo "RTPENGINE_SOCK must be rtpengine control sockets (udp:host:port), comma or space separated" >&2; exit 1 ;; esac
+  case "$sock_port" in '' | *[!0-9]*) echo "RTPENGINE_SOCK: the port of $sock must be a number" >&2; exit 1 ;; esac
+  if [ "$sock_port" -lt 1 ] || [ "$sock_port" -gt 65535 ]; then
+    echo "RTPENGINE_SOCK: the port of $sock must be 1 to 65535" >&2; exit 1
+  fi
+  RTPENGINE_SOCK="${RTPENGINE_SOCK:+$RTPENGINE_SOCK }$sock"
+done
+set +f
+if [ -z "$RTPENGINE_SOCK" ]; then
+  echo "RTPENGINE_SOCK must name at least one rtpengine (udp:host:port)" >&2; exit 1
+fi
+export REGISTRANT_MODULE METRICS_MODULES RTPENGINE_DIRECTIONS SIP_DOMAIN LISTEN_IP SIP_PORT WS_PORT WSS_PORT OPENSIPS_DB_URL OPENSIPS_RULES_DB_URL RULES_QUERY_TIMEOUT_MS DB_MAX_ASYNC_CONNECTIONS PUSH_WAIT_SEC RTPENGINE_SOCK OPENSIPS_LOG_LEVEL OPENSIPS_MPATH MI_FIFO MI_LISTEN_IP MI_PORT TLS_CERT TLS_KEY TRUNK_LISTEN_IP TRUNK_PORT TRUNK_SOCKET_AS TRUNK_MAX_CALL_SEC TRUNK_MIN_CALL_SEC CALL_PING_SEC CALL_PING_TIMEOUT_SEC TZ MEET_ON MEET_SIP MEET_SIP_IP MEET_LISTEN_IP MEET_PORT MEET_NUMBER MEET_SIP_USER MEET_SIP_HA1 MEET_SOCKET MEET_PIN_TRIES MEET_PIN_TRIES_ALL MEET_CALLS_PER_CALLER MEET_CALLS_ALL MEET_MAX_CALL_SEC WAZO_ON WAZO_SIP WAZO_SIP_IP WAZO_LISTEN_IP WAZO_PORT WAZO_SOCKET WAZO_LINES_ON WAZO_LINES_LISTEN_IP WAZO_LINES_PORT WAZO_LINES_SOCKET WAZO_LINE_KEY VOICEMAIL_MAX_CALL_SEC VOICEMAIL_CALLS_PER_CALLER VOICEMAIL_CALLS_HIDDEN VOICEMAIL_CALLS_HIDDEN_ALL VOICEMAIL_CALLS_ALL VOICEMAIL_CALLS_PER_HOUR VOICEMAIL_CALLER_KEY FLOW_CALLS_PER_CALLER FLOW_CALLS_ALL PIKE_DENSITY
 
 # The MI socket (mi_datagram) has no authentication: whoever reaches it can stop OpenSIPS, drop registrations, end
 # calls, read who is registered and subscribe to the events (who calls whom). It listens on its own address, the
@@ -444,6 +483,30 @@ if ! mi_address_is_private "$MI_LISTEN_IP" && [ "$MI_ALLOW_PUBLIC" != "1" ]; the
   exit 1
 fi
 
+# The statistics for Prometheus (prod-readiness §7), off by default: OPENSIPS_METRICS_PORT opens httpd (1024 to 65535,
+# which it can bind unprivileged) on OPENSIPS_METRICS_IP, the loopback by default and never a public address: the
+# statistics say who is registered and how many calls run.
+: "${OPENSIPS_METRICS_PORT:=}"
+: "${OPENSIPS_METRICS_IP:=127.0.0.1}"
+if [ -n "$OPENSIPS_METRICS_PORT" ]; then
+  case "$OPENSIPS_METRICS_PORT" in
+    *[!0-9]*) echo "OPENSIPS_METRICS_PORT must be a port number" >&2; exit 1 ;;
+  esac
+  if [ "$OPENSIPS_METRICS_PORT" -lt 1024 ] || [ "$OPENSIPS_METRICS_PORT" -gt 65535 ]; then
+    echo "OPENSIPS_METRICS_PORT must be 1024 to 65535" >&2; exit 1
+  fi
+  if ! mi_address_is_private "$OPENSIPS_METRICS_IP"; then
+    echo "OPENSIPS_METRICS_IP=$OPENSIPS_METRICS_IP must be a loopback or private IPv4 address" >&2; exit 1
+  fi
+  METRICS_MODULES='loadmodule "httpd.so"
+modparam("httpd", "ip", "'"$OPENSIPS_METRICS_IP"'")
+modparam("httpd", "port", '"$OPENSIPS_METRICS_PORT"')
+loadmodule "prometheus.so"
+modparam("prometheus", "statistics", "all")'
+else
+  METRICS_MODULES='# None: no metrics (OPENSIPS_METRICS_PORT empty).'
+fi
+
 if [ ! -f "$TLS_CERT" ] || [ ! -f "$TLS_KEY" ]; then
   echo "No certificate at $TLS_CERT: making a self-signed one for $SIP_DOMAIN (dev and CI only)" >&2
   mkdir -p "$(dirname "$TLS_CERT")" "$(dirname "$TLS_KEY")"
@@ -453,7 +516,7 @@ if [ ! -f "$TLS_CERT" ] || [ ! -f "$TLS_KEY" ]; then
 fi
 
 # Only the listed variables are substituted: a "$avp(...)" of the script must stay as it is.
-envsubst '$RTPENGINE_DIRECTIONS $SIP_DOMAIN $LISTEN_IP $SIP_PORT $WS_PORT $WSS_PORT $OPENSIPS_DB_URL $OPENSIPS_RULES_DB_URL $RULES_QUERY_TIMEOUT_MS $DB_MAX_ASYNC_CONNECTIONS $PUSH_WAIT_SEC $RTPENGINE_SOCK $OPENSIPS_LOG_LEVEL $OPENSIPS_MPATH $MI_FIFO $MI_LISTEN_IP $MI_PORT $TLS_CERT $TLS_KEY $TRUNK_LISTEN_IP $TRUNK_PORT $TRUNK_SOCKET_AS $TRUNK_MAX_CALL_SEC $TRUNK_MIN_CALL_SEC $CALL_PING_SEC $CALL_PING_TIMEOUT_SEC $MEET_ON $MEET_SIP $MEET_SIP_IP $MEET_LISTEN_IP $MEET_PORT $MEET_NUMBER $MEET_SIP_USER $MEET_SIP_HA1 $MEET_SOCKET $MEET_PIN_TRIES $MEET_PIN_TRIES_ALL $MEET_CALLS_PER_CALLER $MEET_CALLS_ALL $MEET_MAX_CALL_SEC $WAZO_ON $WAZO_SIP $WAZO_SIP_IP $WAZO_LISTEN_IP $WAZO_PORT $WAZO_SOCKET $WAZO_LINES_ON $WAZO_LINES_LISTEN_IP $WAZO_LINES_PORT $WAZO_LINES_SOCKET $WAZO_LINE_KEY $VOICEMAIL_MAX_CALL_SEC $VOICEMAIL_CALLS_PER_CALLER $VOICEMAIL_CALLS_HIDDEN $VOICEMAIL_CALLS_HIDDEN_ALL $VOICEMAIL_CALLS_ALL $VOICEMAIL_CALLS_PER_HOUR $VOICEMAIL_CALLER_KEY $FLOW_CALLS_PER_CALLER $FLOW_CALLS_ALL $PIKE_DENSITY' \
+envsubst '$REGISTRANT_MODULE $METRICS_MODULES $RTPENGINE_DIRECTIONS $SIP_DOMAIN $LISTEN_IP $SIP_PORT $WS_PORT $WSS_PORT $OPENSIPS_DB_URL $OPENSIPS_RULES_DB_URL $RULES_QUERY_TIMEOUT_MS $DB_MAX_ASYNC_CONNECTIONS $PUSH_WAIT_SEC $RTPENGINE_SOCK $OPENSIPS_LOG_LEVEL $OPENSIPS_MPATH $MI_FIFO $MI_LISTEN_IP $MI_PORT $TLS_CERT $TLS_KEY $TRUNK_LISTEN_IP $TRUNK_PORT $TRUNK_SOCKET_AS $TRUNK_MAX_CALL_SEC $TRUNK_MIN_CALL_SEC $CALL_PING_SEC $CALL_PING_TIMEOUT_SEC $MEET_ON $MEET_SIP $MEET_SIP_IP $MEET_LISTEN_IP $MEET_PORT $MEET_NUMBER $MEET_SIP_USER $MEET_SIP_HA1 $MEET_SOCKET $MEET_PIN_TRIES $MEET_PIN_TRIES_ALL $MEET_CALLS_PER_CALLER $MEET_CALLS_ALL $MEET_MAX_CALL_SEC $WAZO_ON $WAZO_SIP $WAZO_SIP_IP $WAZO_LISTEN_IP $WAZO_PORT $WAZO_SOCKET $WAZO_LINES_ON $WAZO_LINES_LISTEN_IP $WAZO_LINES_PORT $WAZO_LINES_SOCKET $WAZO_LINE_KEY $VOICEMAIL_MAX_CALL_SEC $VOICEMAIL_CALLS_PER_CALLER $VOICEMAIL_CALLS_HIDDEN $VOICEMAIL_CALLS_HIDDEN_ALL $VOICEMAIL_CALLS_ALL $VOICEMAIL_CALLS_PER_HOUR $VOICEMAIL_CALLER_KEY $FLOW_CALLS_PER_CALLER $FLOW_CALLS_ALL $PIKE_DENSITY' \
   < "$CFG_TEMPLATE" > "$CFG_OUT"
 
 # The tables of the trunks (step 6): dispatcher, dialplan and uac_registrant read theirs at start and OpenSIPS stops

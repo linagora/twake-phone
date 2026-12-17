@@ -170,6 +170,9 @@ const EXTENSION = /^[0-9]{2,20}$/
 const TAG = /^[A-Za-z0-9._~!%*+-]{1,50}$/
 const NUMBER = /^\+?[0-9]{2,20}$/
 
+/** The MI's JSON-RPC answer for a command the running script does not have (its module is not loaded). */
+const isMethodNotFound = (err: unknown) => (err as { code?: unknown } | null)?.code === -32601
+
 const noExtension = () => Object.assign(new Error('No extension is assigned to this user'), { statusCode: 404 })
 
 const notYet = (what: string) => Object.assign(new Error(`${what} through the Gateway is not available yet; the softphone does it directly for now`), { statusCode: 501 })
@@ -626,7 +629,9 @@ export class OpensipsProvider implements TelephonyProvider, MediaProvider {
     const failed: string[] = []
     for (const method of reloads) {
       try {
-        await this.events.call(method)
+        // A standby instance runs without uac_registrant (REGISTRANT_ENABLED=0): it has no reg_reload, and nothing to reload.
+        if (method === 'reg_reload') await this.events.call(method).catch(err => { if (!isMethodNotFound(err)) throw err })
+        else await this.events.call(method)
         this.pendingReloads.delete(method)
         if (method === 'dp_reload') this.dialplanLoaded = true
       } catch (err) {
@@ -649,7 +654,7 @@ export class OpensipsProvider implements TelephonyProvider, MediaProvider {
     if (!this.events) return undefined
     const sets = await this.config.trunks.sets()
     if (!sets.length) return []
-    const [ds, reg] = await Promise.all([this.events.call('ds_list'), sets.some(s => s.aor) ? this.events.call('reg_list') : Promise.resolve(undefined)])
+    const [ds, reg] = await Promise.all([this.events.call('ds_list'), sets.some(s => s.aor) ? this.events.call('reg_list').catch((err: unknown) => { if (!isMethodNotFound(err)) throw err }) : Promise.resolve(undefined)])
     return trunkStatusFrom(sets, ds, reg)
   }
 
