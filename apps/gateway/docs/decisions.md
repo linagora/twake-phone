@@ -45,3 +45,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Clément, brief of the infra team (twake-phone-images-prod-readiness), 2026-12-16
 - Why: an API explorer in production is attack surface; a rolling update without a drain cuts the event streams; an unpinned base image changes under a build; the MI FIFO needs no other user (the Gateway speaks MI over UDP, the healthcheck only tests that the FIFO exists); kernel forwarding is an infrastructure choice and CPU is sized from a measured call count.
 - Scope: `apps/gateway`, `apps/web` (`/healthz`, tini), `docker/` (images, `opensips.cfg.tpl`, README), `.github/workflows/ci.yml`
+
+## 2026-12-17, [Tech] The long-lived Postgres pools log an idle connection that Postgres closes
+
+- Decision: `PgStore` (`pool`, `leasePool`) and `SubscriberProvisioner` (the pool it owns) have an `error` listener that logs a warning. The pool drops the broken client and connects again on the next query.
+- Decided by: default choice of the orchestrator session, not yet confirmed by Clément Guyon.
+- Why: node-postgres emits `error` on a pool when the backend of an idle client ends (restart, failover, idle kill, `DROP DATABASE ... WITH (FORCE)`); with no listener this is an uncaught exception that ends the Gateway, and made the CI of main red since #62 (uncaught 57P01).
+- Scope: `apps/gateway` (`store/pg.ts`), `packages/provider-opensips` (`subscriber.ts`).
