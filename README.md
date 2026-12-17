@@ -154,7 +154,7 @@ Toutes les variables (annuaire, comptes, téléphonie, webhooks, OVHcloud, messa
 | `node apps/web/test/trunk.sip.mjs` | le trunk, l'anti-fraude et les urgences, sans navigateur, sur la même stack |
 | `yarn e2e:pilot` | un kit pilote déployé, depuis un navigateur |
 
-La CI joue `yarn test`, `yarn e2e:web`, l'e2e de Twake Workplace et `yarn e2e:sip` sur trois navigateurs à chaque PR, et monte le kit pilote sur le runner. Détail de chaque commande : [docs/TESTS.md](docs/TESTS.md).
+La CI joue `yarn test`, `yarn e2e:web`, l'e2e de Twake Workplace et le kit pilote à chaque PR ; `yarn e2e:sip` (trois navigateurs) et `trunk.sip.mjs` tournent sur main, chaque nuit, et sur une PR qui porte le label `e2e-sip`. Détail de chaque commande : [docs/TESTS.md](docs/TESTS.md).
 
 ## Organisation du dépôt
 
