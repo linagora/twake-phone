@@ -17,3 +17,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Clément, brief of the infra team (twake-phone-images-prod-readiness), 2026-12-16
 - Why: an orchestrator probe must not render the app; PID 1 must forward SIGTERM and reap children. Rest of the production-hygiene decision: `apps/gateway/docs/decisions.md`, same date.
 - Scope: `apps/web/server`, `docker/Dockerfile.web`
+
+## 2026-12-17, [Infra] The SIP e2e leaves the pull request path
+
+- Decision: on a pull request, CI runs the build, lint, typecheck, unit tests, `e2e:web`, the Workplace shell e2e and the pilot kit; `e2e:sip` (Chromium, Firefox, Edge) and `trunk.sip.mjs` run on main, every night (02:00 UTC), on demand, and on a pull request labelled `e2e-sip` (adding the label runs that job alone).
+- Decided by: Clément, in the orchestrator session, 2026-12-17
+- Why: a CI run took about 70 min: 10 to 35 min waiting for a runner of the organisation, then 30 to 35 min for the SIP job in Chromium. The PR path now runs in about 6 min. Cost accepted: a SIP regression can be seen only after the merge, on main or at night.
+- Scope: `.github/workflows/ci.yml`, `README.md`, `docs/TESTS.md`

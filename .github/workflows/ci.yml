@@ -1,19 +1,25 @@
 name: CI
 
+# L'e2e SIP (25 à 35 min par navigateur) ne bloque pas une PR : il tourne sur main, chaque nuit, à la demande, et sur une
+# PR qui porte le label e2e-sip (le poser lance ce seul job). Le reste rend son verdict en quelques minutes.
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
+  schedule:
+    - cron: "0 2 * * *"
   push:
     branches: [main]
     tags: ["v[0-9]+.[0-9]+.[0-9]+"]
   workflow_dispatch:
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref }}-${{ github.event_name }}-${{ github.event.label.name }}
   cancel-in-progress: true
 
 jobs:
   gateway-and-packages:
     name: Paquets et passerelle (Node 24, PostgreSQL)
+    if: github.event.action != 'labeled'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     services:
@@ -80,6 +86,7 @@ jobs:
 
   workplace:
     name: App Twake Workplace (coquille, intent CALL)
+    if: github.event.action != 'labeled'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -112,6 +119,10 @@ jobs:
 
   sip-e2e:
     name: SIP (OpenSIPS, rtpengine, ${{ matrix.browser }})
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.action == 'labeled' && github.event.label.name == 'e2e-sip') ||
+      (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'e2e-sip'))
     runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:
@@ -238,6 +249,7 @@ jobs:
 
   pilot:
     name: Kit pilote (images Docker, Caddy, Keycloak, LDAP, Chromium)
+    if: github.event.action != 'labeled'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -327,11 +339,11 @@ jobs:
           done
           exit $failed
       # Les images que l'e2e vient de jouer, telles quelles, pour le cluster de dev (ADR 0035) : sur main, sur un tag de version et à la demande,
-      # jamais sur une PR. Le tag est le commit ; latest suit main. Un tag Git vX.Y.Z publie X.Y.Z.
+      # jamais sur une PR ni la nuit. Le tag est le commit ; latest suit main. Un tag Git vX.Y.Z publie X.Y.Z.
       # Le compte du dépôt (HARBOR_USER, HARBOR_PASSWORD, comme twake-space-chat) : celui de l'organisation n'a pas le droit
       # d'écrire dans le projet twake-workplace (401).
       - name: Publication des images testées sur Harbor
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && github.event_name != 'schedule'
         env:
           HARBOR_USER: ${{ secrets.HARBOR_USER }}
           HARBOR_PASSWORD: ${{ secrets.HARBOR_PASSWORD }}
@@ -357,4 +369,4 @@ jobs:
         working-directory: docker/pilot
         run: docker compose down -v
 
-  # yarn e2e:web, yarn e2e:sip et yarn e2e:pilot tournent ci-dessus : tous les e2e du dépôt se jouent en CI.
+  # yarn e2e:web, yarn e2e:sip et yarn e2e:pilot tournent ci-dessus : tous les e2e du dépôt se jouent en CI (e2e:sip hors PR, voir on:).
