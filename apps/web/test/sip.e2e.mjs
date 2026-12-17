@@ -568,7 +568,7 @@ await db.query('DELETE FROM wazo_lines WHERE tenant_id = $1', [TENANT])
 // Nor the account an older Gateway would have left (106), which this run writes by hand.
 await db.query("DELETE FROM subscriber WHERE username = '106'")
 // Nor anyone left to wake by an interrupted run (step 5): the Gateway writes the rows of this run's subscriptions.
-await db.query("DELETE FROM push_targets WHERE extension IN ('101', '102', '103', '104', '105') OR tenant_id = 'e2e-ua'")
+await db.query("DELETE FROM push_targets WHERE extension IN ('101', '102', '103', '104', '105') OR (tenant_id = $1 AND holder LIKE 'ua-%')", [TENANT])
 
 // A microphone that produces a tone, no permission prompt, sound allowed without a gesture, OpenSIPS's self-signed
 // certificate accepted (Firefox: through the context's ignoreHTTPSErrors). Firefox ignores ICE candidates on the
@@ -1723,8 +1723,8 @@ try {
   })
   // Step 5 in SIP only (user agents of this process): the windows that come back, the dead ones, and the races a
   // browser cannot set up on purpose. 141 and 143 have windows over a WebSocket, as a browser's; 142 calls over UDP;
-  // ring group 220 is 143 and 144. Their browsers can be woken: rows of push_targets, as a Gateway of another tenant
-  // writes them, alive (that Gateway listens). Nothing pushes to them: only this test opens their windows.
+  // ring group 220 is 143 and 144. Their browsers can be woken: rows of push_targets of their organisation (TENANT), as its
+  // Gateway writes them, alive (that Gateway listens). Nothing pushes to them: only this test opens their windows.
   const wakeable = { members: ['141', '143', '144'], credentials: {} }
   /** A window of `user`, over a WebSocket (a browser's) or over UDP. */
   const windowOf = (user, { ws = false } = {}) => sipUa({ ...(ws ? { ws: SIP_WS } : { proxy: SIP_UDP }), domain: SIP_DOMAIN, user, password: wakeable.credentials[user] })
@@ -1781,7 +1781,7 @@ try {
         await store.upsertMapping({ tenantId: TENANT, userId, extension, displayName: `Fenêtre ${extension}` })
         wakeable.credentials[extension] = (await registry.forTenant(TENANT).getSession({ id: userId, tenantId: TENANT, displayName: `Fenêtre ${extension}`, extension }, { id: 'ua', type: 'browser', label: 'UA' })).credential
       }
-      await db.query("INSERT INTO push_targets (extension, tenant_id, holder, alive_until) SELECT e, 'e2e-ua', 'ua-' || e, now() + interval '1 hour' FROM unnest($1::text[]) AS e", [wakeable.members])
+      await db.query("INSERT INTO push_targets (extension, tenant_id, holder, alive_until) SELECT e, $2, 'ua-' || e, now() + interval '1 hour' FROM unnest($1::text[]) AS e", [wakeable.members, TENANT])
       caller = await windowOf('142')
       admin = await asPerson(alice)
     })
@@ -1885,11 +1885,11 @@ try {
     await step('no Gateway listens for 141 any more (its row of push_targets no longer alive): the call to its dead window is not held, unreachable at once (477)', async () => {
       try {
         uas.push(await deadWindow('141'))
-        await db.query("UPDATE push_targets SET alive_until = now() WHERE extension = '141'")
+        await db.query("UPDATE push_targets SET alive_until = now() WHERE tenant_id = $1 AND extension = '141'", [TENANT])
         const dialled = await caller.dial('141')
         expectEqual(await endsWithin(dialled, 3_000), '477 Send failed', 'the answer when nobody can wake 141')
       } finally {
-        await db.query("UPDATE push_targets SET alive_until = now() + interval '1 hour' WHERE extension = '141'")
+        await db.query("UPDATE push_targets SET alive_until = now() + interval '1 hour' WHERE tenant_id = $1 AND extension = '141'", [TENANT])
         await closeAll()
       }
     })
@@ -1953,9 +1953,9 @@ try {
         await closeAll()
         await admin('DELETE', '/admin/groups/225')
         await new SubscriberProvisioner({ pool: db, realm: SIP_DOMAIN }).ensureSchema()
-        await db.query("UPDATE push_targets SET alive_until = now() + interval '1 hour' WHERE tenant_id = 'e2e-ua'")
+        await db.query("UPDATE push_targets SET alive_until = now() + interval '1 hour' WHERE tenant_id = $1 AND holder LIKE 'ua-%'", [TENANT])
       }
-      expectEqual((await db.query("SELECT count(*)::int AS n FROM push_targets WHERE tenant_id = 'e2e-ua' AND alive_until > now()")).rows[0].n, 3, 'rows of 141, 143 and 144 alive again')
+      expectEqual((await db.query("SELECT count(*)::int AS n FROM push_targets WHERE tenant_id = $1 AND holder LIKE 'ua-%' AND alive_until > now()", [TENANT])).rows[0].n, 3, 'rows of 141, 143 and 144 alive again')
     })
     await step('ring group 230 of 12 members, full: 6 windows ring, 5 members are woken (the branch that waits for them takes the last place); 157 opens two windows: the second rings nobody, it would take the place of 161; 158 to 161 each ring: 603', async () => {
       const members = Array.from({ length: 12 }, (_, i) => String(151 + i))
@@ -1966,7 +1966,7 @@ try {
       }
       // 151 to 156 have a window; 157 to 161 a browser to wake; 162 neither.
       const woken = members.slice(6, 11)
-      await db.query("INSERT INTO push_targets (extension, tenant_id, holder, alive_until) SELECT e, 'e2e-ua', 'ua-' || e, now() + interval '1 hour' FROM unnest($1::text[]) AS e", [woken])
+      await db.query("INSERT INTO push_targets (extension, tenant_id, holder, alive_until) SELECT e, $2, 'ua-' || e, now() + interval '1 hour' FROM unnest($1::text[]) AS e", [woken, TENANT])
       expectEqual((await admin('POST', '/admin/groups', { number: '230', name: 'Complet', members })).statusCode, 201, 'creating group 230')
       try {
         for (const user of members.slice(0, 6)) {
@@ -2009,7 +2009,7 @@ try {
     await closeAll()
     await caller?.close()
     await admin?.('DELETE', '/admin/groups/220')
-    await db.query("DELETE FROM push_targets WHERE tenant_id = 'e2e-ua'")
+    await db.query("DELETE FROM push_targets WHERE tenant_id = $1 AND holder LIKE 'ua-%'", [TENANT])
     // Nobody holds them any more: the next synchronisation removes their accounts (step of the names).
     for (const extension of [...wakeable.members, '142']) await store.deleteMapping(TENANT, `ua-${extension}`)
   }
