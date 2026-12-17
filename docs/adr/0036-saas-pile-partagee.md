@@ -15,11 +15,18 @@ TwakePhone sera vendu en SaaS dans Twake Workplace, à plusieurs organisations. 
 
 ## À préciser
 
+Réglé le 2026-12-16 (journal `packages/provider-opensips/docs/decisions.md`) :
+
+- OpenSIPS : `use_domain 1` sur `auth_db` et `usrloc`. Pas de module `domain` : la table `sip_domains (domain, tenant_id)`, tenue par la passerelle, donne le tenant d'une requête (`route[tenant]`) ; un domaine inconnu est refusé.
+- Le tenant d'une requête est `$avp(tenant)` (lié à la transaction), gardé avec le dialogue ; un appel de l'opérateur prend celui du trunk qui l'a reçu.
+- Chaque requête SQL du script nomme le tenant (`subscriber` : le domaine) ; `tenant-isolation.spec.ts` échoue sur celle qui l'oublie.
+- Plusieurs tenants partagent une base OpenSIPS ; les CDR (`acc`, `missed_calls`) et les événements portent `tenant_id`.
+
 Propositions, pas encore décidées :
 
-- Modules OpenSIPS touchés : `use_domain` sur `auth_db` et `usrloc`, et le module `domain` pour relier un domaine au `tenant_id` (non vérifié dans la doc d'OpenSIPS 3.6).
 - Source du tenant d'une session : le jeton OIDC de LemonLDAP (attend les faits sur LemonLDAP). `DEFAULT_TENANT` resterait pour le mode dev et une installation à un seul client.
-- Trunks par organisation : la table `trunks` a déjà un `tenant_id` (`packages/provider-opensips/src/trunks.ts:82`), mais une base OpenSIPS ne sert qu'un tenant de trunks.
+- Trunks par organisation : chaque requête du script filtre déjà les trunks par tenant, mais une base OpenSIPS ne sert encore qu'un tenant de trunks (`TRUNK_OTHER_TENANT`).
+- Meet et Wazo par organisation : les appels d'une salle et les clics pour appeler restent ceux de l'organisation de `SIP_DOMAIN`.
 - Partage de la capacité : les plafonds par organisation ne bornent que les appels sortants (`route[outbound_limit]`, `opensips.cfg.tpl:1883`). Rien n'empêche encore une organisation de prendre toute la capacité de la pile en appels internes.
 
 ## Séquence
@@ -41,11 +48,11 @@ sequenceDiagram
   O->>W: INVITE vers le tenant acme
 ```
 
-Modèle cible. Aujourd'hui, `save` et `lookup` n'utilisent que le numéro (`docker/opensips/opensips.cfg.tpl:934` et `:3580`).
+`save` et `lookup` utilisent le poste et son domaine (`use_domain 1`).
 
 ## Code actuel, à aligner
 
-- OpenSIPS : `modparam("auth_db", "use_domain", 0)` (`opensips.cfg.tpl:133`) ; `usrloc` en `single-instance-no-db` (`:144`) ; les requêtes SQL du script filtrent par `username` sans tenant (par exemple `subscriber s WHERE s.username = $rU` à `:3385`).
+- OpenSIPS : aligné (voir « À préciser ») ; `usrloc` reste en `single-instance-no-db`.
 - Wazo : un seul tenant, `TWAKE_TENANT = os.environ.get('WAZO_TWAKEPHONE_TENANT','twakephone')` (`docker/wazo/bootstrap.py:25`).
 - Passerelle : `DEFAULT_TENANT` fixe le tenant de l'authentification (`apps/gateway/src/auth.ts:210`), de l'annuaire (`ldap-directory.ts:267`), du trunk OVH (`main.ts:186`) et des boîtes vocales (`main.ts:193`).
 

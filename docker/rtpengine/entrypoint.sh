@@ -15,6 +15,8 @@ set -eu
 : "${RTPENGINE_LOG_LEVEL:=5}"
 # Where detected RFC 4733 tones are reported (JSON over UDP), for the e2e; empty disables it.
 : "${RTPENGINE_DTMF_LOG:=}"
+# Prometheus exporter (HTTP, /metrics) on "host:port" or "port"; empty leaves the HTTP listener off.
+: "${RTPENGINE_METRICS_LISTEN:=}"
 : "${RTPENGINE_INTERFACE_INTERNAL:=}"
 : "${RTPENGINE_INTERFACE_EXTERNAL:=}"
 if [ -n "$RTPENGINE_INTERFACE_INTERNAL$RTPENGINE_INTERFACE_EXTERNAL" ]; then
@@ -28,4 +30,4 @@ else
 fi
 exec rtpengine --foreground --log-stderr --no-fallback --table=-1 \
   --listen-ng="$RTPENGINE_LISTEN" --listen-cli="$RTPENGINE_CLI" \
-  --port-min="$RTPENGINE_PORT_MIN" --port-max="$RTPENGINE_PORT_MAX" --log-level="$RTPENGINE_LOG_LEVEL" ${RTPENGINE_DTMF_LOG:+--dtmf-log-dest="$RTPENGINE_DTMF_LOG"} "$@"
+  --port-min="$RTPENGINE_PORT_MIN" --port-max="$RTPENGINE_PORT_MAX" --log-level="$RTPENGINE_LOG_LEVEL" ${RTPENGINE_DTMF_LOG:+--dtmf-log-dest="$RTPENGINE_DTMF_LOG"} ${RTPENGINE_METRICS_LISTEN:+--listen-http="$RTPENGINE_METRICS_LISTEN"} "$@"

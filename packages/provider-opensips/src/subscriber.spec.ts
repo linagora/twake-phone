@@ -44,8 +44,9 @@ describe('SubscriberProvisioner', () => {
     expect(queries).toHaveLength(2)
     expect(queries[0]!.text).toMatch(/INSERT INTO subscriber/)
     expect(queries[0]!.text).toMatch(/ON CONFLICT \(username, domain\)/)
-    // No holder given: NULL, an account the reconciliation never removes.
-    expect(queries[0]!.values).toEqual(['101', '', '4c72c8368eb8ec309fc6be33755cdccd', expect.any(String), expect.any(String), null])
+    // In the realm's domain when none is given (use_domain 1, ADR 0036). No holder given: NULL, an account the
+    // reconciliation never removes.
+    expect(queries[0]!.values).toEqual(['101', 'sip.example.test', '4c72c8368eb8ec309fc6be33755cdccd', expect.any(String), expect.any(String), null])
     expect(JSON.stringify(queries)).not.toContain('s3cret')
     await p.setSipSecret('102', 'x', 'bob')
     expect(queries[2]!.text).toMatch(/holder = EXCLUDED\.holder/)
@@ -133,15 +134,16 @@ if (process.env.TEST_DATABASE_URL) {
       await p.setSipSecret('101', 'first')
       await p.setSipSecret('101', 'second')
       await p.setSipSecret('102', 'other')
-      const { rows } = await pool.query("SELECT username, domain, password, ha1 FROM subscriber WHERE domain = '' ORDER BY username")
+      // One row per extension of the domain: the realm's, none given (ADR 0036).
+      const { rows } = await pool.query("SELECT username, domain, password, ha1 FROM subscriber WHERE username IN ('101', '102') ORDER BY username")
       expect(rows).toEqual([
-        { username: '101', domain: '', password: '', ha1: digestHashes('101', 'sip.example.test', 'second').ha1 },
-        { username: '102', domain: '', password: '', ha1: digestHashes('102', 'sip.example.test', 'other').ha1 }
+        { username: '101', domain: 'sip.example.test', password: '', ha1: digestHashes('101', 'sip.example.test', 'second').ha1 },
+        { username: '102', domain: 'sip.example.test', password: '', ha1: digestHashes('102', 'sip.example.test', 'other').ha1 }
       ])
       const version = await pool.query("SELECT table_version FROM version WHERE table_name = 'subscriber'")
       expect(version.rows[0]).toEqual({ table_version: SUBSCRIBER_TABLE_VERSION })
       await p.removeSipSecret('101')
-      expect((await pool.query("SELECT username FROM subscriber WHERE domain = ''")).rows).toEqual([{ username: '102' }])
+      expect((await pool.query("SELECT username FROM subscriber WHERE username IN ('101', '102')")).rows).toEqual([{ username: '102' }])
     })
 
     it('removes only the accounts it wrote whose holder no longer holds the extension, within a bound, never on an empty mapping', async () => {

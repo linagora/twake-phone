@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { SUBSCRIBER_SCHEMA, SUBSCRIBER_SQL, SubscriberProvisioner } from './subscriber.js'
@@ -52,8 +53,9 @@ describe('VoicemailBoxes', () => {
     expect(db.queries[2]!.text).toMatch(/FOR UPDATE$/)
     expect(db.queries[3]).toMatchObject({ values: ['A', ['102']] })
     expect(db.queries[4]).toMatchObject({ values: ['A', ['102'], ['102@ctx']] })
-    // Another tenant's row on the same extension stays theirs; a row already right is not written again.
-    expect(db.queries[4]!.text).toContain('WHERE voicemail_boxes.tenant_id = EXCLUDED.tenant_id AND voicemail_boxes.mailbox IS DISTINCT FROM EXCLUDED.mailbox')
+    // Keyed by tenant and extension (ADR 0036): another tenant's row stays theirs; a row already right is not written again.
+    expect(db.queries[4]!.text).toContain('ON CONFLICT (tenant_id, extension) DO UPDATE')
+    expect(db.queries[4]!.text).toContain('WHERE voicemail_boxes.mailbox IS DISTINCT FROM EXCLUDED.mailbox')
     expect(db.released()).toBe(1)
     // None: the tenant's rows go, nothing is inserted.
     const none = recorder()
@@ -100,8 +102,9 @@ if (process.env.TEST_DATABASE_URL) {
         { extension: '9102', mailbox: '9102@ctx-a' },
         { extension: '9103', mailbox: '9103@ctx-a' }
       ])
-      // B cannot take A's extension, nor remove it.
+      // B's 9102 is another extension (ADR 0036): B has its mailbox, and neither takes nor removes A's.
       await b.set([{ extension: '9102', mailbox: '9102@ctx-b' }])
+      expect(await b.list()).toEqual([{ extension: '9102', mailbox: '9102@ctx-b' }])
       await b.set([])
       expect(await a.list()).toEqual([
         { extension: '9102', mailbox: '9102@ctx-a' },
@@ -120,10 +123,17 @@ if (process.env.TEST_DATABASE_URL) {
       expect(await a.list()).toEqual([{ extension: '9106', mailbox: '9106@ctx-c' }])
       expect(await b.list()).toEqual([{ extension: '9105', mailbox: '9105@ctx-b' }])
       await a.set([{ extension: '9102', mailbox: '9102@ctx-c' }])
-      // route[rules_next]'s column, as it reads it.
-      const read = async (ext: string) => (await pool.query(`SELECT (SELECT v.mailbox FROM voicemail_boxes v WHERE v.extension = '${ext}' AND v.mailbox ~ '^[0-9]{1,40}@[A-Za-z0-9_-]{1,79}$') AS m`)).rows[0].m
+      // route[rules_next]'s column, as the template has it, for the extension dialled and the tenant of the call.
+      const tpl = readFileSync(new URL('../../../docker/opensips/opensips.cfg.tpl', import.meta.url), 'utf8')
+      const column = /\$var\(vm_col\) = ", (\(SELECT v\.mailbox FROM voicemail_boxes [^\n]*\))";/.exec(tpl)?.[1]
+      expect(column).toContain(`'" + $avp(tenant) + "'`)
+      const read = async (ext: string, tenantId = 'spec-A') =>
+        (await pool.query(`SELECT ${column!.replaceAll(`'" + $avp(tenant) + "'`, `'${tenantId}'`).replaceAll(`'" + $rU + "'`, `'${ext}'`)} AS m`)).rows[0].m
       expect(await read('9102')).toBe('9102@ctx-c')
       expect(await read('9103')).toBeNull()
+      // B's 9105 is B's mailbox only.
+      expect(await read('9105')).toBeNull()
+      expect(await read('9105', 'spec-B')).toBe('9105@ctx-b')
       // A row written by hand that OpenSIPS could not carry in a header is not read.
       await pool.query("INSERT INTO voicemail_boxes (extension, tenant_id, mailbox) VALUES ('9104', 'spec-A', '9104@a b')")
       expect(await read('9104')).toBeNull()

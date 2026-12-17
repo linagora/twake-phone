@@ -1,0 +1,448 @@
+import { readFileSync } from 'node:fs'
+import { describe, expect, it } from 'vitest'
+
+// ADR 0016 and second review 6b, n°1: an emergency call must not depend on the database; one placed while it is down
+// longer than a read's period still goes out, presenting the caller's own number as last read. ADR 0036 put the
+// organisation of every request (route[tenant], from `sip_domains`) in front of every call: what it does when the
+// database does not answer decides whether that guarantee still holds. These specs run the script's own routes (a
+// small interpreter of the part of OpenSIPS's language they use) against a database that answers or not.
+const TPL = readFileSync(new URL('../../../docker/opensips/opensips.cfg.tpl', import.meta.url), 'utf8')
+
+/** The body of a route of the template, as written (a route ends at the first `}` alone at the start of a line). */
+const routeBody = (head: string): string => {
+  const start = TPL.indexOf(`\n${head} {`)
+  if (start < 0) throw new Error(`${head} is not in opensips.cfg.tpl`)
+  const open = TPL.indexOf('{', start + head.length)
+  const end = TPL.indexOf('\n}', open)
+  return TPL.slice(open + 1, end)
+}
+
+// ---- A small interpreter of the OpenSIPS script language (the statements these routes use) ----
+
+type Value = string | number | null
+type Tok = { t: 'str' | 'num' | 'pv' | 'id' | 'op'; v: string }
+
+const tokenize = (src: string): Tok[] => {
+  const out: Tok[] = []
+  let i = 0
+  while (i < src.length) {
+    const c = src[i]!
+    if (/\s/.test(c)) { i++; continue }
+    if (c === '#') { while (i < src.length && src[i] !== '\n') i++; continue }
+    if (c === '"') {
+      let s = ''
+      i++
+      while (src[i] !== '"') {
+        // OpenSIPS reads \n, \r, \t, \\ and \"; any other backslash stays (the regular expressions' \+).
+        if (src[i] === '\\') {
+          const n = src[i + 1]!
+          s += n === 'n' ? '\n' : n === 'r' ? '\r' : n === 't' ? '\t' : n === '\\' || n === '"' ? n : `\\${n}`
+          i += 2
+        } else s += src[i++]
+      }
+      i++
+      out.push({ t: 'str', v: s })
+      continue
+    }
+    if (c === '$') {
+      // $(...) with its brackets and transformations, or $name(...), or $name.
+      let j = i + 1
+      if (src[j] === '(') {
+        let depth = 0
+        do {
+          if (src[j] === '(' || src[j] === '{' || src[j] === '[') depth++
+          else if (src[j] === ')' || src[j] === '}' || src[j] === ']') depth--
+          j++
+        } while (depth > 0)
+      } else {
+        while (/\w/.test(src[j]!)) j++
+        if (src[j] === '(') j = src.indexOf(')', j) + 1
+      }
+      out.push({ t: 'pv', v: src.slice(i, j) })
+      i = j
+      continue
+    }
+    const num = /^-?\d+/.exec(src.slice(i))
+    if (num && !(out.at(-1)?.t === 'pv' || out.at(-1)?.t === 'num' || out.at(-1)?.v === ')')) { out.push({ t: 'num', v: num[0] }); i += num[0].length; continue }
+    const id = /^[A-Za-z_]\w*/.exec(src.slice(i))
+    if (id) { out.push({ t: 'id', v: id[0] }); i += id[0].length; continue }
+    const op = /^(==|!=|=~|>=|<=|\|\||&&|[!<>=+\-(){};,])/.exec(src.slice(i))
+    if (!op) throw new Error(`cannot read the script at: ${src.slice(i, i + 40)}`)
+    out.push({ t: 'op', v: op[0] })
+    i += op[0].length
+  }
+  return out
+}
+
+type Node =
+  | { k: 'block'; body: Node[] }
+  | { k: 'if'; cond: Node; then: Node; else?: Node }
+  | { k: 'while'; cond: Node; body: Node }
+  | { k: 'return'; value?: Node }
+  | { k: 'exit' }
+  | { k: 'assign'; pv: string; value: Node }
+  | { k: 'call'; name: string; args: Node[] }
+  | { k: 'lit'; value: Value }
+  | { k: 'pv'; pv: string }
+  | { k: 'un'; op: string; arg: Node }
+  | { k: 'bin'; op: string; l: Node; r: Node }
+
+const parse = (toks: Tok[]): Node => {
+  let p = 0
+  const peek = () => toks[p]
+  const eat = (v?: string) => {
+    const t = toks[p++]
+    if (!t || (v !== undefined && t.v !== v)) throw new Error(`expected ${v} at token ${p}: ${t?.v}`)
+    return t
+  }
+  const statement = (): Node => {
+    const t = peek()!
+    if (t.v === '{') {
+      eat('{')
+      const body: Node[] = []
+      while (peek()!.v !== '}') body.push(statement())
+      eat('}')
+      return { k: 'block', body }
+    }
+    if (t.t === 'id' && t.v === 'if') {
+      eat(); eat('(')
+      const cond = expr()
+      eat(')')
+      const then = statement()
+      if (peek()?.v === 'else') { eat(); return { k: 'if', cond, then, else: statement() } }
+      return { k: 'if', cond, then }
+    }
+    if (t.t === 'id' && t.v === 'while') {
+      eat(); eat('(')
+      const cond = expr()
+      eat(')')
+      return { k: 'while', cond, body: statement() }
+    }
+    if (t.t === 'id' && t.v === 'return') {
+      eat()
+      let value: Node | undefined
+      if (peek()!.v === '(') { eat('('); value = expr(); eat(')') }
+      eat(';')
+      return value ? { k: 'return', value } : { k: 'return' }
+    }
+    if (t.t === 'id' && t.v === 'exit') { eat(); eat(';'); return { k: 'exit' } }
+    if (t.t === 'pv' && toks[p + 1]?.v === '=') {
+      eat(); eat('=')
+      const value = expr()
+      eat(';')
+      return { k: 'assign', pv: t.v, value }
+    }
+    const e = expr()
+    eat(';')
+    return e
+  }
+  const expr = (): Node => or()
+  const or = (): Node => { let l = and(); while (peek()?.v === '||') { eat(); l = { k: 'bin', op: '||', l, r: and() } } return l }
+  const and = (): Node => { let l = not(); while (peek()?.v === '&&') { eat(); l = { k: 'bin', op: '&&', l, r: not() } } return l }
+  const not = (): Node => (peek()?.v === '!' ? (eat(), { k: 'un', op: '!', arg: not() }) : cmp())
+  const cmp = (): Node => {
+    const l = add()
+    const op = peek()?.v
+    if (op && ['==', '!=', '=~', '>=', '<=', '>', '<'].includes(op)) { eat(); return { k: 'bin', op, l, r: add() } }
+    return l
+  }
+  const add = (): Node => { let l = primary(); while (peek()?.v === '+' || peek()?.v === '-') { const op = eat().v; l = { k: 'bin', op, l, r: primary() } } return l }
+  const primary = (): Node => {
+    const t = eat()
+    if (t.v === '(') { const e = expr(); eat(')'); return e }
+    if (t.t === 'str') return { k: 'lit', value: t.v }
+    if (t.t === 'num') return { k: 'lit', value: Number(t.v) }
+    if (t.t === 'pv') return { k: 'pv', pv: t.v }
+    if (t.t === 'id' && t.v === 'NULL') return { k: 'lit', value: null }
+    if (t.t === 'id' && peek()?.v === '(') {
+      eat('(')
+      const args: Node[] = []
+      while (peek()!.v !== ')') { args.push(expr()); if (peek()!.v === ',') eat(',') }
+      eat(')')
+      return { k: 'call', name: t.v, args }
+    }
+    throw new Error(`unexpected ${t.v}`)
+  }
+  const body: Node[] = []
+  while (p < toks.length) body.push(statement())
+  return { k: 'block', body }
+}
+
+/** What answers the script's queries: rows by column, `-2` (no row) or `-1` (the database does not answer). */
+type Db = (query: string) => Value[][] | -1
+interface World {
+  now: number
+  db: Db
+  cache: Map<string, { value: string; until: number }>
+  shv: Map<string, Value>
+}
+interface Request {
+  avp: Map<string, Value[]>
+  var: Map<string, Value>
+}
+
+const newWorld = (db: Db): World => {
+  const shv = new Map<string, Value>()
+  for (const m of TPL.matchAll(/modparam\("cfgutils", "shvset", "(\w+)=([is]):([^"$]*)"\)/g)) shv.set(m[1]!, m[2] === 'i' ? Number(m[3]) : m[3]!)
+  return { now: 0, db, cache: new Map(), shv }
+}
+const newRequest = (): Request => ({ avp: new Map(), var: new Map() })
+
+class Returned extends Error { constructor(readonly code: number) { super('return') } }
+class Exited extends Error {}
+
+const num = (v: Value) => (v === null || v === '' ? 0 : Number(v))
+
+const run = (world: World, req: Request, route: string, params: Value[] = []): number => {
+  let rc: number = 1
+  const pvRef = (pv: string) => {
+    const m = /^\$\(?(var|avp|shv|param)\(([^)]+)\)(?:\[([^\]]+)\])?((?:\{[^}]*\})*)\)?$/.exec(pv) ?? /^\$(rc)$/.exec(pv)
+    if (!m) throw new Error(`pseudo-variable not supported: ${pv}`)
+    return { type: m[1]!, name: m[2] ?? '', index: m[3], trans: [...(m[4] ?? '').matchAll(/\{([^}]*)\}/g)].map(t => t[1]!) }
+  }
+  const transform = (v: Value, t: string): Value => {
+    const [name, ...a] = t.split(',')
+    if (name === 's.select') { const parts = String(v ?? '').split(a[1] ?? ','); const i = Number(a[0]); return parts[i < 0 ? parts.length + i : i] ?? null }
+    if (name === 's.int') return Number.parseInt(String(v ?? '0'), 10) || 0
+    if (name === 's.tolower') return v === null ? null : String(v).toLowerCase()
+    if (name === 's.substr') { const s = String(v ?? ''); const len = Number(a[1]); return s.substr(Number(a[0]), len === 0 ? undefined : len) }
+    throw new Error(`transformation not supported: ${t}`)
+  }
+  const read = (pv: string): Value => {
+    const r = pvRef(pv)
+    let v: Value
+    if (r.type === 'rc') v = rc
+    else if (r.type === 'var') v = req.var.get(r.name) ?? null
+    else if (r.type === 'shv') v = world.shv.get(r.name) ?? null
+    else if (r.type === 'param') v = params[Number(r.name) - 1] ?? null
+    else {
+      const list = req.avp.get(r.name) ?? []
+      const i = r.index === undefined ? 0 : Number(r.index.startsWith('$') ? read(r.index) : r.index)
+      v = list[i] ?? null
+    }
+    return r.trans.reduce(transform, v)
+  }
+  const write = (pv: string, v: Value) => {
+    const r = pvRef(pv)
+    if (r.type === 'var') req.var.set(r.name, v)
+    else if (r.type === 'shv') world.shv.set(r.name, v)
+    else if (r.type === 'avp') {
+      if (r.index === '*') { if (v === null) req.avp.delete(r.name); else throw new Error('only NULL empties an AVP') }
+      else if (v === null) req.avp.get(r.name)?.shift()
+      else req.avp.set(r.name, [v, ...(req.avp.get(r.name) ?? [])])
+    } else throw new Error(`cannot write ${pv}`)
+  }
+  /** A function's string parameter: its pseudo-variables replaced, as OpenSIPS formats them. */
+  const format = (s: Value) =>
+    String(s ?? '').replace(/\$\((?:var|avp|shv)\([^)]+\)(?:\[[^\]]+\])?(?:\{[^}]*\})*\)|\$(?:var|avp|shv|param)\([^)]+\)/g, pv => String(read(pv) ?? '<null>'))
+  const outputs = (spec: string) => spec.split(';').map(s => s.trim())
+  const call = (name: string, args: Node[]): number => {
+    const str = (i: number) => format(evaluate(args[i]!))
+    switch (name) {
+      case 'xlog': return 1
+      case 'cache_fetch': {
+        const key = str(1)
+        const e = world.cache.get(key)
+        if (!e || (e.until && e.until <= world.now)) return -2
+        write((args[2] as { pv: string }).pv, e.value)
+        return 1
+      }
+      case 'cache_store': {
+        const ttl = Number(str(3))
+        world.cache.set(str(1), { value: str(2), until: ttl > 0 ? world.now + ttl : 0 })
+        return 1
+      }
+      case 'cache_remove': world.cache.delete(str(1)); return 1
+      case 'sql_query_one':
+      case 'sql_query': {
+        const rows = world.db(str(0))
+        if (rows === -1) return -1
+        if (!rows.length) return -2
+        const outs = outputs(String(evaluate(args[1]!)))
+        for (const row of name === 'sql_query_one' ? rows.slice(0, 1) : rows) outs.forEach((o, i) => write(o, row[i] ?? null))
+        return 1
+      }
+      default: throw new Error(`function not supported by this interpreter: ${name}`)
+    }
+  }
+  const evaluate = (n: Node): Value => {
+    switch (n.k) {
+      case 'lit': return n.value
+      case 'pv': return read(n.pv)
+      case 'call': rc = call(n.name, n.args); return rc
+      case 'un': return truthy(n.arg) ? 0 : 1
+      case 'bin': {
+        if (n.op === '||') return truthy(n.l) || truthy(n.r) ? 1 : 0
+        if (n.op === '&&') return truthy(n.l) && truthy(n.r) ? 1 : 0
+        const l = evaluate(n.l)
+        const r = evaluate(n.r)
+        if (n.op === '+') return typeof l === 'number' && typeof r === 'number' ? l + r : typeof l === 'number' && r === null ? l : `${l ?? ''}${r ?? ''}`
+        if (n.op === '-') return num(l) - num(r)
+        if (n.op === '=~') return l !== null && new RegExp(String(r)).test(String(l)) ? 1 : 0
+        if (n.op === '==' || n.op === '!=') {
+          const same = l === null || r === null ? l === r : typeof l === 'number' || typeof r === 'number' ? num(l) === num(r) : l === r
+          return (n.op === '==') === same ? 1 : 0
+        }
+        const [a, b] = [num(l), num(r)]
+        return (n.op === '>=' ? a >= b : n.op === '<=' ? a <= b : n.op === '>' ? a > b : a < b) ? 1 : 0
+      }
+      default: throw new Error(`not an expression: ${n.k}`)
+    }
+  }
+  const truthy = (n: Node): boolean => {
+    const v = evaluate(n)
+    return n.k === 'call' ? num(v) > 0 : v !== null && v !== 0 && v !== ''
+  }
+  const exec = (n: Node): void => {
+    switch (n.k) {
+      case 'block': n.body.forEach(exec); return
+      case 'if': if (truthy(n.cond)) exec(n.then); else if (n.else) exec(n.else); return
+      case 'while': { let guard = 0; while (truthy(n.cond)) { exec(n.body); if (++guard > 10000) throw new Error('loop') } return }
+      case 'return': throw new Returned(n.value ? num(evaluate(n.value)) : 1)
+      case 'exit': throw new Exited()
+      case 'assign': write(n.pv, evaluate(n.value)); return
+      default: evaluate(n)
+    }
+  }
+  try {
+    exec(parse(tokenize(routeBody(route))))
+    return 1
+  } catch (e) {
+    if (e instanceof Returned) return e.code
+    if (e instanceof Exited) return 0
+    throw e
+  }
+}
+
+// ---- The database: two organisations, then down ----
+
+const ORGS: Record<string, { tenant: string; domain: string }> = {
+  A: { tenant: 'spec-A', domain: 'a.example.test' },
+  B: { tenant: 'spec-B', domain: 'b.example.test' }
+}
+/** Answers the queries of route[tenant] (`sip_domains`) and of the default trunk's timer, column by column. */
+const database = (state: { up: boolean; domains: Record<string, string> }): Db => query => {
+  if (!state.up) return -1
+  const quoted = [...query.matchAll(/'([^']*)'/g)].map(m => m[1]!)
+  if (/FROM dispatcher d JOIN sip_domains/.test(query)) return [['spec-A', 'a.example.test']]
+  if (/sip_domains/.test(query)) {
+    const domain = quoted.find(q => q in state.domains)
+    return domain ? [[state.domains[domain]!, 1]] : []
+  }
+  if (/^SELECT setid, domain/.test(query)) return quoted.includes('spec-A') ? [[7, 'trunk.example.test', 'e164', 1, '', '', '', 0, '+33100000000']] : []
+  if (/FROM subscriber s CROSS JOIN LATERAL/.test(query)) return quoted.includes('spec-A') ? [['101', '+33100000101']] : []
+  if (/FROM emergency_sites/.test(query)) return []
+  throw new Error(`a query the spec's database does not know: ${query.slice(0, 120)}`)
+}
+const twoOrgs = () => ({ up: true, domains: { [ORGS.A!.domain]: ORGS.A!.tenant, [ORGS.B!.domain]: ORGS.B!.tenant } })
+
+const tenantOf = (world: World, domain: string) => {
+  const req = newRequest()
+  const code = run(world, req, 'route[tenant]', [domain])
+  return { code, tenant: req.avp.get('tenant')?.[0] ?? null, domain: req.avp.get('domain')?.[0] ?? null, req }
+}
+
+describe('the organisation of a request while the database is down (ADR 0036, second review 6b, n°1)', () => {
+  it('reads the organisation of a domain from sip_domains while the database answers', () => {
+    const world = newWorld(database(twoOrgs()))
+    expect(tenantOf(world, 'A.Example.Test')).toMatchObject({ code: 1, tenant: 'spec-A', domain: 'a.example.test' })
+    expect(tenantOf(world, 'b.example.test')).toMatchObject({ code: 1, tenant: 'spec-B', domain: 'b.example.test' })
+  })
+
+  it('keeps serving a domain it resolved before, for as long as the database stays down (a REGISTER refresh, a call)', () => {
+    const state = twoOrgs()
+    const world = newWorld(database(state))
+    expect(tenantOf(world, 'a.example.test').tenant).toBe('spec-A')
+    expect(tenantOf(world, 'b.example.test').tenant).toBe('spec-B')
+    state.up = false
+    for (const after of [31, 600, 6 * 3600]) {
+      world.now = after
+      expect(tenantOf(world, 'a.example.test'), `${after} s into the outage`).toMatchObject({ code: 1, tenant: 'spec-A', domain: 'a.example.test' })
+      expect(tenantOf(world, 'b.example.test'), `${after} s into the outage`).toMatchObject({ code: 1, tenant: 'spec-B', domain: 'b.example.test' })
+    }
+  })
+
+  it('still refuses a domain it has never resolved while the database is down', () => {
+    const state = twoOrgs()
+    const world = newWorld(database(state))
+    tenantOf(world, 'a.example.test')
+    state.up = false
+    world.now = 600
+    expect(tenantOf(world, 'b.example.test')).toMatchObject({ code: -1, tenant: null, domain: null })
+    expect(tenantOf(world, 'unknown.example.test')).toMatchObject({ code: -1, tenant: null, domain: null })
+  })
+
+  it('never serves from memory a domain the database said is no organisation\'s any more', () => {
+    const state = twoOrgs()
+    const world = newWorld(database(state))
+    expect(tenantOf(world, 'b.example.test').tenant).toBe('spec-B')
+    delete state.domains['b.example.test']
+    world.now = 31
+    expect(tenantOf(world, 'b.example.test').code).toBe(-1)
+    state.up = false
+    world.now = 62
+    expect(tenantOf(world, 'b.example.test')).toMatchObject({ code: -1, tenant: null })
+  })
+
+  it('takes the domain\'s new organisation once the database answers again', () => {
+    const state = twoOrgs()
+    const world = newWorld(database(state))
+    tenantOf(world, 'a.example.test')
+    state.up = false
+    world.now = 600
+    expect(tenantOf(world, 'a.example.test').tenant).toBe('spec-A')
+    state.up = true
+    state.domains['a.example.test'] = 'spec-C'
+    world.now = 1200
+    expect(tenantOf(world, 'a.example.test').tenant).toBe('spec-C')
+  })
+
+  it('places an emergency call ten minutes into an outage on the default trunk, presenting the caller\'s own direct number', () => {
+    const state = twoOrgs()
+    const world = newWorld(database(state))
+    // Before the outage: the timer read the default trunk and the direct numbers; 101 registered.
+    run(world, newRequest(), 'timer_route[default_trunk, 15]')
+    expect(world.shv.get('dt_setid')).toBe(7)
+    expect(tenantOf(world, 'a.example.test').tenant).toBe('spec-A')
+    state.up = false
+    for (let t = 15; t <= 600; t += 15) {
+      world.now = t
+      run(world, newRequest(), 'timer_route[default_trunk, 15]')
+    }
+    // The call from 101@a.example.test: its organisation, then the default trunk as last read.
+    const call = tenantOf(world, 'a.example.test')
+    expect(call.code, 'route[tenant] for the emergency call').toBe(1)
+    call.req.avp.set('caller', ['101'])
+    expect(run(world, call.req, 'route[default_trunk]')).toBe(1)
+    expect(call.req.avp.get('t_setid')?.[0]).toBe(7)
+    expect(call.req.avp.get('t_presented')?.[0]).toBe('+33100000101')
+  })
+
+  it('keeps the default trunk and each extension\'s direct number of its organisation through an outage (dn:<tenant>:<extension>)', () => {
+    const state = twoOrgs()
+    const world = newWorld(database(state))
+    run(world, newRequest(), 'timer_route[default_trunk, 15]')
+    state.up = false
+    for (let t = 15; t <= 600; t += 15) {
+      world.now = t
+      run(world, newRequest(), 'timer_route[default_trunk, 15]')
+    }
+    const req = newRequest()
+    req.avp.set('tenant', ['spec-A'])
+    req.avp.set('caller', ['101'])
+    expect(run(world, req, 'route[default_trunk]')).toBe(1)
+    expect(req.avp.get('t_presented')?.[0]).toBe('+33100000101')
+  })
+
+  it('never presents another organisation\'s direct number of the same extension on an emergency call', () => {
+    const state = twoOrgs()
+    const world = newWorld(database(state))
+    run(world, newRequest(), 'timer_route[default_trunk, 15]')
+    const req = newRequest()
+    req.avp.set('tenant', ['spec-B'])
+    req.avp.set('caller', ['101'])
+    // spec-B has no trunk of its own here: the default trunk is spec-A's, never lent to spec-B with spec-A's 101 number.
+    run(world, req, 'route[default_trunk]')
+    expect(req.avp.get('t_presented')?.[0] ?? null).not.toBe('+33100000101')
+  })
+})

@@ -23,6 +23,8 @@ export const fakeOpensips = async () => {
     /** What MI ds_list and reg_list answer (step 7): the servers of the trunks, their registrations. */
     dispatcher: { PARTITIONS: [{ name: 'default', SETS: [] as unknown[] }] },
     registrations: { Records: [] as unknown[] },
+    /** An MI error for reg_reload and reg_list: -32601 is a standby without uac_registrant (REGISTRANT_ENABLED=0). */
+    regError: undefined as { code: number; message: string } | undefined,
     unknownEvents: new Set<string>(),
     /** What MI shv_get answers (step 8: meet_on, meet_number); undefined: the method is unknown. */
     shv: undefined as { name: string; type: number; value: unknown }[] | undefined,
@@ -73,6 +75,7 @@ export const fakeOpensips = async () => {
       state.dialogContexts.delete(id)
       return reply({ result: 'OK' })
     }
+    if (state.regError && (req.method === 'reg_reload' || req.method === 'reg_list')) return reply({ error: state.regError })
     if (req.method === 'ds_list') return reply({ result: state.dispatcher })
     if (req.method === 'reg_list') return reply({ result: state.registrations })
     // As OpenSIPS 3.6 answers it: a list of lists of variables (shvAs 'VARs': the shape of other versions).

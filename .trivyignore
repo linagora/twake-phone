@@ -1,0 +1,3 @@
+# One CVE id per line, with the reason and the date to look again.
+# @fastify/static 9.3.0 comes with @fastify/swagger-ui; the fix is 10.1.1, a major the plugin does not accept yet. It only serves the Swagger UI assets, and /docs is off in production without API_DOCS=1. Look again 2027-01-15.
+CVE-2026-15074

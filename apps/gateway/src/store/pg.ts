@@ -3,7 +3,7 @@ import { readdir, readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import pg from 'pg'
 import { EMPTY_OUTBOUND, outboundVersion, staleOutbound } from '../outbound.js'
-import { ALERT_DEDUP_MS, RecordingUnderWay, alertKey, clampLimit, type RecordingRecord, type AlertQuery, type AlertRecord, type StoredAlert, type ConferenceDecision, type VisioPerson, type VisioRecord, type VisioStatus, type ConferenceRecord, type DidRecord, type SiteRecord, type OutboundHand, type OutboundRecord, type OutboundRules, type HistoryEntry, type HistoryNearQuery, type HistoryPage, type HistoryQuery, type OperatorCdrOutcome, type OperatorCdrRecord, type OperatorCdrStats, type MappingSource, type ErasedCallsKept, type ProviderRecord, type PushSaveResult, type PushSubscriptionRecord, type ReplicaStore, type TrunkRecord, type MappingChange, type UserMapping, type UserPresenceRecord, type VapidKeysRecord, type ClaimedDelivery, type WebhookAttemptResult, type WebhookClaimCaps, type WebhookClaimTime, allocateClaims, claimOrder, type WebhookDeliveryQuery, type WebhookLease, type WebhookSendQuota, type WebhookDeliveryRecord, type WebhookHealth, type WebhookQueueOptions, type WebhookStateChange, type WebhookStateEvent, type WebhookSubscriptionRecord, WEBHOOK_STATE_ROLE , type FencedLease, type NewTranscript, type TranscriptChange, type TranscriptLane, holderIn, holderOut, type TranscriptMatch, type TranscriptNotice, type TranscriptRecord, type CallFlowRecord } from './types.js'
+import { ALERT_DEDUP_MS, RecordingUnderWay, alertKey, clampLimit, type RecordingRecord, type AlertQuery, type AlertRecord, type StoredAlert, type ConferenceDecision, type VisioPerson, type VisioRecord, type VisioStatus, type ConferenceRecord, type DidRecord, type SiteRecord, type OutboundHand, type OutboundRecord, type OutboundRules, type HistoryEntry, type HistoryNearQuery, type HistoryPage, type HistoryQuery, type OperatorCdrOutcome, type OperatorCdrRecord, type OperatorCdrStats, type MappingSource, type ErasedCallsKept, type ProviderRecord, type IntegrationKind, type TenantIntegration, type PushSaveResult, type PushSubscriptionRecord, type ReplicaStore, type TrunkRecord, type MappingChange, type UserMapping, type UserPresenceRecord, type VapidKeysRecord, type ClaimedDelivery, type WebhookAttemptResult, type WebhookClaimCaps, type WebhookClaimTime, allocateClaims, claimOrder, type WebhookDeliveryQuery, type WebhookLease, type WebhookSendQuota, type WebhookDeliveryRecord, type WebhookHealth, type WebhookQueueOptions, type WebhookStateChange, type WebhookStateEvent, type WebhookSubscriptionRecord, WEBHOOK_STATE_ROLE , type FencedLease, type NewTranscript, type TranscriptChange, type TranscriptLane, holderIn, holderOut, type TranscriptMatch, type TranscriptNotice, type TranscriptRecord, type CallFlowRecord } from './types.js'
 import type { OperatorCdr, Recording, SupervisionLogEntry, WebhookEventType } from '@twake/telephony-types'
 
 const MIGRATIONS = fileURLToPath(new URL('../../migrations/', import.meta.url))
@@ -12,6 +12,8 @@ const MIGRATIONS = fileURLToPath(new URL('../../migrations/', import.meta.url))
 // is a claim the compiler cannot check: the storage contract (contract.ts), run against PostgreSQL, is what checks it.
 type Timestamp = Date | string
 type ProviderRow = { tenant_id: string; site: string; type: string; config: unknown }
+type IntegrationRow = { tenant_id: string; kind: IntegrationKind; type: string; config: unknown; secrets_enc: string }
+const integration = (r: IntegrationRow): TenantIntegration => ({ tenantId: r.tenant_id, kind: r.kind, type: r.type, config: r.config, secretsEnc: r.secrets_enc })
 type MappingRow = { tenant_id: string; user_id: string; extension: string; display_name: string | null; department: string | null; source: MappingSource; synced_at: Timestamp | null }
 type HistoryRow = { tenant_id: string; user_id: string; call_id: string; direction: HistoryEntry['direction']; remote_number: string; started_at: Timestamp; ended_at: Timestamp | null; duration_sec: number; state: HistoryEntry['state']; answered: boolean; conference: boolean; operator: string | null; operator_cdr: string | null; operator_only: boolean; operator_forwarded: boolean; voicemail: boolean }
 type OperatorCdrRow = { tenant_id: string; operator: string; id: string; line: string; direction: HistoryEntry['direction']; forwarded: boolean; calling: string | null; called: string | null; started_at: Timestamp; duration_sec: number; outcome: OperatorCdrRecord['outcome'] | null; call_id: string | null; user_id: string | null; invalid: string | null }
@@ -317,6 +319,29 @@ export class PgStore implements ReplicaStore {
        ON CONFLICT (tenant_id, site) DO UPDATE SET type = EXCLUDED.type, config = EXCLUDED.config`,
       [r.tenantId, r.site ?? 'default', r.type, JSON.stringify(r.config)]
     )
+  }
+
+  async getTenantIntegration(tenantId: string, kind: IntegrationKind) {
+    const { rows } = await this.pool.query<IntegrationRow>('SELECT tenant_id, kind, type, config, secrets_enc FROM tenant_integrations WHERE tenant_id = $1 AND kind = $2', [tenantId, kind])
+    return rows[0] && integration(rows[0])
+  }
+
+  async listTenantIntegrations(kind: IntegrationKind) {
+    const { rows } = await this.pool.query<IntegrationRow>('SELECT tenant_id, kind, type, config, secrets_enc FROM tenant_integrations WHERE kind = $1 ORDER BY tenant_id', [kind])
+    return rows.map(integration)
+  }
+
+  async upsertTenantIntegration(r: TenantIntegration) {
+    await this.pool.query(
+      `INSERT INTO tenant_integrations (tenant_id, kind, type, config, secrets_enc) VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (tenant_id, kind) DO UPDATE SET type = EXCLUDED.type, config = EXCLUDED.config, secrets_enc = EXCLUDED.secrets_enc`,
+      [r.tenantId, r.kind, r.type, JSON.stringify(r.config), r.secretsEnc]
+    )
+  }
+
+  async deleteTenantIntegration(tenantId: string, kind: IntegrationKind) {
+    const res = await this.pool.query('DELETE FROM tenant_integrations WHERE tenant_id = $1 AND kind = $2', [tenantId, kind])
+    return (res.rowCount ?? 0) > 0
   }
 
   private mapping(r: MappingRow | undefined): UserMapping | null {

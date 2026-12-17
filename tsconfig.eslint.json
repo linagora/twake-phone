@@ -7,7 +7,9 @@
     "declaration": false,
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "jsx": "react-jsx",
-    "types": ["node"]
+    "types": ["node"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler"
   },
   "include": [
     "packages/*/src/**/*.spec.ts",
@@ -15,6 +17,7 @@
     "packages/*/test/**/*.ts",
     "packages/phone-link/src/modules.d.ts",
     "apps/gateway/src/**/*.spec.ts",
+    "docker/**/*.spec.ts",
     "apps/gateway/src/store/contract.ts"
   ]
 }

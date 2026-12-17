@@ -72,11 +72,31 @@ export interface IceServer {
   credential?: string
 }
 
+/**
+ * Whether an event of OpenSIPS is the tenant's (ADR 0036): its `tenant_id` when it has one (our events, acc's CDRs), else
+ * the domain of its `aor` (the registrations) or the tenant after the `@` of its `user` (fraud_detection's, named
+ * `<extension>@<tenant>`). One that names no tenant at all (an OpenSIPS from before) is everyone's.
+ */
+export const eventOfTenant = (params: Record<string, unknown>, tenantId: string, domain: string): boolean => {
+  const tenant = params.tenant_id
+  if (typeof tenant === 'string' && tenant !== '') return tenant === tenantId
+  const aor = params.aor
+  if (typeof aor === 'string' && aor.includes('@')) return aor.slice(aor.lastIndexOf('@') + 1).toLowerCase() === domain.toLowerCase()
+  const user = params.user
+  if (typeof user === 'string' && user.includes('@')) return user.slice(user.lastIndexOf('@') + 1) === tenantId
+  return true
+}
+
 export interface OpensipsConfig {
   /** Public SIP-over-WebSocket URL browsers register to (wss:// in production, ws:// on a local test stack). */
   websocketUrl: string
   /** SIP domain of the accounts (`sip:101@<domain>`), which is also the digest realm. */
   domain: string
+  /**
+   * The tenant this provider serves, as OpenSIPS names it in its events (`tenant_id`, ADR 0036): one OpenSIPS serves
+   * several tenants, each provider hears only its own's (eventOfTenant). Absent: every event.
+   */
+  tenantId?: string
   iceServers?: IceServer[]
   /** The per-user SIP secret, generated and kept by the Gateway, provisioned in `subscriber`. */
   sipSecretFor(extension: string): Promise<string>
@@ -150,6 +170,9 @@ const EXTENSION = /^[0-9]{2,20}$/
 const TAG = /^[A-Za-z0-9._~!%*+-]{1,50}$/
 const NUMBER = /^\+?[0-9]{2,20}$/
 
+/** The MI's JSON-RPC answer for a command the running script does not have (its module is not loaded). */
+const isMethodNotFound = (err: unknown) => (err as { code?: unknown } | null)?.code === -32601
+
 const noExtension = () => Object.assign(new Error('No extension is assigned to this user'), { statusCode: 404 })
 
 const notYet = (what: string) => Object.assign(new Error(`${what} through the Gateway is not available yet; the softphone does it directly for now`), { statusCode: 501 })
@@ -201,7 +224,9 @@ export class OpensipsProvider implements TelephonyProvider, MediaProvider {
         ...(config.events.expireSec ? { expireSec: config.events.expireSec } : {}),
         ...(config.events.timeoutMs ? { timeoutMs: config.events.timeoutMs } : {}),
         events: SUBSCRIBED_EVENTS,
-        onEvent: (method, params) => this.tracker.handle(method, params),
+        onEvent: (method, params) => {
+          if (config.tenantId === undefined || eventOfTenant(params, config.tenantId, config.domain)) this.tracker.handle(method, params)
+        },
         onResync: () => this.resync(),
         onRenewed: () => this.tracker.sweep(),
         // The rows of push_targets live as long as this subscription, once the Gateway heard OpenSIPS since it was
@@ -240,7 +265,9 @@ export class OpensipsProvider implements TelephonyProvider, MediaProvider {
   private async resync() {
     if (!this.events) return
     const contacts = this.tracker.knownContacts()
-    this.tracker.seedRegistrations(parseUlDump(await this.events.call('ul_dump')), contacts)
+    const tenantId = this.config.tenantId
+    const registrations = parseUlDump(await this.events.call('ul_dump'))
+    this.tracker.seedRegistrations(tenantId === undefined ? registrations : registrations.filter(r => eventOfTenant({ aor: r.aor }, tenantId, this.config.domain)), contacts)
     const calls = this.tracker.knownCalls()
     this.tracker.seedDialogs(parseDlgList(await this.events.call('dlg_list')), calls)
   }
@@ -339,7 +366,8 @@ export class OpensipsProvider implements TelephonyProvider, MediaProvider {
     for (const extension of removed) {
       // Without the MI (no events, OpenSIPS down), the windows go when their registration ends: it can no longer be renewed.
       if (!this.events) break
-      await this.events.call('ul_rm', ['location', extension]).catch((err: unknown) =>
+      // An address of record is the extension at its domain (usrloc use_domain, ADR 0036).
+      await this.events.call('ul_rm', ['location', `${extension}@${this.config.domain}`]).catch((err: unknown) =>
         (this.config.logger ?? console).warn(`OpenSIPS: the windows of ${extension} not removed (${err instanceof Error ? err.message : String(err)}); they go when their registration ends`)
       )
     }
@@ -601,7 +629,9 @@ export class OpensipsProvider implements TelephonyProvider, MediaProvider {
     const failed: string[] = []
     for (const method of reloads) {
       try {
-        await this.events.call(method)
+        // A standby instance runs without uac_registrant (REGISTRANT_ENABLED=0): it has no reg_reload, and nothing to reload.
+        if (method === 'reg_reload') await this.events.call(method).catch(err => { if (!isMethodNotFound(err)) throw err })
+        else await this.events.call(method)
         this.pendingReloads.delete(method)
         if (method === 'dp_reload') this.dialplanLoaded = true
       } catch (err) {
@@ -624,7 +654,7 @@ export class OpensipsProvider implements TelephonyProvider, MediaProvider {
     if (!this.events) return undefined
     const sets = await this.config.trunks.sets()
     if (!sets.length) return []
-    const [ds, reg] = await Promise.all([this.events.call('ds_list'), sets.some(s => s.aor) ? this.events.call('reg_list') : Promise.resolve(undefined)])
+    const [ds, reg] = await Promise.all([this.events.call('ds_list'), sets.some(s => s.aor) ? this.events.call('reg_list').catch((err: unknown) => { if (!isMethodNotFound(err)) throw err }) : Promise.resolve(undefined)])
     return trunkStatusFrom(sets, ds, reg)
   }
 

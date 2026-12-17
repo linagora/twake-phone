@@ -41,7 +41,9 @@ describe('CallFlows', () => {
     expect(db.queries).toHaveLength(1)
     expect(db.queries[0]!.values).toEqual(['A', ['801', '800'], ['queue|g1|120', 'menu|1=e:102~2=q:g1:120|twake-menu']])
     expect(db.queries[0]!.text).toContain('DELETE FROM call_flows WHERE tenant_id = $1 AND NOT (number = ANY($2::text[]))')
-    expect(db.queries[0]!.text).toContain('WHERE call_flows.tenant_id = EXCLUDED.tenant_id')
+    // Keyed by tenant and number (ADR 0036): another tenant's 801 is another row; a route already right is not written again.
+    expect(db.queries[0]!.text).toContain('ON CONFLICT (tenant_id, number) DO UPDATE')
+    expect(db.queries[0]!.text).toContain('WHERE call_flows.route IS DISTINCT FROM EXCLUDED.route')
   })
 
   it('waits for the schema check of the provider before each query', async () => {
@@ -68,18 +70,18 @@ if (process.env.TEST_DATABASE_URL) {
     }
     beforeAll(ready)
 
-    it('keeps each tenant to its own flows, replaces a route, drops the others, and never takes the number of another tenant', async () => {
+    it('keeps each tenant to its own flows, the same number in each (ADR 0036), replaces a route, drops the others', async () => {
       const a = new CallFlows({ pool, ready, tenantId: 'spec-A' })
       const b = new CallFlows({ pool, ready, tenantId: 'spec-B' })
       await pool.query("DELETE FROM call_flows WHERE number IN ('9800', '9801', '9802')")
       expect(await a.set([{ number: '9800', route: 'menu|1=q:g1:90|twake-menu' }, { number: '9801', route: 'queue|g1|90' }, { number: 'x', route: 'queue|g1|90' }])).toEqual({ skipped: ['x'] })
-      await b.set([{ number: '9801', route: 'seq|stolen|10' }, { number: '9802', route: 'seq|g2|10' }])
+      await b.set([{ number: '9801', route: 'seq|g3|10' }, { number: '9802', route: 'seq|g2|10' }])
       expect(await a.list()).toEqual([{ number: '9800', route: 'menu|1=q:g1:90|twake-menu' }, { number: '9801', route: 'queue|g1|90' }])
-      expect(await b.list()).toEqual([{ number: '9802', route: 'seq|g2|10' }])
+      expect(await b.list()).toEqual([{ number: '9801', route: 'seq|g3|10' }, { number: '9802', route: 'seq|g2|10' }])
       // A route changed is written; one not in the list goes; the other tenant's stay theirs.
       await a.set([{ number: '9801', route: 'queue|g1|60' }])
       expect(await a.list()).toEqual([{ number: '9801', route: 'queue|g1|60' }])
-      expect(await b.list()).toEqual([{ number: '9802', route: 'seq|g2|10' }])
+      expect(await b.list()).toEqual([{ number: '9801', route: 'seq|g3|10' }, { number: '9802', route: 'seq|g2|10' }])
       await a.set([])
       await b.set([])
       expect(await a.list()).toEqual([])

@@ -270,7 +270,8 @@ describe('OpensipsProvider call rules', () => {
   it('removes the accounts no longer held, and their windows from OpenSIPS at once (MI ul_rm)', async () => {
     const sips = await fakeOpensips()
     cleanups.push(sips.close)
-    sips.state.dump.Domains[0]!.AORs.push({ AOR: '102', Contacts: [{ Contact: 'sip:b@y.invalid', Expires: 3000 }] }, { AOR: '103', Contacts: [{ Contact: 'sip:c@y.invalid', Expires: 3000 }] })
+    // With use_domain 1 (ADR 0036), OpenSIPS keeps each window under extension@domain.
+    sips.state.dump.Domains[0]!.AORs.push({ AOR: '102@sip.example.test', Contacts: [{ Contact: 'sip:b@y.invalid', Expires: 3000 }] }, { AOR: '103@sip.example.test', Contacts: [{ Contact: 'sip:c@y.invalid', Expires: 3000 }] })
     const given: { extension: string; userId: string }[][] = []
     const accounts = { reconcile: async (holders: { extension: string; userId: string }[]) => (given.push(holders), ['102']) }
     const warnings: string[] = []
@@ -279,8 +280,8 @@ describe('OpensipsProvider call rules', () => {
     await until('the subscription', () => p.getStatus() === 'CONNECTED')
     await p.syncExtensions([{ extension: '101', userId: 'alice', displayName: 'Alice' }, { extension: '103', userId: 'carol' }])
     expect(given).toEqual([[{ extension: '101', userId: 'alice' }, { extension: '103', userId: 'carol' }]])
-    expect(sips.requests.filter(r => r.method === 'ul_rm').map(r => r.params)).toEqual([['location', '102']])
-    expect(sips.state.dump.Domains[0]!.AORs.map(a => (a as { AOR: string }).AOR)).toEqual(['103'])
+    expect(sips.requests.filter(r => r.method === 'ul_rm').map(r => r.params)).toEqual([['location', '102@sip.example.test']])
+    expect(sips.state.dump.Domains[0]!.AORs.map(a => (a as { AOR: string }).AOR)).toEqual(['103@sip.example.test'])
     // OpenSIPS not answering: the account is gone all the same, said so; the windows go when their registration ends.
     sips.state.down = true
     await p.syncExtensions([{ extension: '101', userId: 'alice' }])

@@ -39,6 +39,13 @@ describe('serveApp', () => {
     expect((await (await get('/public.json')).json()).dev).toBe(true)
   })
 
+  it('answers /healthz with 200 ok as plain text, without the page or its templates', async () => {
+    const res = await get('/healthz')
+    expect(res.status).toBe(200)
+    expect(res.headers.get('content-type')).toMatch(/^text\/plain/)
+    expect(await res.text()).toBe('ok')
+  })
+
   it('falls back to the page for app routes, directories and files that are not there', async () => {
     for (const path of ['/directory/jdupont', '/static/', '/static', '/nowhere.png', '/..%2f..%2fetc%2fpasswd', '/%2e%2e/%2e%2e/etc/passwd', '/static/../../index.html']) {
       const res = await get(path)

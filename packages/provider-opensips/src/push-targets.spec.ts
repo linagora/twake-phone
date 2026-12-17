@@ -45,8 +45,9 @@ describe('PushTargets', () => {
     ])
     expect(db.queries[1]!.text).toContain('coalesce($4::timestamptz, now())')
     expect(db.queries[0]!.text).toMatch(/^DELETE FROM push_targets p WHERE p.tenant_id = \$1 AND NOT EXISTS/)
-    // Another tenant's row on the same extension stays theirs; a row already right is not written again.
-    expect(db.queries[1]!.text).toContain('WHERE push_targets.tenant_id = EXCLUDED.tenant_id AND push_targets.holder IS DISTINCT FROM EXCLUDED.holder')
+    // Keyed by tenant and extension (ADR 0036): another tenant's row stays theirs; a row already right is not written again.
+    expect(db.queries[1]!.text).toContain('ON CONFLICT (tenant_id, extension) DO UPDATE')
+    expect(db.queries[1]!.text).toContain('WHERE push_targets.holder IS DISTINCT FROM EXCLUDED.holder')
     // Nobody: the tenant's rows go, nothing is inserted.
     const none = recorder()
     await new PushTargets({ pool: none.pool }).set([])
@@ -110,21 +111,25 @@ if (process.env.TEST_DATABASE_URL) {
         { extension: '9102', userId: 'jean' },
         { extension: '9103', userId: 'bob' }
       ])
-      // B cannot take A's extension, nor remove it.
+      // B's 9102 is another extension (ADR 0036): B has its row, and neither takes nor removes A's.
       await b.set([{ extension: '9102', userId: 'mallory' }])
       expect(await a.list()).toEqual([
         { extension: '9102', userId: 'jean' },
         { extension: '9103', userId: 'bob' }
       ])
-      expect(await b.list()).toEqual([])
+      expect(await b.list()).toEqual([{ extension: '9102', userId: 'mallory' }])
       await b.set([])
-      // What OpenSIPS reads: one row per extension.
-      expect((await pool.query("SELECT 1 FROM push_targets WHERE extension = '9102'")).rowCount).toBe(1)
+      expect(await a.list()).toEqual([
+        { extension: '9102', userId: 'jean' },
+        { extension: '9103', userId: 'bob' }
+      ])
+      // What OpenSIPS reads: one row per tenant and extension.
+      expect((await pool.query("SELECT tenant_id FROM push_targets WHERE extension = '9102'")).rows).toEqual([{ tenant_id: 'spec-A' }])
       // Bob unsubscribed his last browser.
       await a.set([{ extension: '9102', userId: 'jean' }])
       expect(await a.list()).toEqual([{ extension: '9102', userId: 'jean' }])
       // Alive only while kept so, as OpenSIPS reads it (alive_until > now()); one person's row alone.
-      const alive = async () => (await pool.query("SELECT extension FROM push_targets WHERE extension LIKE '91%' AND alive_until > now() ORDER BY extension")).rows.map(r => r.extension)
+      const alive = async () => (await pool.query("SELECT extension FROM push_targets WHERE tenant_id = 'spec-A' AND extension LIKE '91%' AND alive_until > now() ORDER BY extension")).rows.map(r => r.extension)
       expect(await alive()).toEqual([])
       await a.keepAlive(60)
       expect(await alive()).toEqual(['9102'])
@@ -141,7 +146,7 @@ if (process.env.TEST_DATABASE_URL) {
       const a2 = new PushTargets({ pool, ready, tenantId: 'spec-A' })
       await a2.keepAlive(120)
       await a.keepAlive(60)
-      const lives = async () => (await pool.query("SELECT extension, alive_until > now() + interval '90 seconds' AS long FROM push_targets WHERE extension LIKE '91%' ORDER BY extension")).rows.map(r => `${r.extension} ${r.long}`)
+      const lives = async () => (await pool.query("SELECT extension, alive_until > now() + interval '90 seconds' AS long FROM push_targets WHERE tenant_id = 'spec-A' AND extension LIKE '91%' ORDER BY extension")).rows.map(r => `${r.extension} ${r.long}`)
       expect(await lives()).toEqual(['9102 true'])
       await a.release()
       expect(await alive()).toEqual(['9102'])

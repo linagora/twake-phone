@@ -37,7 +37,7 @@ describe('CallRules', () => {
     const db = recorder()
     const rules = new CallRules({ pool: db.pool, tenantId: 'A', holderOf })
     await rules.setForwarding('102', { always: '103', noAnswer: { target: '104', delaySec: 5 } }, 'bob')
-    expect(db.queries[0]!.text).toMatch(/^INSERT INTO call_rules .* ON CONFLICT \(extension\) DO UPDATE/)
+    expect(db.queries[0]!.text).toMatch(/^INSERT INTO call_rules .* ON CONFLICT \(tenant_id, extension\) DO UPDATE/)
     // Another holder's "do not disturb" is not kept with the extension.
     expect(db.queries[0]!.text).toContain('dnd = call_rules.dnd AND call_rules.holder = EXCLUDED.holder')
     expect(db.queries[0]!.values).toEqual(['102', 'A', 'bob', '103', 'carol', null, null, '104', 'dave', 5])

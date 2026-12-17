@@ -34,7 +34,8 @@ describe('WazoLines', () => {
     expect(db.queries).toHaveLength(1)
     expect(db.queries[0]!.values).toEqual(['A', ['102', '103']])
     expect(db.queries[0]!.text).toContain('DELETE FROM wazo_lines WHERE tenant_id = $1 AND NOT (extension = ANY($2::text[]))')
-    expect(db.queries[0]!.text).toContain('ON CONFLICT (extension) DO NOTHING')
+    // Keyed by tenant and extension (ADR 0036): another tenant's 102 is another line.
+    expect(db.queries[0]!.text).toContain('ON CONFLICT (tenant_id, extension) DO NOTHING')
   })
 
   it('waits for the schema check of the provider before each query', async () => {

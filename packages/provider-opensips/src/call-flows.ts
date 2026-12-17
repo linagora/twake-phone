@@ -9,10 +9,11 @@ import type { Queryable } from './subscriber.js'
 
 export const CALL_FLOWS_SCHEMA = `
 CREATE TABLE IF NOT EXISTS call_flows (
-    number VARCHAR(64) PRIMARY KEY NOT NULL,
-    tenant_id TEXT DEFAULT '' NOT NULL,
+    number VARCHAR(64) NOT NULL,
+    tenant_id TEXT NOT NULL,
     route TEXT NOT NULL,
-    updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    PRIMARY KEY (tenant_id, number)
 );
 `
 
@@ -29,7 +30,7 @@ export interface CallFlowsOptions {
   pool: Queryable
   /** Awaited before each query: the schema check of the provider (the table may not exist yet on a fresh database). */
   ready?: () => Promise<void>
-  /** The tenant whose flows these are (one per database for OpenSIPS: it does not read it). */
+  /** The tenant whose flows these are: OpenSIPS reads the flows of the tenant of the call (ADR 0036). */
   tenantId?: string
 }
 
@@ -56,8 +57,8 @@ export class CallFlows {
 
   /**
    * Exactly these flows for the tenant: the others go. One OpenSIPS would not read (a number that is not digits, a route
-   * with other characters than a route has) is left out (`skipped`), as is a number that is the account of an extension
-   * or the flow of another tenant. One statement, so OpenSIPS never reads half of it.
+   * with other characters than a route has) is left out (`skipped`). Another tenant's flow of the same number is another
+   * number (ADR 0036). One statement, so OpenSIPS never reads half of it.
    */
   async set(routes: CallFlowRoute[]): Promise<{ skipped: string[] }> {
     const ok = routes.filter(r => NUMBER.test(r.number) && ROUTE.test(r.route))
@@ -66,8 +67,8 @@ export class CallFlows {
     await this.query(
       `WITH gone AS (DELETE FROM call_flows WHERE tenant_id = $1 AND NOT (number = ANY($2::text[])))
        INSERT INTO call_flows (number, tenant_id, route) SELECT n, $1, r FROM unnest($2::text[], $3::text[]) AS w(n, r)
-       ON CONFLICT (number) DO UPDATE SET route = EXCLUDED.route, updated_at = now()
-       WHERE call_flows.tenant_id = EXCLUDED.tenant_id AND call_flows.route IS DISTINCT FROM EXCLUDED.route`,
+       ON CONFLICT (tenant_id, number) DO UPDATE SET route = EXCLUDED.route, updated_at = now()
+       WHERE call_flows.route IS DISTINCT FROM EXCLUDED.route`,
       [this.tenantId, [...wanted.keys()], [...wanted.values()]]
     )
     return { skipped }

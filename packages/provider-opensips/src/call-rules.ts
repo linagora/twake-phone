@@ -5,18 +5,19 @@ import type { Queryable } from './subscriber.js'
 // (forwards, "do not disturb"), opensips.cfg.tpl reads it at each INVITE (sqlops) and routes the call accordingly.
 
 /**
- * One row per extension. A forward target is an extension; `noanswer_delay` is in seconds of ringing; the "do not
+ * One row per extension of a tenant (ADR 0036: extension 101 of two organisations are two rows). A forward target is an extension; `noanswer_delay` is in seconds of ringing; the "do not
  * disturb" holds while `dnd` is set and `dnd_until` (absent: until told otherwise) is in the future, on the
  * database's clock: OpenSIPS compares it with `now()` itself, so it ends at its date even if the Gateway is down.
  * The rules are a person's, not an extension's: `holder` is who held the extension when they were written, each
- * `*_holder` who held the target, and `tenant_id` whose extensions these are. OpenSIPS reads none of them: the
- * Gateway drops a row, or a forward, as soon as that holder changes (`CallRules.reconcile`). A row from before those
- * columns (`tenant_id` empty: SubscriberProvisioner.ensureSchema adds them) is nobody's: the first reconcile drops it.
+ * `*_holder` who held the target, and `tenant_id` whose extensions these are: OpenSIPS reads the rows of the tenant
+ * of the call, the Gateway drops a row, or a forward, as soon as that holder changes (`CallRules.reconcile`). A row
+ * from before the holders (`tenant_id` empty: SubscriberProvisioner.ensureSchema adds them) is nobody's: the first
+ * reconcile drops it.
  */
 export const CALL_RULES_SCHEMA = `
 CREATE TABLE IF NOT EXISTS call_rules (
-    extension VARCHAR(64) PRIMARY KEY NOT NULL,
-    tenant_id TEXT DEFAULT '' NOT NULL,
+    extension VARCHAR(64) NOT NULL,
+    tenant_id TEXT NOT NULL,
     holder TEXT DEFAULT '' NOT NULL,
     forward_always VARCHAR(64),
     forward_always_holder TEXT,
@@ -28,7 +29,8 @@ CREATE TABLE IF NOT EXISTS call_rules (
     dnd BOOLEAN DEFAULT false NOT NULL,
     dnd_until TIMESTAMP WITH TIME ZONE,
     dnd_message VARCHAR(140) DEFAULT '' NOT NULL,
-    updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    PRIMARY KEY (tenant_id, extension)
 );
 `
 
@@ -119,7 +121,7 @@ export class CallRules {
     await this.query(
       `INSERT INTO call_rules (extension, tenant_id, holder, forward_always, forward_always_holder, forward_busy, forward_busy_holder, forward_noanswer, forward_noanswer_holder, noanswer_delay)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-       ON CONFLICT (extension) DO UPDATE SET tenant_id = EXCLUDED.tenant_id, holder = EXCLUDED.holder,
+       ON CONFLICT (tenant_id, extension) DO UPDATE SET holder = EXCLUDED.holder,
          forward_always = EXCLUDED.forward_always, forward_always_holder = EXCLUDED.forward_always_holder,
          forward_busy = EXCLUDED.forward_busy, forward_busy_holder = EXCLUDED.forward_busy_holder,
          forward_noanswer = EXCLUDED.forward_noanswer, forward_noanswer_holder = EXCLUDED.forward_noanswer_holder,
@@ -143,7 +145,7 @@ export class CallRules {
     if (dnd?.until !== undefined && Number.isNaN(Date.parse(dnd.until))) throw invalid('invalid end date')
     await this.query(
       `INSERT INTO call_rules (extension, tenant_id, holder, dnd, dnd_until, dnd_message) VALUES ($1, $2, $3, $4, $5, $6)
-       ON CONFLICT (extension) DO UPDATE SET tenant_id = EXCLUDED.tenant_id, holder = EXCLUDED.holder, dnd = EXCLUDED.dnd,
+       ON CONFLICT (tenant_id, extension) DO UPDATE SET holder = EXCLUDED.holder, dnd = EXCLUDED.dnd,
          dnd_until = EXCLUDED.dnd_until, dnd_message = EXCLUDED.dnd_message, updated_at = now(),
          -- Another holder's forwards are not inherited with the extension.
          ${FORWARDS.flatMap(c => [c, `${c}_holder`]).map(c => `${c} = CASE WHEN call_rules.holder = EXCLUDED.holder THEN call_rules.${c} END`).join(', ')}`,

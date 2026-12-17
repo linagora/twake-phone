@@ -31,6 +31,63 @@ export const digestHashes = (username: string, realm: string, secret: string) =>
 }
 
 /**
+ * Which organisation each SIP domain is (ADR 0036): OpenSIPS reads the tenant of a request from the domain it is for,
+ * and refuses a domain it does not find. Written by the Gateway from each tenant's stored provider configuration
+ * (`SubscriberProvisioner.claimDomain`); a domain is one tenant's only (the key).
+ */
+export const SIP_DOMAINS_SCHEMA = `
+CREATE TABLE IF NOT EXISTS sip_domains (
+    domain VARCHAR(253) PRIMARY KEY NOT NULL,
+    tenant_id TEXT NOT NULL,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL
+);
+`
+
+/**
+ * The tables keyed by (tenant, extension or number) since ADR 0036, and that key's column besides `tenant_id`. A
+ * database from before keys them by extension (or number) alone, `tenant_id` defaulting to '': TENANT_KEYS_SQL moves
+ * the primary key and drops the default, once (a table already keyed so is only read in the catalog). Each row keeps
+ * its tenant.
+ */
+export const TENANT_KEYED_TABLES = [
+  ['call_rules', 'extension'],
+  ['call_groups', 'number'],
+  ['display_names', 'extension'],
+  ['push_targets', 'extension'],
+  ['voicemail_boxes', 'extension'],
+  ['wazo_lines', 'extension'],
+  ['call_flows', 'number']
+] as const
+
+/** How many of TENANT_KEYED_TABLES ($1) exist without that key, or with the old default of `tenant_id`. */
+const TENANT_KEYS_MISSING = `SELECT count(*)::int AS n FROM unnest($1::text[]) AS t(tab) WHERE to_regclass(t.tab) IS NOT NULL AND (
+  NOT EXISTS (SELECT 1 FROM pg_constraint c JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY (c.conkey) WHERE c.conrelid = to_regclass(t.tab) AND c.contype = 'p' AND a.attname = 'tenant_id')
+  OR EXISTS (SELECT 1 FROM pg_attrdef d JOIN pg_attribute a ON a.attrelid = d.adrelid AND a.attnum = d.adnum WHERE d.adrelid = to_regclass(t.tab) AND a.attname = 'tenant_id'))`
+
+export const TENANT_KEYS_SQL = `DO $twake$
+DECLARE
+  k RECORD;
+  pk TEXT;
+BEGIN
+  FOR k IN SELECT * FROM (VALUES ${TENANT_KEYED_TABLES.map(([t, c]) => `('${t}', '${c}')`).join(', ')}) AS v(tab, col) LOOP
+    CONTINUE WHEN to_regclass(k.tab) IS NULL;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint c JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY (c.conkey) WHERE c.conrelid = to_regclass(k.tab) AND c.contype = 'p' AND a.attname = 'tenant_id') THEN
+      pk := NULL;
+      SELECT c.conname INTO pk FROM pg_constraint c WHERE c.conrelid = to_regclass(k.tab) AND c.contype = 'p';
+      IF pk IS NOT NULL THEN
+        EXECUTE format('ALTER TABLE %I DROP CONSTRAINT %I', k.tab, pk);
+      END IF;
+      EXECUTE format('ALTER TABLE %I ADD PRIMARY KEY (tenant_id, %I)', k.tab, k.col);
+    END IF;
+    IF EXISTS (SELECT 1 FROM pg_attrdef d JOIN pg_attribute a ON a.attrelid = d.adrelid AND a.attnum = d.adnum WHERE d.adrelid = to_regclass(k.tab) AND a.attname = 'tenant_id') THEN
+      EXECUTE format('ALTER TABLE %I ALTER COLUMN tenant_id DROP DEFAULT', k.tab);
+    END IF;
+  END LOOP;
+END
+$twake$;
+`
+
+/**
  * The schema OpenSIPS 3.6 ships for PostgreSQL (`subscriber` of auth_db; `acc` and `missed_calls` of acc, the
  * CDRs, with the caller, the extension the call reached and the one dialled as extra columns), plus the rows of the
  * `version` table it checks at startup, and our own tables, read by the script through sqlops (no version row,
@@ -79,7 +136,8 @@ CREATE TABLE IF NOT EXISTS acc (
     caller VARCHAR(64) DEFAULT '' NOT NULL,
     callee VARCHAR(64) DEFAULT '' NOT NULL,
     dialled VARCHAR(64) DEFAULT '' NOT NULL,
-    via VARCHAR(16) DEFAULT '' NOT NULL
+    via VARCHAR(16) DEFAULT '' NOT NULL,
+    tenant_id TEXT DEFAULT '' NOT NULL
 );
 CREATE INDEX IF NOT EXISTS acc_callid_idx ON acc (callid);
 CREATE TABLE IF NOT EXISTS missed_calls (
@@ -96,12 +154,13 @@ CREATE TABLE IF NOT EXISTS missed_calls (
     caller VARCHAR(64) DEFAULT '' NOT NULL,
     callee VARCHAR(64) DEFAULT '' NOT NULL,
     dialled VARCHAR(64) DEFAULT '' NOT NULL,
-    via VARCHAR(16) DEFAULT '' NOT NULL
+    via VARCHAR(16) DEFAULT '' NOT NULL,
+    tenant_id TEXT DEFAULT '' NOT NULL
 );
 CREATE INDEX IF NOT EXISTS missed_calls_callid_idx ON missed_calls (callid);
 INSERT INTO version (table_name, table_version) VALUES ('acc', ${ACC_TABLE_VERSION}), ('missed_calls', ${MISSED_CALLS_TABLE_VERSION})
   ON CONFLICT (table_name) DO NOTHING;
-${CALL_RULES_SCHEMA}${CALL_GROUPS_SCHEMA}${DISPLAY_NAMES_SCHEMA}${PUSH_TARGETS_SCHEMA}${TRUNK_SCHEMA}${VOICEMAIL_BOXES_SCHEMA}${WAZO_LINES_SCHEMA}${CALL_FLOWS_SCHEMA}`
+${SIP_DOMAINS_SCHEMA}${CALL_RULES_SCHEMA}${CALL_GROUPS_SCHEMA}${DISPLAY_NAMES_SCHEMA}${PUSH_TARGETS_SCHEMA}${TRUNK_SCHEMA}${VOICEMAIL_BOXES_SCHEMA}${WAZO_LINES_SCHEMA}${CALL_FLOWS_SCHEMA}`
 
 const ACC_EXTRA = "VARCHAR(64) DEFAULT '' NOT NULL"
 /**
@@ -109,8 +168,8 @@ const ACC_EXTRA = "VARCHAR(64) DEFAULT '' NOT NULL"
  * (the acc extras of opensips.cfg.tpl), those `call_rules` gained after its first version (the holders; an older
  * row gets an empty tenant, and the first reconcile drops it), the holder of a `subscriber` row (an older row has
  * none: it is never removed, until the session of its holder writes it again), the life of a `push_targets` row
- * (step 5 first wrote it without: an older row is not alive until the Gateway keeps it so), and the `via` of a CDR
- * (step 8: "meet" for a call a room placed).
+ * (step 5 first wrote it without: an older row is not alive until the Gateway keeps it so), the `via` of a CDR
+ * (step 8: "meet" for a call a room placed) and its `tenant_id` (ADR 0036: whose call it is; '' before).
  */
 export const EXTRA_COLUMNS = [
   ['subscriber', 'holder', 'TEXT'],
@@ -124,6 +183,8 @@ export const EXTRA_COLUMNS = [
   ['missed_calls', 'external', ACC_EXTRA],
   ['acc', 'via', "VARCHAR(16) DEFAULT '' NOT NULL"],
   ['missed_calls', 'via', "VARCHAR(16) DEFAULT '' NOT NULL"],
+  ['acc', 'tenant_id', "TEXT DEFAULT '' NOT NULL"],
+  ['missed_calls', 'tenant_id', "TEXT DEFAULT '' NOT NULL"],
   ['call_rules', 'tenant_id', "TEXT DEFAULT '' NOT NULL"],
   ['call_rules', 'holder', "TEXT DEFAULT '' NOT NULL"],
   ['call_rules', 'forward_always_holder', 'TEXT'],
@@ -138,7 +199,7 @@ const addColumn = ([table, column, definition]: (typeof EXTRA_COLUMNS)[number]) 
  * docker/opensips/subscriber.sql: the schema then the extra columns, plainly (it runs once, when the Compose stack
  * creates the database, as its owner).
  */
-export const SUBSCRIBER_SQL = `${SUBSCRIBER_SCHEMA.trimEnd()}\n${EXTRA_COLUMNS.map(addColumn).join('\n')}\n${ACC_EXTERNAL_SQL}`
+export const SUBSCRIBER_SQL = `${SUBSCRIBER_SCHEMA.trimEnd()}\n${EXTRA_COLUMNS.map(addColumn).join('\n')}\n${TENANT_KEYS_SQL}${ACC_EXTERNAL_SQL}`
 
 /** How long adding a missing column may wait for its lock (an acc table busy with CDR inserts) before giving up. */
 const ALTER_LOCK_TIMEOUT = '2s'
@@ -170,7 +231,7 @@ export interface SubscriberProvisionerOptions {
   pool?: Queryable
   /** Digest realm, the SIP domain the softphone registers with: the hashes depend on it. */
   realm: string
-  /** `domain` column value; empty unless auth_db runs with use_domain=1. */
+  /** `domain` column value: the SIP domain of the tenant's accounts (auth_db and usrloc run with use_domain 1, ADR 0036). The realm when absent. */
   domain?: string
   logger?: { warn(message: string): void }
   /** Bound of each query and of each connection of the pool it opens (not of a `pool` given). */
@@ -211,7 +272,7 @@ export class SubscriberProvisioner implements SecretProvisioner {
         })
     this.pool = opts.pool ?? this.owned!
     this.realm = opts.realm
-    this.domain = opts.domain ?? ''
+    this.domain = opts.domain ?? opts.realm
     this.log = opts.logger ?? console
     // An idle connection closed by Postgres is emitted on the pool: without a listener it ends the process. The pool reconnects on the next query.
     this.owned?.on('error', err => this.log.warn(`postgres closed an idle connection, the pool reconnects on the next query: ${err.message}`))
@@ -250,6 +311,15 @@ export class SubscriberProvisioner implements SecretProvisioner {
     } else if (!(await this.hasUsageTriggers())) {
       await this.inTransaction(ACC_EXTERNAL_SQL.replace(/^BEGIN;\n/, '').replace(/COMMIT;\n$/, '')).catch((err: unknown) => {
         this.problem = 'the triggers of acc that count what the calls to the public network use are missing: the minute and call caps count nothing'
+        this.log.warn(`OpenSIPS tables: ${this.problem} (${err instanceof Error ? err.message : String(err)})`)
+      })
+    }
+    // The keys of ADR 0036, on a database from before it: only where a table lacks them (an ALTER at each start would
+    // lock the tables), waiting as long as for a column.
+    const { rows: unkeyed } = (await this.pool.query(TENANT_KEYS_MISSING, [TENANT_KEYED_TABLES.map(([t]) => t)])) as { rows?: { n: number }[] }
+    if ((unkeyed?.[0]?.n ?? 0) > 0) {
+      await this.inTransaction(`SET LOCAL lock_timeout = '${ALTER_LOCK_TIMEOUT}';\n${TENANT_KEYS_SQL}`).catch((err: unknown) => {
+        this.problem ??= 'the tables of the extensions are not keyed by tenant (ADR 0036): a second organisation cannot have the same extensions'
         this.log.warn(`OpenSIPS tables: ${this.problem} (${err instanceof Error ? err.message : String(err)})`)
       })
     }
@@ -331,6 +401,26 @@ export class SubscriberProvisioner implements SecretProvisioner {
     )
   }
 
+  /**
+   * Makes this provisioner's domain the tenant's in `sip_domains`, what OpenSIPS reads the tenant of a request from: the
+   * other domains the tenant had go (its domain changed). Refused, nothing changed, when another tenant has the domain:
+   * it would take that tenant's accounts and calls.
+   */
+  async claimDomain(tenantId: string) {
+    // What opensips.cfg.tpl takes (route[tenant]): it refuses any other tenant, and reads the accounts in the
+    // lowercase domain its sip_domains gives.
+    if (!/^[A-Za-z0-9._:-]{1,128}$/.test(tenantId)) throw new Error(`tenant ${tenantId}: OpenSIPS takes letters, digits and . _ : - only (128 at most)`)
+    if (this.domain !== this.domain.toLowerCase()) throw new Error(`SIP domain ${this.domain}: write it in lowercase, as OpenSIPS reads its accounts`)
+    const domain = this.domain
+    const res = (await this.pool.query(
+      `INSERT INTO sip_domains (domain, tenant_id) VALUES ($1, $2)
+       ON CONFLICT (domain) DO UPDATE SET updated_at = now() WHERE sip_domains.tenant_id = EXCLUDED.tenant_id`,
+      [domain, tenantId]
+    )) as { rowCount?: number | null } | undefined
+    if (res?.rowCount === 0) throw new Error(`SIP domain ${domain} is another tenant's: not given to tenant ${tenantId}`)
+    await this.pool.query('DELETE FROM sip_domains WHERE tenant_id = $1 AND domain <> $2', [tenantId, domain])
+  }
+
   /** Forgets an extension: its registrations die at their next refresh. */
   async removeSipSecret(extension: string) {
     await this.pool.query('DELETE FROM subscriber WHERE username = $1 AND domain = $2', [extension, this.domain])
@@ -385,7 +475,7 @@ export class SubscriberProvisioner implements SecretProvisioner {
 
   /** The `call_groups` and `display_names` of the same database, on the same connections (see CallGroupsOptions). */
   callGroups(opts: Omit<CallGroupsOptions, 'pool'> = {}) {
-    return new CallGroups({ pool: this.pool, ...opts })
+    return new CallGroups({ pool: this.pool, domain: this.domain, ...opts })
   }
 
   /** The `push_targets` of the same database, on the same connections (see PushTargetsOptions). */
@@ -415,7 +505,7 @@ export class SubscriberProvisioner implements SecretProvisioner {
 
   /** The trunks and direct numbers of the same database, on the same connections (see TrunkTablesOptions). */
   trunkTables(opts: Omit<TrunkTablesOptions, 'pool'> = {}) {
-    return new TrunkTables({ pool: this.pool, ...opts })
+    return new TrunkTables({ pool: this.pool, domain: this.domain, ...opts })
   }
 
   /** The outbound policy of the same database (step 6b), on the same connections. */
