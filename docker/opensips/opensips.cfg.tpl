@@ -825,7 +825,15 @@ route {
 		# the windows are (route[rules_step], with no rule read), a browser is woken when there are none. Never a call that
 		# replaces another (Replaces), nor without an offer (a media session through rtpengine needs one), nor to an
 		# extension that is not one the SIP server could have.
-		if (is_present_hf("Replaces") || !($rU =~ "^[A-Za-z0-9._+-]{1,64}$")) {
+		# The contact mid_registrar gave Wazo is the address of record, its "@" escaped (usrloc use_domain, ADR 0036):
+		# 103%40<domain>, the organisation of the line. A plain extension (a contact Wazo kept from before) is SIP_DOMAIN's.
+		$var(wl_ext) = $rU;
+		$var(wl_dom) = "${SIP_DOMAIN}";
+		if ($rU =~ "^[A-Za-z0-9._+-]{1,64}%40[A-Za-z0-9.-]{1,253}$") {
+			$var(wl_ext) = $(rU{re.subst,/%40.*$//});
+			$var(wl_dom) = $(rU{re.subst,/^.*%40//});
+		}
+		if (is_present_hf("Replaces") || !($var(wl_ext) =~ "^[A-Za-z0-9._+-]{1,64}$")) {
 			xlog("L_NOTICE", "wazo: call $ci to $rU refused on the lines socket\n");
 			send_reply(403, "Forbidden");
 			exit;
@@ -852,15 +860,14 @@ route {
 		$avp(caller) = "anonymous";
 		if ($fU =~ "^[A-Za-z0-9._+-]{1,64}$")
 			$avp(caller) = $fU;
-		$avp(callee) = $rU;
-		$avp(dialled) = $rU;
-		# Wazo's lines are the stack's own organisation's (SIP_DOMAIN): one Wazo tenant still (ADR 0036, to come).
-		if (!route(tenant, "${SIP_DOMAIN}")) {
-			xlog("L_WARN", "wazo: call $ci to $rU refused, ${SIP_DOMAIN} is no organisation's domain (sip_domains)\n");
+		$avp(callee) = $var(wl_ext);
+		$avp(dialled) = $var(wl_ext);
+		if (!route(tenant, $var(wl_dom))) {
+			xlog("L_WARN", "wazo: call $ci to $rU refused, $var(wl_dom) is no organisation's domain (sip_domains)\n");
 			send_reply(404, "Domain Not Served");
 			exit;
 		}
-		$ru = "sip:" + $rU + "@" + $avp(domain);
+		$ru = "sip:" + $var(wl_ext) + "@" + $avp(domain);
 		# The organisation of the call, kept with its dialog (its requests later) and its CDR.
 		$dlg_val(tenant) = $avp(tenant);
 		$dlg_val(domain) = $avp(domain);
