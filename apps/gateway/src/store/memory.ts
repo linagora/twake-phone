@@ -1,5 +1,5 @@
 import type { OperatorCdr, Recording, SupervisionLogEntry } from '@twake/telephony-types'
-import { RecordingUnderWay, clampLimit, isDeclined, isMissed, type HistoryEntry, type HistoryNearQuery, type HistoryPage, type HistoryQuery, type OperatorCdrOutcome, type OperatorCdrRecord, type OperatorCdrStats, type ConferenceDecision, type VisioPerson, type VisioRecord, type VisioStatus, type ConferenceRecord, type AlertRecord, type AlertQuery, type DidRecord, type RecordingRecord, type SiteRecord, type OutboundHand, type OutboundRecord, type OutboundRules, ALERT_DEDUP_MS, alertKey, type ProviderRecord, type StoredAlert, type PushSaveResult, type PushSubscriptionRecord, type ReplicaStore, type TrunkRecord, type MappingChange, type UserMapping, type UserPresenceRecord, type VapidKeysRecord, type ClaimedDelivery, type ErasedCall, type ErasedCallsKept, type WebhookAttemptResult, type WebhookClaimCaps, type WebhookClaimTime, allocateClaims, type WebhookDeliveryQuery, type WebhookLease, type WebhookSendQuota, type WebhookDeliveryRecord, type WebhookQueueOptions, type WebhookStateChange, type WebhookStateEvent, type WebhookSubscriptionRecord, WEBHOOK_STATE_ROLE, type FencedLease, type NewTranscript, type TranscriptChange, type TranscriptLane, type TranscriptMatch, type TranscriptNotice, type TranscriptRecord, type CallFlowRecord } from './types.js'
+import { RecordingUnderWay, clampLimit, isDeclined, isMissed, type HistoryEntry, type HistoryNearQuery, type HistoryPage, type HistoryQuery, type OperatorCdrOutcome, type OperatorCdrRecord, type OperatorCdrStats, type ConferenceDecision, type VisioPerson, type VisioRecord, type VisioStatus, type ConferenceRecord, type AlertRecord, type AlertQuery, type DidRecord, type RecordingRecord, type SiteRecord, type OutboundHand, type OutboundRecord, type OutboundRules, ALERT_DEDUP_MS, alertKey, type ProviderRecord, type IntegrationKind, type TenantIntegration, type StoredAlert, type PushSaveResult, type PushSubscriptionRecord, type ReplicaStore, type TrunkRecord, type MappingChange, type UserMapping, type UserPresenceRecord, type VapidKeysRecord, type ClaimedDelivery, type ErasedCall, type ErasedCallsKept, type WebhookAttemptResult, type WebhookClaimCaps, type WebhookClaimTime, allocateClaims, type WebhookDeliveryQuery, type WebhookLease, type WebhookSendQuota, type WebhookDeliveryRecord, type WebhookQueueOptions, type WebhookStateChange, type WebhookStateEvent, type WebhookSubscriptionRecord, WEBHOOK_STATE_ROLE, type FencedLease, type NewTranscript, type TranscriptChange, type TranscriptLane, type TranscriptMatch, type TranscriptNotice, type TranscriptRecord, type CallFlowRecord } from './types.js'
 import type { WebhookEventType } from '@twake/telephony-types'
 import { randomBytes } from 'node:crypto'
 import { EMPTY_OUTBOUND, outboundVersion, staleOutbound } from '../outbound.js'
@@ -43,6 +43,7 @@ const nearOrder = (a: Pick<HistoryEntry, 'startedAt' | 'callId' | 'userId'>, b: 
 /** In-memory store for tests and single-process development. Same contract as PgStore. */
 export class MemoryStore implements ReplicaStore {
   private providers: ProviderRecord[] = []
+  private integrations = new Map<string, TenantIntegration>()
   private mappings = new Map<string, UserMapping>()
   private history = new Map<string, HistoryEntry>()
   private conferences = new Map<string, ConferenceRecord>()
@@ -94,6 +95,22 @@ export class MemoryStore implements ReplicaStore {
     const site = record.site ?? 'default'
     this.providers = this.providers.filter(p => !(p.tenantId === record.tenantId && (p.site ?? 'default') === site))
     this.providers.push({ ...record, site })
+  }
+
+  async getTenantIntegration(tenantId: string, kind: IntegrationKind) {
+    return this.integrations.get(`${tenantId}\u0000${kind}`)
+  }
+
+  async listTenantIntegrations(kind: IntegrationKind) {
+    return [...this.integrations.values()].filter(i => i.kind === kind)
+  }
+
+  async upsertTenantIntegration(record: TenantIntegration) {
+    this.integrations.set(`${record.tenantId}\u0000${record.kind}`, { ...record })
+  }
+
+  async deleteTenantIntegration(tenantId: string, kind: IntegrationKind) {
+    return this.integrations.delete(`${tenantId}\u0000${kind}`)
   }
 
   async getMappingByUser(tenantId: string, userId: string) {

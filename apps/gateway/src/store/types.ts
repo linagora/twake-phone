@@ -8,6 +8,17 @@ export interface ProviderRecord {
   config: unknown
 }
 
+export type IntegrationKind = 'operator' | 'voicemail'
+
+/** The operator (OVHcloud) or the voicemail server (Wazo) of one tenant: `config` is public, `secretsEnc` the encrypted keys. */
+export interface TenantIntegration {
+  tenantId: string
+  kind: IntegrationKind
+  type: string
+  config: unknown
+  secretsEnc: string
+}
+
 export type MappingSource = 'manual' | 'ldap'
 
 export interface UserMapping {
@@ -743,6 +754,11 @@ export interface MappingChange {
 export interface Store {
   listProviders(): Promise<ProviderRecord[]>
   upsertProvider(record: ProviderRecord): Promise<void>
+  getTenantIntegration(tenantId: string, kind: IntegrationKind): Promise<TenantIntegration | undefined>
+  listTenantIntegrations(kind: IntegrationKind): Promise<TenantIntegration[]>
+  upsertTenantIntegration(record: TenantIntegration): Promise<void>
+  /** Whether there was one to delete. */
+  deleteTenantIntegration(tenantId: string, kind: IntegrationKind): Promise<boolean>
 
   getMappingByUser(tenantId: string, userId: string): Promise<UserMapping | null>
   getMappingByExtension(tenantId: string, extension: string): Promise<UserMapping | null>

@@ -1,5 +1,4 @@
 import { LiveKitConferenceBridge, MeetApi } from '@twake/conference-livekit'
-import { ovhOperatorFromEnv } from '@twake/provider-ovh'
 import { buildApp } from './app.js'
 import { authenticatorFromEnv } from './auth.js'
 import { sweepDialIns, webhookKeyFromEnv } from './conference-sweep.js'
@@ -13,7 +12,8 @@ import { WebPush, parsePushServices, parseVapidSubject } from './push.js'
 import { ProviderRegistry } from './registry.js'
 import { PgStore } from './store/pg.js'
 import { trunkFromEnv, trunkRecord } from './trunks.js'
-import { absenceMsOf, holderRecordKeepMsOf, retentionDaysOf, voicemailMismatch, wazoFromEnv } from './voicemail.js'
+import { defaultIntegrations, seedIntegrationsFromEnv } from './tenant-integrations.js'
+import { absenceMsOf, holderRecordKeepMsOf, retentionDaysOf, voicemailMismatch } from './voicemail.js'
 import { matrixFromEnv, transcriptionFromEnv } from './voicemail-transcripts.js'
 import { recordingRetentionDaysOf, supervisionFromEnv } from './supervision.js'
 import { networkInterfaces } from 'node:os'
@@ -188,26 +188,25 @@ const webhookDeny = denyNetworks(env.WEBHOOK_DENY_NETWORKS, networkInterfaces())
 const webhookHttp = env.WEBHOOK_ALLOW_HTTP === '1'
 if (webhookHttp) console.warn('WARNING: WEBHOOK_ALLOW_HTTP=1: webhooks may be delivered in clear (http), for development only')
 if (!key) console.warn('WARNING: no webhooks without SECRETS_KEY (their secrets are kept encrypted with it)')
-// The operator of the trunks (step 10b, ADR 0021): OVHcloud for the organisation of the pilot (DEFAULT_TENANT), from
-// OVH_APPLICATION_KEY, OVH_APPLICATION_SECRET, OVH_CONSUMER_KEY and OVH_BILLING_ACCOUNT (all four, or none: no
-// operator), OVH_ENDPOINT (ovh-eu by default, ovh-ca or ovh-us, never a URL). The keys stay in the environment: never in
-// the database nor the log.
-const ovh = ovhOperatorFromEnv(env)
-if (ovh) console.info(`OVHcloud: the operator of the trunks of ${JSON.stringify(tenant)} (billing account ${env.OVH_BILLING_ACCOUNT})`)
-
-// The mailboxes (step 11a, ADR 0022): Wazo Platform for DEFAULT_TENANT, from WAZO_URL (or the URL of each of its
-// APIs), WAZO_USER and WAZO_PASSWORD, with SECRETS_KEY (voicemail.ts). Without it, a call nobody takes ends as before.
-// The messages are kept VOICEMAIL_RETENTION_DAYS (30 by default).
-const voicemail = wazoFromEnv(env, key)
+// The operator of the trunks (step 10b, ADR 0021: OVHcloud) and the mailboxes (step 11a, ADR 0022: Wazo Platform) are
+// configured per tenant (ADR 0036), by its administrators (/v1/admin/operator/config, /v1/admin/voicemail/config), the
+// keys kept encrypted with SECRETS_KEY. The environment only seeds DEFAULT_TENANT, when nothing is stored for it:
+// OVH_APPLICATION_KEY, OVH_APPLICATION_SECRET, OVH_CONSUMER_KEY and OVH_BILLING_ACCOUNT (all four, or none),
+// OVH_ENDPOINT (ovh-eu by default, ovh-ca or ovh-us, never a URL); WAZO_URL, WAZO_USER, WAZO_PASSWORD, WAZO_TENANT
+// (voicemail.ts). The tuning of the messages (VOICEMAIL_*) stays the platform's. Without a configuration, a call nobody
+// takes ends as before. The messages are kept VOICEMAIL_RETENTION_DAYS (30 by default).
+await seedIntegrationsFromEnv({ store, tenantId: tenant, env, key })
 const voicemailRetentionDays = retentionDaysOf(env)
-if (!voicemail) console.warn('WARNING: no mailboxes (WAZO_URL or the URLs of its APIs, WAZO_USER, WAZO_PASSWORD): a call nobody takes is not taken by a mailbox')
+// What the checks at the start know of the default tenant's mailboxes (its stored configuration is built at each request).
+const voicemail = (await store.getTenantIntegration(tenant, 'voicemail')) ? { ...(env.VOICEMAIL_MAX_SEC ? { maxMessageSec: Number(env.VOICEMAIL_MAX_SEC) } : {}) } : undefined
+if (!voicemail) console.warn('WARNING: no mailboxes for the default tenant (WAZO_URL, WAZO_USER, WAZO_PASSWORD, or /v1/admin/voicemail/config): a call nobody takes is not taken by a mailbox')
 // The transcription of the messages (step 11b, ADR 0023): LinTO STT at LINTO_URL; the bot's notices in Twake Chat:
 // MATRIX_HOMESERVER_URL and MATRIX_BOT_TOKEN (the bot's access token: the environment only), each person's Matrix id
 // from the directory (LDAP_ATTR_MATRIX) or MATRIX_USER_TEMPLATE (voicemail-transcripts.ts). Only with the mailboxes.
-const transcription = transcriptionFromEnv(env, !!voicemail)
-const notices = matrixFromEnv(env, !!voicemail)
+const transcription = transcriptionFromEnv(env, !!key)
+const notices = matrixFromEnv(env, !!key)
 if (transcription) console.info(`voicemail transcription: on, messages of ${transcription.maxSec} s at most, ${transcription.queueMax} waiting at most`)
-if (voicemail && !transcription) console.warn('WARNING: the messages are not transcribed (LINTO_URL)')
+if (key && !transcription) console.warn('WARNING: the messages are not transcribed (LINTO_URL)')
 if (notices && !env.LDAP_ATTR_MATRIX && !notices.userTemplate) console.warn("WARNING: the bot knows nobody's Matrix account: set LDAP_ATTR_MATRIX or MATRIX_USER_TEMPLATE")
 if (notices && !notices.appUrl) console.warn("WARNING: the bot's notices carry no link to TwakePhone: set APP_URL (or an https origin in CORS_ORIGINS)")
 // The recording and the supervision of the calls that have a channel at Wazo (step 11d, ADR 0029): the AMI of its
@@ -229,15 +228,14 @@ const app = await buildApp(registry, {
   ...(push ? { push } : {}),
   ...(key ? { secretsKey: key } : {}),
   webhooks: { policy: { allowHttp: webhookHttp, ...(webhookPorts ? { ports: webhookPorts } : {}) }, open: webhookOpen, deny: webhookDeny },
-  ...(ovh ? { operators: new Map([[tenant, ovh]]) } : {}),
+  integrations: defaultIntegrations(env, key),
   ...(conference ? { conference } : {}),
-  ...(voicemail ? { voicemail: (t: string) => (t === tenant ? voicemail : undefined), voicemailRetentionDays } : {}),
+  voicemailRetentionDays,
   ...(supervision ? { supervision: (t: string) => (t === tenant ? supervision : undefined), recordingRetentionDays } : {}),
   ...(transcription ? { transcription } : {}),
   ...(notices ? { notices: { ...notices, ...(contacts && env.LDAP_ATTR_MATRIX ? { matrixIdOf: (t: string, userId: string) => contacts.matrixIdOf(t, userId) } : {}) } } : {})
 })
 directorySync?.useLogger(app.log)
-app.addHook('onClose', async () => voicemail?.close())
 app.addHook('onClose', async () => bus.close())
 app.addHook('onClose', async () => supervision?.close())
 const syncEvery = parseInterval(env.LDAP_SYNC_INTERVAL, 3_600_000)

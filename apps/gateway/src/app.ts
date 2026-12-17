@@ -22,6 +22,7 @@ import { ENDED_TTL_SEC, MISSED_TTL_SEC, type PushMessage, type WebPush } from '.
 import type { ProviderRegistry } from './registry.js'
 import { securityHeadersFor, type SecurityOptions } from './security.js'
 import { Supervision, isSupervisor, supervisorPolicyFromEnv, type SupervisorPolicy } from './supervision.js'
+import { LiveIntegrations, publicIntegration, sealOperator, sealVoicemail, type Integrations, type OvhConfig, type WazoConfig } from './tenant-integrations.js'
 import { TrunkWatch } from './trunk-health.js'
 import { OPERATOR_KEPT_MS, OperatorRoundError, OperatorSync, askKey, erasedNumbersOf, type OperatorRemoval, type OperatorRestoreRefusal } from './operator.js'
 import { e164Of } from './e164.js'
@@ -269,6 +270,12 @@ export interface BuildOptions {
    * server sends the calls nobody takes. Absent (or undefined for the tenant): no mailboxes, the endpoints answer 501.
    */
   voicemail?: (tenantId: string) => VoicemailProvider | undefined
+  /**
+   * The operator and the voicemail server of each tenant, built from what the store keeps for it (ADR 0036; secrets
+   * decrypted with `secretsKey`), read at each request: administrators set them (/admin/operator/config,
+   * /admin/voicemail/config). `operators` and `voicemail` above, when given, win for their tenants.
+   */
+  integrations?: Integrations
   /**
    * What a supervisor can do with the calls that have a channel at Wazo (step 11d, ADR 0029): list them, record them,
    * join them, and keep the recordings. Absent (or undefined for the tenant): no supervision, the endpoints answer 501.
@@ -566,6 +573,26 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       }
     }
   })
+  // The operator and the voicemail server of each tenant (ADR 0036): kept in step with the store at each request of a
+  // tenant and at each round of the schedules, so what an administrator changes on one Gateway is served by all.
+  const integrationError = (what: string) => (tenantId: string, err: unknown) => app.log.error({ err, tenantId }, `${what} of the tenant not built from its stored configuration`)
+  const liveOperators = new LiveIntegrations<OperatorProvider, OvhConfig>({ store, kind: 'operator', key: options.secretsKey, build: options.integrations?.ovhFor, ...(options.operators ? { fixed: options.operators } : {}), onError: integrationError('operator') })
+  const liveVoicemail = new LiveIntegrations<VoicemailProvider, WazoConfig>({
+    store,
+    kind: 'voicemail',
+    key: options.secretsKey,
+    build: options.integrations?.wazoFor,
+    onBuilt: tenantId => {
+      if (started.has(tenantId)) hearVoicemail(tenantId)
+    },
+    onError: integrationError('voicemail server')
+  })
+  const refreshIntegrations = async (tenantId?: string) => {
+    await Promise.all([liveOperators.refresh(tenantId), liveVoicemail.refresh(tenantId)]).catch((err: unknown) => app.log.error({ err, tenantId }, 'integrations not read from the store'))
+  }
+  const voicemailOf = (tenantId: string): VoicemailProvider | undefined => options.voicemail?.(tenantId) ?? liveVoicemail.live.get(tenantId)
+  const voicemailEnabled = !!(options.voicemail || options.integrations?.wazoFor)
+  const operatorsOn = !!(options.operators?.size || options.integrations?.ovhFor)
   // The webhook hub (step 10a, ADR 0020): only with SECRETS_KEY, which keeps the subscriptions' secrets. It tells the
   // changes of state; a Gateway that hears the events of more tenants (their provider started here, its event stream
   // up) takes the lease from one that hears fewer. A tenant whose provider has not started here is not heard.
@@ -715,7 +742,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
     // mailbox goes at the next synchronisation, with its messages). The very mailbox of the event, as the voicemail
     // server has it now: another Gateway may have moved it.
     if (event.type === 'voicemail.created' || event.type === 'voicemail.updated' || event.type === 'voicemail.deleted') {
-      const vm = options.voicemail?.(tenantId)
+      const vm = voicemailOf(tenantId)
       const holder = await holderIdFor(tenantId, userId)
       if (!vm || !(await vm.owns({ extension, userId: holder, ...(mailbox !== undefined ? { mailbox } : {}) }))) return
       // A message of this holder gone (step 11b): its transcription goes and the bot's notice is withdrawn, by the
@@ -880,7 +907,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
     // aside, or holds it back with the others when too many people went at once (a directory come back half empty):
     // its row is what that guard counts them by. A row already at the new holder's own mailbox (someone back at the
     // extension they had) stays: nothing to withdraw. The holders unread: all of them, never a call to someone else's.
-    const vm = options.voicemail?.(tenantId)
+    const vm = voicemailOf(tenantId)
     const extensions = await (async () => {
       const holders = await Promise.all(changed.map(async e => [e, await store.getMappingByExtension(tenantId, e)] as const))
       const rows = vm?.mailboxIsOf ? await provider.listVoicemailBoxes?.().catch(() => undefined) : undefined
@@ -937,7 +964,8 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
   /** How long the voicemail server is given to answer the request of a renewal of the lease: a sixth of the lease. */
   const voicemailProbeMs = Math.max(20, Math.floor((options.voicemailLeaseMs ?? 45_000) / 6))
   const voicemailWeight = async (tenantId: string): Promise<VoicemailWeight> => {
-    const vm = options.voicemail?.(tenantId)
+    await refreshIntegrations(tenantId)
+    const vm = voicemailOf(tenantId)
     if (!vm) return undefined
     // A request to it now: a Gateway that does not write makes none of its own otherwise.
     const answers = vm.probe ? await within(vm.probe(), voicemailProbeMs, 'voicemail probe').then(() => true, () => false) : true
@@ -962,7 +990,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
   const transcripts = new VoicemailTranscripts(
     {
       store,
-      voicemail: tenantId => options.voicemail?.(tenantId),
+      voicemail: tenantId => voicemailOf(tenantId),
       ...(options.transcription ? { transcription: options.transcription } : {}),
       ...(options.notices ? { notices: { ...options.notices, matrixIdOf: options.notices.matrixIdOf ?? (async () => undefined) } } : {}),
       lease: tenantId => {
@@ -1006,7 +1034,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
   // Every Gateway tells its own screens of the transcriptions done, whichever Gateway did them: each watches the store,
   // so each tells the screens it holds only (publishHere), never through the bus shared by the replicas.
   const transcriptWatcher =
-    options.voicemail && options.transcription
+    voicemailEnabled && options.transcription
       ? new TranscriptWatcher({
           store,
           tenants: () => started.keys(),
@@ -1041,7 +1069,8 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
   }
   const voicemailAlertMs = options.voicemailAlertMs ?? 15 * 60_000
   const syncVoicemail = async (tenantId: string, provider: TelephonyProvider): Promise<void> => {
-    const vm = options.voicemail?.(tenantId)
+    await refreshIntegrations(tenantId)
+    const vm = voicemailOf(tenantId)
     // Without a voicemail server for the tenant, this Gateway leaves `voicemail_boxes` alone:
     // one that has one writes it. Without the lease, no round (the loop below asks it before each).
     if (!vm || !provider.setVoicemailBoxes) return
@@ -1323,16 +1352,18 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         await work()
       })
       .catch((err: unknown) => app.log.error({ err, job }, 'periodic job failed, again at the next round'))
-  const syncAllVoicemail = exclusive('voicemail-sync', () => Promise.all([...started].map(([tenantId, provider]) => syncVoicemail(tenantId, provider))))
+  const syncStartedVoicemail = exclusive('voicemail-sync', () => Promise.all([...started].map(([tenantId, provider]) => syncVoicemail(tenantId, provider))))
+  // What other Gateways removed goes first, on each Gateway (its own clients); the synchronisation then runs on one.
+  const syncAllVoicemail = () => void refreshIntegrations().then(syncStartedVoicemail)
   const voicemailSyncEvery = options.voicemailSyncMs ?? 5 * 60_000
-  const voicemailSyncTimer = options.voicemail && voicemailSyncEvery > 0 ? setInterval(syncAllVoicemail, voicemailSyncEvery) : undefined
+  const voicemailSyncTimer = voicemailEnabled && voicemailSyncEvery > 0 ? setInterval(syncAllVoicemail, voicemailSyncEvery) : undefined
   voicemailSyncTimer?.unref()
   // The changes of holders marked by any Gateway (withdrawVoicemail), looked at by the one that writes the mailboxes.
   const changeSeen = new Map<string, string | undefined>()
   const markOf = (mark: unknown) => (mark as { at?: string } | undefined)?.at
   const voicemailChangeEvery = options.voicemailChangeMs ?? 2_000
   const voicemailChangeTimer =
-    options.voicemail && voicemailChangeEvery > 0
+    voicemailEnabled && voicemailChangeEvery > 0
       ? setInterval(
           exclusive('voicemail-changes', async () => {
           for (const [tenantId, provider] of started) {
@@ -1359,7 +1390,8 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
   const purgeVoicemail = async (only?: string) => {
     const done = new Set<VoicemailProvider>()
     for (const tenantId of only ? [only] : [...started.keys()]) {
-      const vm = options.voicemail?.(tenantId)
+      await refreshIntegrations(tenantId)
+      const vm = voicemailOf(tenantId)
       if (!vm || !mayWriteVoicemail(tenantId)) continue
       // The transcriptions of the messages past it (step 11b), each tenant's, the bot's notices withdrawn.
       await transcripts.expire(tenantId, new Date(Date.now() - retentionMs)).catch((err: unknown) => app.log.error({ err, tenantId }, 'transcriptions past the retention period not erased, again at the next round'))
@@ -1373,12 +1405,12 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
     }
   }
   const purgeEvery = options.voicemailPurgeMs ?? 6 * 3_600_000
-  const purgeTimer = options.voicemail && retentionMs > 0 && purgeEvery > 0 ? setInterval(exclusive('voicemail-purge', () => purgeVoicemail()), purgeEvery) : undefined
+  const purgeTimer = voicemailEnabled && retentionMs > 0 && purgeEvery > 0 ? setInterval(exclusive('voicemail-purge', () => purgeVoicemail()), purgeEvery) : undefined
   purgeTimer?.unref()
   /** The events of each voicemail server, heard once whatever the providers of its tenant (re)made. */
   const heardVoicemail = new Set<VoicemailProvider>()
   const hearVoicemail = (tenantId: string) => {
-    const vm = options.voicemail?.(tenantId)
+    const vm = voicemailOf(tenantId)
     if (!vm || heardVoicemail.has(vm)) return
     heardVoicemail.add(vm)
     void (async () => {
@@ -1402,7 +1434,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
   }
   const started = new Map<string, TelephonyProvider>()
   // The leases of the mailboxes, taken and renewed from now on (with a voicemail server only: one without takes none).
-  if (options.voicemail) voicemailLeases.start()
+  if (voicemailEnabled) voicemailLeases.start()
   // The trunks and direct numbers the store keeps (step 6, ADR 0016): handed to the provider when it starts, in the
   // tenant's turn, retried until it holds (its database may be late). What it already has is not written again.
   const trunksFor = async (tenantId: string) => ({ trunks: providerTrunks(await store.listTrunks(tenantId), options.secretsKey), dids: (await store.listDids(tenantId)).map(publicDid), sites: (await store.listSites(tenantId)).map(publicSite) })
@@ -1612,7 +1644,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
     void syncVoicemail(tenantId, provider)
     hearVoicemail(tenantId)
     // Its lease of the mailboxes asked at once (it may have none to take: another Gateway writes them).
-    if (options.voicemail?.(tenantId)) void voicemailLeases.renew()
+    if (voicemailOf(tenantId)) void voicemailLeases.renew()
     void restoreTrunks(tenantId, provider)
     void restoreOutbound(tenantId, provider)
     void providerLeases?.renew()
@@ -1663,10 +1695,11 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
   }
   // The operator of the trunks (step 10b, ADR 0021): what is kept in step with it, by the Gateway that leads.
   const remoteKey = erasedRemoteKey(options.secretsKey)
-  const operatorSync = options.operators?.size
+  const operatorSync = operatorsOn
     ? new OperatorSync({
         store,
-        operators: options.operators,
+        operators: liveOperators.live,
+        refresh: () => liveOperators.refresh(),
         ...(hub ? { leading: () => hub.leading } : {}),
         ...(options.operatorSyncMs ? { everyMs: options.operatorSyncMs } : {}),
         ...(options.operatorSettleMs !== undefined ? { settleMs: options.operatorSettleMs } : {}),
@@ -1738,6 +1771,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
     await providerLeases?.stop()
     // A round of the mailboxes under way ends first, its write in the SIP server's database included: none after.
     await Promise.all([...syncingVoicemail.values()].map(s => s.ended))
+    await liveVoicemail.close()
     trunkWatch?.stop()
     // Its round under way ends first: the store is closed after (review 10b, n°25).
     await operatorSync?.stop()
@@ -1779,7 +1813,10 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
     log: app.log
   })
 
-  const resolve = async (identity: Identity): Promise<User> => dir.forUser(identity.tenantId, identity.userId, identity.displayName)
+  const resolve = async (identity: Identity): Promise<User> => {
+    await refreshIntegrations(identity.tenantId)
+    return dir.forUser(identity.tenantId, identity.userId, identity.displayName)
+  }
 
   app.register(
     async v1 => {
@@ -1856,9 +1893,9 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         const enabled = !!options.conference?.bridge(user.tenantId)
         // A mailbox (step 11a): with a voicemail server for the tenant, and a SIP server that sends calls to it.
         // Its shared variable says so when it can: a SIP server started without Wazo has none.
-        const voicemail = !!options.voicemail?.(user.tenantId) && !!provider.setVoicemailBoxes && !!user.extension && (await voicemailOn(user.tenantId, provider))
+        const voicemail = !!voicemailOf(user.tenantId) && !!provider.setVoicemailBoxes && !!user.extension && (await voicemailOn(user.tenantId, provider))
         // The call flows (step 11c-2): where Wazo runs them for the tenant, and the SIP server sends calls there.
-        const callFlows = !!options.voicemail?.(user.tenantId)?.flowsOn && !!provider.setCallFlowRoutes && (await voicemailOn(user.tenantId, provider))
+        const callFlows = !!voicemailOf(user.tenantId)?.flowsOn && !!provider.setCallFlowRoutes && (await voicemailOn(user.tenantId, provider))
         return { ...caps, conference: { dialIn: enabled, dialOut: enabled, ...(enabled && options.conference?.meet ? { visio: true } : {}) }, ...(voicemail ? { voicemail: true, ...(transcripts.transcribes ? { voicemailTranscription: true } : {}) } : {}), ...(supervising ? { supervision: true } : {}), ...(callFlows ? { callFlows: true } : {}) }
       })
 
@@ -2178,7 +2215,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       // whether it runs yet (`ready`). A flow's number is never an extension, a ring group's nor the access number of the
       // meeting rooms; a menu leads to an extension, a sequential group or a queue, which stays while a menu does.
       const flowsOn = (tenantId: string, provider: TelephonyProvider) => {
-        const vm = options.voicemail?.(tenantId)
+        const vm = voicemailOf(tenantId)
         if (!vm?.flowsOn || !vm.syncFlows || !provider.setCallFlowRoutes) throw Object.assign(new Error('Call flows are not available on this platform'), { statusCode: 501 })
       }
       const flowChanged = async (tenantId: string, provider: TelephonyProvider) => {
@@ -2445,6 +2482,26 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       const erasures = options.erasureLimiter ?? new RateLimiter(5, 3_600_000, Date.now, store, 'erasures')
       const erasureRate = (reply: FastifyReply) => reply.code(429).send({ statusCode: 429, code: 'ERASURE_RATE', error: 'Too Many Requests', message: 'Erased a moment ago: wait before asking again' })
       const operatorRate = (reply: FastifyReply) => reply.code(429).send({ statusCode: 429, code: 'OPERATOR_RATE', error: 'Too Many Requests', message: 'The operator was read a moment ago: wait a minute' })
+      // The operator and the voicemail server of the organisation (ADR 0036), set by its administrators: the keys are kept
+      // encrypted with SECRETS_KEY (501 without), never given back. 204 on removal, 404 when there was none.
+      for (const [kind, path, seal] of [['operator', '/admin/operator/config', sealOperator], ['voicemail', '/admin/voicemail/config', sealVoicemail]] as const) {
+        v1.get(path, async req => publicIntegration(await store.getTenantIntegration((await administrator(req)).tenantId, kind)))
+        v1.put(path, async req => {
+          const user = await administrator(req)
+          if (!options.secretsKey) throw Object.assign(new Error('SECRETS_KEY is not set: the keys cannot be kept encrypted'), { statusCode: 501 })
+          const row = seal(user.tenantId, req.body, options.secretsKey)
+          if (typeof row === 'string') throw Object.assign(new Error(row), { statusCode: 400 })
+          await store.upsertTenantIntegration(row)
+          await refreshIntegrations(user.tenantId)
+          return publicIntegration(row)
+        })
+        v1.delete(path, async (req, reply) => {
+          const user = await administrator(req)
+          if (!(await store.deleteTenantIntegration(user.tenantId, kind))) throw notFound(`${kind} configuration`)
+          await refreshIntegrations(user.tenantId)
+          return reply.code(204).send()
+        })
+      }
       v1.get('/admin/operator', async req => {
         const user = await administrator(req)
         const status = operatorSync?.serves(user.tenantId) ? await operatorSync.status(user.tenantId) : undefined
@@ -2571,7 +2628,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       // lists (409): theirs to erase.
       v1.post<{ Body: { userId?: unknown } }>('/admin/voicemail/erase', async (req, reply) => {
         const user = await administrator(req)
-        if (!options.voicemail?.(user.tenantId)) throw Object.assign(new Error('Voicemail is not available on this platform'), { statusCode: 501 })
+        if (!voicemailOf(user.tenantId)) throw Object.assign(new Error('Voicemail is not available on this platform'), { statusCode: 501 })
         const userId = req.body?.userId
         if (typeof userId !== 'string' || !userId || userId.length > 255 || CONTROL.test(userId) || /\s/.test(userId))
           return reply.code(400).send({ statusCode: 400, code: 'VOICEMAIL_ERASE_USER', error: 'Bad Request', message: 'Give the id of the person (userId)' })
@@ -2949,7 +3006,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         const user = await whoIs(req)
         // The history erased in any case; the request to the voicemail server (a round of it) alone bounded: past the
         // bound, `voicemailErasure: 'limited'` says it was not asked this time.
-        const vm = options.voicemail?.(user.tenantId)
+        const vm = voicemailOf(user.tenantId)
         forgetPresence(user.tenantId, user.id)
         await store.eraseWebhookSubject(user.tenantId, user.id)
         // The operator's records of their direct numbers lose their numbers, and those not reconciled yet never enter
@@ -2979,7 +3036,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       // a phone) comes as `voicemail.*` events.
       const mailboxOf = async (req: FastifyRequest) => {
         const { user, provider } = await who(req)
-        const vm = options.voicemail?.(user.tenantId)
+        const vm = voicemailOf(user.tenantId)
         if (!vm || !provider.setVoicemailBoxes) throw Object.assign(new Error('Voicemail is not available on this platform'), { statusCode: 501 })
         return { vm, tenantId: user.tenantId, owner: user.extension ? { extension: user.extension, userId: await holderIdFor(user.tenantId, user.id) } : undefined }
       }
