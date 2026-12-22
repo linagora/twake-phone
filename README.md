@@ -39,7 +39,9 @@
 | Administration | Trunks, numéros, routes, droits, plafonds, webhooks, sans console |
 | Intégration | Webhooks signés (HMAC), CDR rapprochés avec OVHcloud, historique unifié, TwakePhone dans Twake Workplace (intent CALL, widget sans pile SIP) |
 
-Pas encore : QoS (Homer, MOS), haute disponibilité, mobile, transcription des appels, SaaS multi-tenant (décidé, [ADR 0036](docs/adr/0036-saas-pile-partagee.md)).
+En partie : SaaS multi-tenant ([ADR 0036](docs/adr/0036-saas-pile-partagee.md) ; restent les trunks, Wazo et Meet par organisation) et haute disponibilité (OpenSIPS en actif/secours, [ADR 0037](docs/adr/0037-opensips-actif-secours.md), et plusieurs passerelles sur une base ; basculement réel non essayé).
+
+Pas encore : QoS (Homer, MOS), mobile, transcription des appels.
 
 ## Architecture
 
@@ -115,10 +117,10 @@ Le développement avance par étapes, chacune fermée par des tests verts et une
 | 10 | Webhooks signés et OVHcloud *(fin du MVP web)* | ✅ contre un faux OVH, à essayer contre le vrai |
 | 11 | Wazo : messagerie transcrite, SVI, files, enregistrement, supervision, click-to-call | ✅ |
 
-Décidé, pas encore dans le code :
+Décidé, pas encore ou en partie dans le code :
 
 - **Meet par sa propre téléphonie.** Meet tient le PIN et les règles de LiveKit SIP ; notre passerelle ne le fait plus ([ADR 0018](docs/adr/0018-meet-livekit-sip-derriere-opensips.md)).
-- **SaaS sur une pile partagée.** Un domaine SIP et un tenant Wazo par organisation ([ADR 0036](docs/adr/0036-saas-pile-partagee.md)).
+- **SaaS sur une pile partagée.** Un domaine SIP et un tenant Wazo par organisation ([ADR 0036](docs/adr/0036-saas-pile-partagee.md)). Fait : domaines SIP, postes, règles et historique par organisation, configurations OVHcloud et messagerie par organisation. Reste : trunks de plusieurs organisations dans une base, création des tenants Wazo, Meet et click-to-call par organisation.
 
 Ensuite : QoS, exploitation et haute disponibilité, pilote de 30 à 50 utilisateurs, mobile, transcription des appels.
 

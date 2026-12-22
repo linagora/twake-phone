@@ -1,6 +1,6 @@
 # ADR 0036 : SaaS multi-tenant sur une pile partagée, un domaine SIP par client
 
-Date : 2026-11-15. État : acceptée, code pas encore aligné. Remplacé par : aucun. Précise : ADR 0004, 0005, 0016. Décidée dans le fil de discussion du projet le 2026-11-15, après une consultation par messages directs le 2026-11-14 : trois personnes consultées, une réponse (contre une pile par client, sans avis sur Wazo).
+Date : 2026-11-15. Révisé : 2026-12-22. État : acceptée, code aligné en partie. Remplacé par : aucun. Précise : ADR 0004, 0005, 0016. Décidée dans le fil de discussion du projet le 2026-11-15, après une consultation par messages directs le 2026-11-14 : trois personnes consultées, une réponse (contre une pile par client, sans avis sur Wazo).
 
 ## Contexte
 
@@ -53,8 +53,8 @@ sequenceDiagram
 ## Code actuel, à aligner
 
 - OpenSIPS : aligné (voir « À préciser ») ; `usrloc` reste en `single-instance-no-db`.
-- Wazo : un seul tenant, `TWAKE_TENANT = os.environ.get('WAZO_TWAKEPHONE_TENANT','twakephone')` (`docker/wazo/bootstrap.py:25`).
-- Passerelle : `DEFAULT_TENANT` fixe le tenant de l'authentification (`apps/gateway/src/auth.ts:210`), de l'annuaire (`ldap-directory.ts:267`), du trunk OVH (`main.ts:186`) et des boîtes vocales (`main.ts:193`).
+- Wazo : la configuration de la messagerie est par tenant (`tenant_integrations`, en-tête `Wazo-Tenant`), mais le script d'installation ne crée qu'un tenant, `TWAKE_TENANT = os.environ.get('WAZO_TWAKEPHONE_TENANT','twakephone')` (`docker/wazo/bootstrap.py:25`).
+- Passerelle : alignée pour l'authentification (`MULTI_TENANT=1` refuse une identité sans organisation, `auth.ts:219`), OVHcloud et les boîtes vocales (configurés par tenant ; l'environnement n'amorce que `DEFAULT_TENANT`, `main.ts:195`). Reste l'annuaire : un seul LDAP, pour un seul tenant (`LDAP_TENANT`, sinon `DEFAULT_TENANT`, `ldap-directory.ts:267`).
 
 ## Compromis
 
