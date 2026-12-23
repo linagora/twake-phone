@@ -14,7 +14,7 @@ import { LiveKitError, PIN_DIGITS, maskNumber, splitParticipantId, verifyWebhook
 import { OUTBOUND_ALLOWED, REPLACES, classify, countryAllowed } from '@twake/provider-opensips'
 import type { DialedParticipant, MediaProvider, OperatorProvider, RoomCallGrantToken, SupervisionProvider, TelephonyProvider, VoicemailBox, VoicemailProvider, VoicemailSync } from '@twake/telephony-provider-sdk'
 import { EXTENSION_FORMAT, FRAUD_DEFAULTS, OUTBOUND_CAP_DEFAULTS, isReservedNumber, type CallDirection, type DidRange, type EmergencySite, type Endpoint, type ForwardingRules, type HistoryErasure, type Presence, type PresenceStatus, type RingGroup, type TelephonyEvent, type TrunkStatus, type User } from '@twake/telephony-types'
-import { adminPolicyFromEnv, isAdmin, type AdminPolicy } from './admin.js'
+import { adminPolicyFromEnv, isAdmin, isTrunkAdmin, platformOrganization, type AdminPolicy } from './admin.js'
 import { authenticatorFromEnv, TicketStore, type Authenticator, type Identity } from './auth.js'
 import { MAX_CONTACT_ID, MAX_FAVORITES, MAX_QUERY, MAX_SEARCH, RateLimiter, type ContactDirectory } from './contacts.js'
 import { CALL_ROOM, GATEWAY_ROOM } from './conference-sweep.js'
@@ -2177,6 +2177,18 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         if (!isAdmin(identity, admin)) throw Object.assign(new Error('Administrators only'), { statusCode: 403 })
         return resolve(identity)
       }
+      // The trunks and direct numbers of an organisation: also its own owner and administrators, and the platform's
+      // service for the organisation it names. Neither is an administrator anywhere else (calls listened to, recordings).
+      const trunkAdministrator = async (req: FastifyRequest): Promise<{ tenantId: string }> => {
+        const organization = platformOrganization(req, admin)
+        if (organization) {
+          await refreshIntegrations(organization)
+          return { tenantId: organization }
+        }
+        const identity = await auth.authenticate(req)
+        if (!isTrunkAdmin(identity, admin)) throw Object.assign(new Error('Administrators only'), { statusCode: 403 })
+        return resolve(identity)
+      }
       v1.get('/admin/directory', async req => {
         const user = await administrator(req)
         const directory = directoryFor(user)
@@ -2366,21 +2378,21 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         throw Object.assign(new Error(`${field}: ${target} is no extension nor ring group of this platform`), { statusCode: 400, code })
       }
       v1.get('/admin/trunks', async req => {
-        const user = await administrator(req)
+        const user = await trunkAdministrator(req)
         trunksOf(registry.forTenant(user.tenantId))
         return { items: (await store.listTrunks(user.tenantId)).map(publicTrunk) }
       })
       // How each trunk is doing now (step 7): its registration and servers, as the SIP server says. `available`: false
       // when the provider cannot say (no control channel) or did not answer (logged): the screen says it does not know.
       v1.get('/admin/trunks/status', async req => {
-        const user = await administrator(req)
+        const user = await trunkAdministrator(req)
         const provider = registry.forTenant(user.tenantId)
         trunksOf(provider)
         if (!provider.getTrunkStatus) return { available: false, items: [] }
         return trunkStatusOf(user.tenantId, provider)
       })
       v1.put<{ Params: { id: string } }>('/admin/trunks/:id', async (req, reply) => {
-        const user = await administrator(req)
+        const user = await trunkAdministrator(req)
         const apply = trunksOf(registry.forTenant(user.tenantId))
         const id = req.params.id
         if (!TRUNK_ID.test(id)) throw Object.assign(new Error('id: lower case letters, digits and dashes, 32 at most'), { statusCode: 400, code: 'TRUNK_INVALID' })
@@ -2460,7 +2472,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
           return (await operatorSync!.removals(tenantId)).filter(r => lines.includes(r.line))
         })
       v1.delete<{ Params: { id: string } }>('/admin/trunks/:id', async (req, reply) => {
-        const user = await administrator(req)
+        const user = await trunkAdministrator(req)
         const apply = trunksOf(registry.forTenant(user.tenantId))
         const gone = await inTurn(user.tenantId, async () => {
           const records = await store.listTrunks(user.tenantId)
@@ -2495,7 +2507,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       // whether the trunk asked one still or not (second review n°8: one left there). 200 once the operator has it;
       // 202 with what is owed still, done at the next rounds (n°1).
       v1.delete<{ Params: { id: string } }>('/admin/trunks/:id/operator/fallback', async (req, reply) => {
-        const user = await administrator(req)
+        const user = await trunkAdministrator(req)
         const apply = trunksOf(registry.forTenant(user.tenantId))
         if (!operatorSync?.serves(user.tenantId)) throw Object.assign(new Error('No operator is configured for this organisation'), { statusCode: 409, code: 'OPERATOR_NONE' })
         const record = await inTurn(user.tenantId, async () => {
@@ -2690,12 +2702,12 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         return reply.code(202).send({ erasure: 'asked', applied: 'at the next synchronisation of the mailboxes', ...(left ? { chatNotices: 'not-withdrawn' } : {}) })
       })
       v1.get('/admin/dids', async req => {
-        const user = await administrator(req)
+        const user = await trunkAdministrator(req)
         trunksOf(registry.forTenant(user.tenantId))
         return { items: (await store.listDids(user.tenantId)).map(publicDid) }
       })
       v1.put<{ Params: { id: string } }>('/admin/dids/:id', async (req, reply) => {
-        const user = await administrator(req)
+        const user = await trunkAdministrator(req)
         const provider = registry.forTenant(user.tenantId)
         const apply = trunksOf(provider)
         const { did, created } = await inTurn(user.tenantId, async () => {
@@ -2716,7 +2728,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         return reply.code(created ? 201 : 200).send(did)
       })
       v1.delete<{ Params: { id: string } }>('/admin/dids/:id', async (req, reply) => {
-        const user = await administrator(req)
+        const user = await trunkAdministrator(req)
         const apply = trunksOf(registry.forTenant(user.tenantId))
         await inTurn(user.tenantId, async () => {
           const dids = (await store.listDids(user.tenantId)).map(publicDid)

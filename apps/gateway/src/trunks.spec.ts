@@ -264,6 +264,8 @@ describe('trunkFromEnv', () => {
   })
 })
 
+const PLATFORM_TOKEN = 'the-token-of-the-platform-service-of-the-tests'
+
 describe('trunk routes', () => {
   const setup = async (opts: { withTrunks?: boolean; key?: Buffer | null; store?: MemoryStore; refuse?: boolean; holds?: (extension: string, userId: string) => boolean; status?: () => Promise<unknown>; statusCacheMs?: number; logged?: unknown[][]; trunkAddresses?: BuildOptions['trunkAddresses'] } = {}) => {
     process.env.AUTH_MODE = 'dev'
@@ -304,7 +306,7 @@ describe('trunk routes', () => {
       bus: new EventBus(),
       directory: new StoreDirectory(store),
       tickets: new TicketStore(),
-      admin: { adminRole: 'twakephone-admin', adminUsers: new Set() },
+      admin: { adminRole: 'twakephone-admin', adminUsers: new Set(), orgAdminRoles: new Set(['owner', 'admin']), platformToken: PLATFORM_TOKEN },
       ...(key ? { secretsKey: key } : {}),
       ...(opts.trunkAddresses ? { trunkAddresses: opts.trunkAddresses } : {}),
       ...(opts.statusCacheMs !== undefined ? { trunkStatusCacheMs: opts.statusCacheMs } : {})
@@ -323,6 +325,43 @@ describe('trunk routes', () => {
     const as = (user: string, roles?: string, tenant = 'A') => ({ 'x-dev-user': user, 'x-dev-tenant': tenant, ...(roles ? { 'x-dev-roles': roles } : {}) })
     return { app, as, admin: as('root', 'twakephone-admin'), handed, handedSites, store, key, control }
   }
+
+  it('lets the owner and the administrators of an organisation write its trunks and numbers, not its members, and nothing else of the administration', async () => {
+    const { app, as, store } = await setup()
+    const role = (orgRole: string, tenant = 'A') => ({ ...as('olivia', undefined, tenant), 'x-dev-org-role': orgRole })
+    expect((await app.inject({ method: 'PUT', url: '/api/v1/admin/trunks/operator', headers: role('owner'), payload: trunk })).statusCode).toBe(201)
+    expect((await app.inject({ method: 'PUT', url: '/api/v1/admin/dids/alice', headers: role('admin'), payload: { trunkId: 'operator', first: '+33199000101', target: '101' } })).statusCode).toBe(201)
+    expect((await app.inject({ url: '/api/v1/admin/trunks', headers: role('admin', 'B') })).json()).toEqual({ items: [] })
+    expect((await app.inject({ url: '/api/v1/admin/trunks', headers: role('member') })).statusCode).toBe(403)
+    for (const url of ['/api/v1/admin/users', '/api/v1/admin/sites', '/api/v1/admin/directory']) expect((await app.inject({ url, headers: role('owner') })).statusCode).toBe(403)
+    expect((await app.inject({ url: '/api/v1/me', headers: role('owner') })).json().features.admin).toBe(false)
+    expect(await store.listTrunks('B')).toEqual([])
+  })
+
+  it('opens every trunk and direct number route to both, and no other administration route', async () => {
+    const { app, as } = await setup()
+    const owner = { ...as('olivia'), 'x-dev-org-role': 'owner' }
+    const platform = { authorization: `Bearer ${PLATFORM_TOKEN}`, 'x-organization-id': 'A' }
+    const status = async (method: 'GET' | 'PUT' | 'DELETE', url: string, headers: Record<string, string>) => (await app.inject({ method, url: `/api/v1/admin/${url}`, headers })).statusCode
+    for (const headers of [owner, platform]) {
+      const refused = headers === owner ? 403 : 401
+      for (const [method, url] of [['GET', 'trunks'], ['GET', 'trunks/status'], ['DELETE', 'trunks/none'], ['DELETE', 'trunks/none/operator/fallback'], ['GET', 'dids'], ['DELETE', 'dids/none']] as const)
+        expect([401, 403], `${method} ${url}`).not.toContain(await status(method, url, headers))
+      for (const url of ['users', 'sites', 'directory', 'groups', 'flows', 'operator', 'voicemail']) expect(await status('GET', url, headers), url).toBe(refused)
+    }
+  })
+
+  it("lets the platform's service write the trunks of the organisation it names, and nothing else", async () => {
+    const { app, store } = await setup()
+    const platform = (organization?: string, token = PLATFORM_TOKEN) => ({ authorization: `Bearer ${token}`, ...(organization ? { 'x-organization-id': organization } : {}) })
+    expect((await app.inject({ method: 'PUT', url: '/api/v1/admin/trunks/operator', headers: platform('B'), payload: trunk })).statusCode).toBe(201)
+    expect((await store.listTrunks('B')).map(t => t.id)).toEqual(['operator'])
+    expect(await store.listTrunks('A')).toEqual([])
+    expect((await app.inject({ url: '/api/v1/admin/trunks', headers: platform() })).json()).toMatchObject({ code: 'ORGANIZATION_REQUIRED' })
+    expect((await app.inject({ url: '/api/v1/admin/trunks', headers: platform('nobody') })).statusCode).toBe(404)
+    expect((await app.inject({ url: '/api/v1/admin/trunks', headers: platform('B', `${PLATFORM_TOKEN}x`) })).statusCode).toBe(401)
+    expect((await app.inject({ url: '/api/v1/admin/sites', headers: platform('B') })).statusCode).toBe(401)
+  })
 
   it('keeps nothing of a trunk whose addresses the platform refuses, and takes any address without that rule', async () => {
     const internal = { ...trunk, domain: '10.0.0.5', proxies: ['10.0.0.5'] }
