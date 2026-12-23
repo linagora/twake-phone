@@ -52,3 +52,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice of the orchestrator session, not yet confirmed by Clément Guyon.
 - Why: node-postgres emits `error` on a pool when the backend of an idle client ends (restart, failover, idle kill, `DROP DATABASE ... WITH (FORCE)`); with no listener this is an uncaught exception that ends the Gateway, and made the CI of main red since #62 (uncaught 57P01).
 - Scope: `apps/gateway` (`store/pg.ts`), `packages/provider-opensips` (`subscriber.ts`).
+
+## 2026-12-23, [Architecture] What the platform said of a member is kept, dated, and outlives them
+
+- Decision: `MemberAccounts` turns the `b2b.member.*` events into user ↔ extension mappings (`source: 'event'`). A person is the `uuid` of the event (the LDAP `entryUUID`), never the username. What was said of each member stays in `operator_state` (`member:<uuid>`), with the `timestamp` of the last event for their account, username, extension and work number, each apart: an older event changes nothing. A deleted member leaves a record with the dates only, neither name nor numbers, and only a creation later than the deletion brings them back. A message without a valid `timestamp` counts as the oldest, and is logged.
+- Decided by: Khaled Ferjani, in ADR 081 of twake-adr (draft, https://github.com/linagora/twake-adr/pull/18). The dates and the record that outlives the member follow ADR 067.
+- Why: a message can be delivered twice or late. Without the dates, an older extension replaces the new one, and a creation given again hands an extension back to a deleted member. Removing the extension and the work number publishes two messages at nearly the same time, so one date for both would lose one of them.
+- Scope: `apps/gateway` (`member-events.ts`, migration 027). For new deployments: a mapping written under another user id keeps its extension, and the member's own event is then refused as taken. The events carry no name: the username is shown until they do. A refused extension is only in the log.

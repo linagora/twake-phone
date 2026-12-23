@@ -1,0 +1,285 @@
+import { describe, expect, it, vi } from 'vitest'
+import { MemberAccounts } from './member-events.js'
+import { MemoryStore } from './store/memory.js'
+
+const setup = (groups: string[] = []) => {
+  const store = new MemoryStore()
+  const accounts = new MemberAccounts({ store, reserved: async () => groups, now: () => new Date('2026-12-23T10:00:00.000Z') })
+  const changes: [string, string[]][] = []
+  accounts.onChange((tenantId, extensions) => changes.push([tenantId, extensions]))
+  const send = (event: string, username: string, fields: object = {}) => accounts.apply(`b2b.member.${event}`, { organizationId: 'acme', username, uuid: `uuid-${username}`, ...fields })
+  const extensionOf = async (username: string) => (await store.getMappingByUser('acme', `uuid-${username}`))?.extension
+  return { store, accounts, changes, send, extensionOf }
+}
+
+describe('MemberAccounts', () => {
+  it('gives a member the extension they are created with, under the id the SSO knows them by', async () => {
+    const { store, send, changes } = setup()
+    expect(await send('created', 'alice', { extension: '201', workPhone: '+33199000101', role: 'member' })).toBe('applied')
+    expect(await store.getMappingByUser('acme', 'uuid-alice')).toEqual({ tenantId: 'acme', userId: 'uuid-alice', extension: '201', displayName: 'alice', source: 'event', syncedAt: '2026-12-23T10:00:00.000Z' })
+    expect(changes).toEqual([['acme', ['201']]])
+  })
+
+  it('gives nothing to a member created without an extension', async () => {
+    const { send, extensionOf, changes } = setup()
+    expect(await send('created', 'alice')).toBe('unchanged')
+    expect(await extensionOf('alice')).toBeUndefined()
+    expect(changes).toEqual([])
+  })
+
+  it('moves a member to another extension, and says both changed hands', async () => {
+    const { send, extensionOf, changes } = setup()
+    await send('created', 'alice', { extension: '201' })
+    await send('updated', 'alice', { extension: '202' })
+    expect(await extensionOf('alice')).toBe('202')
+    expect(changes.at(-1)).toEqual(['acme', ['201', '202']])
+  })
+
+  it('leaves the extension alone when only the work number changed', async () => {
+    const { send, extensionOf, changes } = setup()
+    await send('created', 'alice', { extension: '201' })
+    expect(await send('updated', 'alice', { workPhone: '+33199000101' })).toBe('unchanged')
+    expect(await extensionOf('alice')).toBe('201')
+    expect(changes).toHaveLength(1)
+  })
+
+  it('keeps the extension a member had before their first event, until an event says otherwise', async () => {
+    const { store, send, extensionOf } = setup()
+    await store.upsertMapping({ tenantId: 'acme', userId: 'uuid-alice', extension: '201' })
+    expect(await send('updated', 'alice', { workPhone: '+33199000101' })).toBe('unchanged')
+    expect(await extensionOf('alice')).toBe('201')
+    await send('disabled', 'alice')
+    expect(await extensionOf('alice')).toBeUndefined()
+    await send('enabled', 'alice')
+    expect(await extensionOf('alice')).toBe('201')
+  })
+
+  it('takes the extension back when it is removed, for someone else to have', async () => {
+    const { send, extensionOf } = setup()
+    await send('created', 'alice', { extension: '201' })
+    await send('updated', 'alice', { extension: '' })
+    expect(await extensionOf('alice')).toBeUndefined()
+    expect(await send('created', 'bob', { extension: '201' })).toBe('applied')
+    expect(await extensionOf('bob')).toBe('201')
+  })
+
+  it('takes the phone from a disabled member, and gives the same extension back when enabled', async () => {
+    const { send, extensionOf } = setup()
+    await send('created', 'alice', { extension: '201' })
+    await send('disabled', 'alice')
+    expect(await extensionOf('alice')).toBeUndefined()
+    await send('enabled', 'alice')
+    expect(await extensionOf('alice')).toBe('201')
+  })
+
+  it('keeps a change made while the member is disabled for when they are enabled', async () => {
+    const { send, extensionOf } = setup()
+    await send('created', 'alice', { extension: '201' })
+    await send('disabled', 'alice')
+    await send('updated', 'alice', { extension: '205' })
+    expect(await extensionOf('alice')).toBeUndefined()
+    await send('enabled', 'alice')
+    expect(await extensionOf('alice')).toBe('205')
+  })
+
+  it('forgets a deleted member, and lists the others', async () => {
+    const { accounts, send, extensionOf } = setup()
+    await send('created', 'alice', { extension: '201' })
+    await send('created', 'bob')
+    await send('deleted', 'alice')
+    await send('deleted', 'alice')
+    expect(await extensionOf('alice')).toBeUndefined()
+    expect(await accounts.lists('acme', 'uuid-alice')).toBe(false)
+    expect(await accounts.lists('acme', 'uuid-bob')).toBe(true)
+  })
+
+  it('applies the same event twice as once', async () => {
+    const { send, extensionOf, changes } = setup()
+    await send('created', 'alice', { extension: '201' })
+    expect(await send('created', 'alice', { extension: '201' })).toBe('unchanged')
+    expect(await extensionOf('alice')).toBe('201')
+    expect(changes).toHaveLength(1)
+  })
+
+  it('refuses an extension that rings a group, reaches a public service, is no extension, or is someone else’s', async () => {
+    const { send, extensionOf, changes } = setup(['300'])
+    await send('created', 'bob', { extension: '201' })
+    for (const extension of ['300', '112', '012', '201']) expect(await send('updated', 'alice', { extension }), extension).toBe('refused')
+    expect(await extensionOf('alice')).toBeUndefined()
+    expect(await extensionOf('bob')).toBe('201')
+    expect(changes).toHaveLength(1)
+  })
+
+  it('takes the previous extension back even when the new one is refused', async () => {
+    const { send, extensionOf } = setup(['300'])
+    await send('created', 'alice', { extension: '201' })
+    expect(await send('updated', 'alice', { extension: '300' })).toBe('refused')
+    expect(await extensionOf('alice')).toBeUndefined()
+  })
+
+  it('gives two members who swap their extensions the other’s, whichever event comes first', async () => {
+    const { send, extensionOf } = setup()
+    await send('created', 'alice', { extension: '201' })
+    await send('created', 'bob', { extension: '202' })
+    expect(await send('updated', 'alice', { extension: '202' })).toBe('refused')
+    await send('updated', 'bob', { extension: '201' })
+    expect([await extensionOf('alice'), await extensionOf('bob')]).toEqual(['202', '201'])
+  })
+
+  it('leaves a freed extension to nobody when the one who asked for it is disabled', async () => {
+    const { store, send } = setup()
+    await send('created', 'alice', { extension: '201' })
+    await send('created', 'bob', { extension: '201' })
+    await send('disabled', 'bob')
+    await send('deleted', 'alice')
+    expect(await store.getMappingByExtension('acme', '201')).toBeNull()
+  })
+
+  it('follows a new username without saying that an extension changed hands', async () => {
+    const { store, accounts, send, changes } = setup()
+    await send('created', 'alice', { extension: '201' })
+    await accounts.apply('b2b.member.updated', { organizationId: 'acme', username: 'alice.martin', uuid: 'uuid-alice' })
+    expect(await store.getMappingByUser('acme', 'uuid-alice')).toMatchObject({ extension: '201', displayName: 'alice.martin' })
+    expect(changes).toHaveLength(1)
+  })
+
+  it('takes the extension of a deleted member back when the event is given again after a failure', async () => {
+    const { store, send, extensionOf, changes } = setup()
+    await send('created', 'alice', { extension: '201' })
+    vi.spyOn(store, 'applyMappings').mockRejectedValueOnce(new Error('connection lost'))
+    await expect(send('deleted', 'alice')).rejects.toThrow('connection lost')
+    expect(await extensionOf('alice')).toBe('201')
+    await send('deleted', 'alice')
+    expect(await extensionOf('alice')).toBeUndefined()
+    expect(changes.at(-1)).toEqual(['acme', ['201']])
+  })
+
+  describe('with events out of order', () => {
+    const at = (minute: number) => ({ timestamp: `2026-12-23T09:0${minute}:00.000Z` })
+
+    it('leaves the newest extension, whatever comes after it', async () => {
+      const { send, extensionOf } = setup()
+      await send('created', 'alice', { extension: '201', ...at(0) })
+      await send('updated', 'alice', { extension: '203', ...at(2) })
+      expect(await send('updated', 'alice', { extension: '202', ...at(1) })).toBe('unchanged')
+      expect(await extensionOf('alice')).toBe('203')
+    })
+
+    it('dates the extension and the work number apart: both removed are two messages', async () => {
+      const { store, send, extensionOf } = setup()
+      await send('created', 'alice', { extension: '201', workPhone: '+33199000101', ...at(0) })
+      await send('updated', 'alice', { workPhone: '', ...at(2) })
+      await send('updated', 'alice', { extension: '', ...at(1) })
+      expect(await extensionOf('alice')).toBeUndefined()
+      const record = await store.getOperatorState('acme', 'member:uuid-alice')
+      expect(record).not.toHaveProperty('extension')
+      expect(record).not.toHaveProperty('workPhone')
+    })
+
+    it('gives nothing back to a deleted member, and keeps neither their name nor their numbers', async () => {
+      const { store, accounts, send, extensionOf } = setup()
+      await send('created', 'alice', { extension: '201', workPhone: '+33199000101', ...at(0) })
+      await send('deleted', 'alice', at(2))
+      await send('created', 'alice', { extension: '201', ...at(0) })
+      await send('updated', 'alice', { extension: '202', ...at(1) })
+      expect(await extensionOf('alice')).toBeUndefined()
+      expect(await accounts.lists('acme', 'uuid-alice')).toBe(false)
+      const deletedAt = Date.parse(at(2).timestamp)
+      expect(await store.getOperatorState('acme', 'member:uuid-alice')).toEqual({ deleted: true, at: { account: deletedAt, username: deletedAt, extension: deletedAt, workPhone: deletedAt } })
+    })
+
+    it('knows a deletion that comes before the creation', async () => {
+      const { send, extensionOf } = setup()
+      await send('deleted', 'alice', at(1))
+      await send('created', 'alice', { extension: '201', ...at(0) })
+      expect(await extensionOf('alice')).toBeUndefined()
+    })
+
+    it('takes back a member created again after their deletion, and not what was said before it', async () => {
+      const { accounts, send, extensionOf } = setup()
+      await send('created', 'alice', { extension: '201', ...at(0) })
+      await send('deleted', 'alice', at(2))
+      await send('created', 'alice', at(3))
+      await send('updated', 'alice', { extension: '202', ...at(1) })
+      await send('deleted', 'alice', at(2))
+      expect(await accounts.lists('acme', 'uuid-alice')).toBe(true)
+      expect(await extensionOf('alice')).toBeUndefined()
+      await send('updated', 'alice', { extension: '203', ...at(4) })
+      expect(await extensionOf('alice')).toBe('203')
+    })
+
+    it('takes back a deleted member only when they are created again, not on a later update or enabling', async () => {
+      const { accounts, send, extensionOf } = setup()
+      await send('created', 'alice', { extension: '201', ...at(0) })
+      await send('deleted', 'alice', at(1))
+      await send('updated', 'alice', { extension: '202', ...at(2) })
+      await send('enabled', 'alice', at(3))
+      expect(await extensionOf('alice')).toBeUndefined()
+      expect(await accounts.lists('acme', 'uuid-alice')).toBe(false)
+      await send('created', 'alice', { extension: '203', ...at(4) })
+      expect(await extensionOf('alice')).toBe('203')
+    })
+
+    it('counts a message without a valid time as the oldest, and says so', async () => {
+      const { store, send, extensionOf } = setup()
+      const warn = vi.fn()
+      const accounts = new MemberAccounts({ store, reserved: async () => [], log: { warn, error: vi.fn() } })
+      await send('created', 'alice', { extension: '201', ...at(0) })
+      for (const timestamp of [undefined, 'yesterday'])
+        expect(await accounts.apply('b2b.member.updated', { organizationId: 'acme', uuid: 'uuid-alice', extension: '202', timestamp })).toBe('unchanged')
+      expect(await extensionOf('alice')).toBe('201')
+      expect(warn).toHaveBeenCalledTimes(2)
+    })
+
+    it('leaves a disabled member without a phone when the enabling before it comes late', async () => {
+      const { send, extensionOf } = setup()
+      await send('created', 'alice', { extension: '201', ...at(0) })
+      await send('disabled', 'alice', at(2))
+      await send('enabled', 'alice', at(1))
+      expect(await extensionOf('alice')).toBeUndefined()
+    })
+  })
+
+  it('tells the store that a deleted member left, even one who had no extension any more', async () => {
+    const { store, send } = setup()
+    const applyMappings = vi.spyOn(store, 'applyMappings')
+    await send('created', 'alice', { extension: '201' })
+    await send('disabled', 'alice')
+    await send('deleted', 'alice')
+    expect(applyMappings).toHaveBeenLastCalledWith('acme', { remove: [{ userId: 'uuid-alice', left: true }], write: [] })
+  })
+
+  it('warns of an extension given where no provider serves the organisation', async () => {
+    const warn = vi.fn()
+    const accounts = new MemberAccounts({ store: new MemoryStore(), reserved: async () => [], serves: t => t === 'acme', log: { warn, error: vi.fn() } })
+    for (const organizationId of ['acme', 'globex']) await accounts.apply('b2b.member.created', { organizationId, username: 'alice', uuid: 'uuid-alice', extension: '201', timestamp: '2026-12-23T09:00:00.000Z' })
+    expect(warn.mock.calls.map(([o]) => (o as { tenantId: string }).tenantId)).toEqual(['globex'])
+  })
+
+  it('keeps organisations apart', async () => {
+    const { store, accounts } = setup()
+    for (const organizationId of ['acme', 'globex']) await accounts.apply('b2b.member.created', { organizationId, username: 'alice', uuid: 'uuid-alice', extension: '201' })
+    await accounts.apply('b2b.member.deleted', { organizationId: 'globex', username: 'alice', uuid: 'uuid-alice' })
+    expect(await store.getMappingByUser('acme', 'uuid-alice')).toMatchObject({ extension: '201' })
+    expect(await store.getMappingByUser('globex', 'uuid-alice')).toBeNull()
+  })
+
+  it('ignores the events it does not know and the messages that name nobody', async () => {
+    const { accounts } = setup()
+    expect(await accounts.apply('b2b.member.role.changed', { organizationId: 'acme', uuid: 'uuid-alice' })).toBe('ignored')
+    for (const message of [undefined, 'x', {}, { organizationId: 'acme' }, { organizationId: 'acme', uuid: '' }, { organizationId: 1, uuid: 'uuid-alice' }])
+      expect(await accounts.apply('b2b.member.created', message)).toBe('ignored')
+  })
+
+  it('waits for its turn in the organisation, so that no group takes the number between its check and its write', async () => {
+    const groups: string[] = []
+    const { accounts, send, extensionOf } = setup(groups)
+    accounts.useTurns(async (tenantId, run) => {
+      expect(tenantId).toBe('acme')
+      groups.push('201')
+      return run()
+    })
+    expect(await send('created', 'alice', { extension: '201' })).toBe('refused')
+    expect(await extensionOf('alice')).toBeUndefined()
+  })
+})
