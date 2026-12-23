@@ -506,7 +506,8 @@ export const refusedField = (detail: string): string | undefined => /^(?:profile
 /** The words for a refusal of the Gateway that names no field of the form, or no field at all. */
 const GENERAL: Record<string, Key> = {
   TRUNK_DEFAULT: 'admin.err.trunkDefault',
-  TRUNK_OTHER_TENANT: 'admin.err.trunkOtherTenant',
+  NUMBER_OTHER_TENANT: 'admin.err.numberOtherTenant',
+  REGISTRATION_OTHER_TENANT: 'admin.err.registrationOtherTenant',
   TRUNK_RELOAD_FAILED: 'admin.err.reloadFailed',
   OUTBOUND_RELOAD_FAILED: 'admin.err.reloadFailed',
   TRUNK_LIMIT: 'admin.err.trunkLimit',

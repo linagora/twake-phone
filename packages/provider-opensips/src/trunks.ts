@@ -25,10 +25,9 @@ export const REGISTRANT_TABLE_VERSION = 3
  * in set `setid + SOURCES_SET`, which no call is ever sent to), and the fallback of its direct numbers (step 6b,
  * `fallback`: an extension or a ring group, '' none). `dids`: the direct numbers, a range of E.164 numbers of the same
  * length, to an extension or group (`target`) or to the extension that ends with their last `suffix_digits` digits,
- * and their own fallback. `tenant_id` is whose they are: OpenSIPS reads the trunk of a call to the operator, and the
- * direct numbers of a call from it, of the call's tenant (ADR 0036), the tenant of a call from the operator from the
- * `attrs` of the server it came from (`tenant=<id>`). One tenant only may have trunks in a database still (TrunkTables
- * refuses a second one: trunks per organisation are to come, ADR 0036). Then the tables of the outbound policy (outbound.ts, step 6b) and
+ * and their own fallback. `tenant_id` is whose they are (ADR 0036): OpenSIPS reads those of the call's tenant only
+ * (found by route[trunk_in] for a call from the operator). `setid` is unique in the database, whatever the tenant. Then
+ * the tables of the outbound policy (outbound.ts, step 6b) and
  * the grants of the calls Meet's rooms place (dial-out-grants.ts, step 8). `emergency_sites` and `emergency_site_users` (step 6c,
  * ADR 0024): the number each site presents for an emergency call, on its trunk, and the people of each site (joined to
  * `subscriber.holder` at the call, as `outbound_users`).
@@ -80,8 +79,8 @@ CREATE TABLE IF NOT EXISTS registrant (
 INSERT INTO version (table_name, table_version) VALUES ('dispatcher', ${DISPATCHER_TABLE_VERSION}), ('dialplan', ${DIALPLAN_TABLE_VERSION}), ('registrant', ${REGISTRANT_TABLE_VERSION})
   ON CONFLICT (table_name) DO NOTHING;
 CREATE TABLE IF NOT EXISTS trunks (
-    id VARCHAR(32) PRIMARY KEY NOT NULL,
-    tenant_id TEXT DEFAULT '' NOT NULL,
+    id VARCHAR(32) NOT NULL,
+    tenant_id TEXT NOT NULL,
     setid INTEGER NOT NULL UNIQUE,
     position INTEGER DEFAULT 0 NOT NULL,
     domain VARCHAR(128) NOT NULL,
@@ -92,18 +91,21 @@ CREATE TABLE IF NOT EXISTS trunks (
     auth_realm VARCHAR(128) DEFAULT '' NOT NULL,
     codec_flags VARCHAR(255) DEFAULT '' NOT NULL,
     default_number VARCHAR(16) NOT NULL,
-    reg_aor VARCHAR(255) DEFAULT '' NOT NULL
+    reg_aor VARCHAR(255) DEFAULT '' NOT NULL,
+    PRIMARY KEY (tenant_id, id)
 );
 ALTER TABLE trunks ADD COLUMN IF NOT EXISTS allowed VARCHAR(128) DEFAULT ',${TRUNK_OUTBOUND_DEFAULT.join(',')},' NOT NULL;
 ALTER TABLE trunks ADD COLUMN IF NOT EXISTS countries VARCHAR(1024) DEFAULT '' NOT NULL;
+CREATE SEQUENCE IF NOT EXISTS trunk_sets AS INTEGER MAXVALUE 999999;
 CREATE TABLE IF NOT EXISTS dids (
-    id VARCHAR(64) PRIMARY KEY NOT NULL,
-    tenant_id TEXT DEFAULT '' NOT NULL,
+    id VARCHAR(64) NOT NULL,
+    tenant_id TEXT NOT NULL,
     trunk_id VARCHAR(32) NOT NULL,
     first_number VARCHAR(16) NOT NULL,
     last_number VARCHAR(16) NOT NULL,
     target VARCHAR(64) DEFAULT '' NOT NULL,
-    suffix_digits SMALLINT DEFAULT 0 NOT NULL
+    suffix_digits SMALLINT DEFAULT 0 NOT NULL,
+    PRIMARY KEY (tenant_id, id)
 );
 CREATE INDEX IF NOT EXISTS dids_first_number_idx ON dids (first_number);
 ALTER TABLE trunks ADD COLUMN IF NOT EXISTS fallback VARCHAR(16) DEFAULT '' NOT NULL;
@@ -140,9 +142,12 @@ ${ACC_EXTERNAL_SQL}`
 /**
  * The set of `dispatcher` that holds the other addresses a trunk's calls may come from (`sources`): its own set plus
  * this. ds_is_in_list() (the trunk socket's check) reads every set; ds_select_dst() is only ever asked for a trunk's own
- * set: no call goes to a source, whatever state the dispatcher gives it.
+ * set: no call goes to a source, whatever state the dispatcher gives it. Above every set of a trunk: `trunk_sets` counts
+ * from 1 to 999999.
  */
-export const SOURCES_SET = 1000
+export const SOURCES_SET = 1_000_000
+/** What it was with one organisation's trunks per database: rows written then have no `attrs` either. */
+const SOURCES_SET_BEFORE = 1000
 
 /** The UDP socket of OpenSIPS for the trunks (`udp:IP:PORT`): where it registers and sends from, never 5060 by default. */
 export const DEFAULT_TRUNK_SOCKET = 'udp:127.0.0.1:5070'
@@ -190,16 +195,14 @@ const checkFallback = (target: string, what: string, trunkId: string) => {
 /**
  * Rows of the four tables for these trunks and numbers, the first trunk the one of those without a direct number;
  * throws on anything that could not go into them. `advertise` (`host[:port]`, TRUNK_ADVERTISE of entrypoint.sh): the
- * address OpenSIPS announces on the trunk socket, which the registrations bind to.
+ * address OpenSIPS announces on the trunk socket, which the registrations bind to. `setids`: the set of each trunk.
  */
-export const projectTrunks = (trunks: (Trunk & { password?: string })[], dids: DidRange[], socket: string, advertise?: string): Projection => {
+export const projectTrunks = (trunks: (Trunk & { password?: string })[], dids: DidRange[], socket: string, advertise?: string, setids: readonly number[] = trunks.map((_, i) => i + 1)): Projection => {
   const s = SOCKET.exec(socket)
   if (!s) throw new Error(`Trunk socket ${socket} is not udp:IPv4:PORT`)
   if (advertise !== undefined && !HOST_PORT.test(advertise)) throw new Error(`Trunk advertised address ${advertise} is not host[:port]`)
   const bindingHost = advertise ? (advertise.includes(':') ? advertise : `${advertise}:${s[2]}`) : `${s[1]}:${s[2]}`
   const out: Projection = { trunks: [], dids: [], dispatcher: [], registrant: [] }
-  // A trunk's set never reaches the sets of the sources.
-  if (trunks.length >= SOURCES_SET) throw invalid(`At most ${SOURCES_SET - 1} trunks`)
   trunks.forEach((t, position) => {
     const invalid = invalidOf(t.id)
     if (!/^[a-z0-9][a-z0-9-]{0,31}$/.test(t.id)) throw invalid(`Trunk id ${t.id} is not valid`)
@@ -209,7 +212,7 @@ export const projectTrunks = (trunks: (Trunk & { password?: string })[], dids: D
     if (username && !SIP_USER.test(username)) throw invalid(`Trunk ${t.id}: user name is not a SIP user`)
     const secret = t.password ? trunkSecret(username, t.realm, t.password) : ''
     if (secret.length > 64) throw invalid(`Trunk ${t.id}: password longer than 64 characters`)
-    const setid = position + 1
+    const setid = setids[position]!
     const servers = t.proxies?.length ? t.proxies : [t.domain]
     for (const p of servers) if (!HOST_PORT.test(p)) throw invalid(`Trunk ${t.id}: server ${p} is not host[:port]`)
     for (const ip of t.sources ?? []) if (!IP.test(ip)) throw invalid(`Trunk ${t.id}: source ${ip} is not an IP address`)
@@ -325,8 +328,13 @@ export interface TrunkTablesOptions {
   domain?: string
 }
 
-/** The rows of `dispatcher` of the tenant's trunks: their servers and their sources. */
-const OF_TENANT = `setid IN (SELECT setid FROM trunks WHERE tenant_id = $1 UNION ALL SELECT setid + ${SOURCES_SET} FROM trunks WHERE tenant_id = $1)`
+/** The tenant's rows of `dispatcher`, those written before `attrs` said whose they are included. */
+const OF_TENANT = `(attrs = 'tenant=' || $1::text OR (coalesce(attrs, '') = '' AND setid IN (SELECT setid + o.n FROM trunks CROSS JOIN (VALUES (0), (${SOURCES_SET_BEFORE})) AS o(n) WHERE tenant_id = $1)))`
+
+/** The first of the ranges $2 to $3 (of the trunks $4) with a number another tenant has: among its direct numbers, or presented by its trunks. */
+const NUMBER_TAKEN = `SELECT w.first, w.last, w.trunk FROM unnest($2::text[], $3::text[], $4::text[]) AS w(first, last, trunk)
+  JOIN (SELECT tenant_id, first_number, last_number FROM dids UNION ALL SELECT tenant_id, default_number, default_number FROM trunks) o
+    ON o.tenant_id <> $1 AND length(o.first_number) = length(w.first) AND o.first_number <= w.last AND o.last_number >= w.first LIMIT 1`
 
 const sameRows = (a: unknown[][], b: unknown[][]) => JSON.stringify(a) === JSON.stringify(b)
 
@@ -379,31 +387,55 @@ export class TrunkTables {
   }
 
   /**
+   * The set of each trunk: the one it has, else the next of the database's (`trunk_sets`), whatever the tenant. Never
+   * that of a trunk that is gone: OpenSIPS keeps the default trunk of each tenant in memory, and an emergency call would
+   * leave through the trunk of another. The sets given before the sequence existed are passed over.
+   */
+  private async allocate(q: Queryable, trunks: readonly Pick<Trunk, 'id'>[]): Promise<number[]> {
+    const { rows = [] } = (await q.query('SELECT tenant_id, id, setid FROM trunks')) as { rows?: { tenant_id: string; id: string; setid: number }[] }
+    const own = new Map(rows.filter(r => r.tenant_id === this.tenantId).map(r => [r.id, r.setid]))
+    const taken = new Set(rows.map(r => r.setid))
+    const next = async () => Number(((await q.query("SELECT nextval('trunk_sets') AS setid")) as { rows: { setid: string }[] }).rows[0]!.setid)
+    const setids: number[] = []
+    for (const t of trunks) {
+      const kept = own.get(t.id)
+      let setid = kept ?? (await next())
+      while (kept === undefined && taken.has(setid)) setid = await next()
+      setids.push(setid)
+    }
+    return setids
+  }
+
+  /** Refuses (409) a number or a registration that another tenant has: the operator gives it to one customer only. */
+  private async checkOthers(q: Queryable, trunks: readonly Trunk[], dids: readonly DidRange[], registrations: readonly { trunkId: string; aor: string }[]) {
+    const ranges = [...dids, ...trunks.map(t => ({ trunkId: t.id, first: t.defaultNumber, last: t.defaultNumber }))]
+    const number = ((await q.query(NUMBER_TAKEN, [this.tenantId, ranges.map(r => r.first), ranges.map(r => r.last), ranges.map(r => r.trunkId)])) as { rows?: { first: string; last: string; trunk: string }[] } | undefined)?.rows?.[0]
+    if (number) throw Object.assign(new Error(`${number.first}${number.last === number.first ? '' : ` to ${number.last}`}: another organisation has some of these numbers`), { statusCode: 409, code: 'NUMBER_OTHER_TENANT', trunkId: number.trunk })
+    const registration = ((await q.query("SELECT w.trunk FROM unnest($2::text[], $3::text[]) AS w(trunk, aor) JOIN trunks o ON o.tenant_id <> $1 AND o.reg_aor <> '' AND lower(o.reg_aor) = lower(w.aor) LIMIT 1", [this.tenantId, registrations.map(r => r.trunkId), registrations.map(r => r.aor)])) as { rows?: { trunk: string }[] } | undefined)?.rows?.[0]
+    if (registration) throw Object.assign(new Error('Another organisation registers with this user name at this operator'), { statusCode: 409, code: 'REGISTRATION_OTHER_TENANT', trunkId: registration.trunk })
+  }
+
+  /**
    * Exactly these trunks and direct numbers for the tenant, in one transaction. Nothing is written when the database
    * holds them already: OpenSIPS is asked to reload nothing (a registration is not sent again for nothing). Refused
-   * (409) when another tenant has trunks in this database: OpenSIPS's script reads one tenant's trunks only.
+   * (409) when another tenant of the database has one of the numbers or registrations.
    */
   async set(trunks: (Trunk & { password?: string })[], dids: DidRange[], sites: EmergencySite[] = []): Promise<{ dispatcher: boolean; registrant: boolean }> {
-    const wanted = projectTrunks(trunks, dids, this.socket, this.advertise)
-    // Whose trunk a server is, for OpenSIPS: the tenant of a call from the operator (ADR 0036, route[trunk_tenant]).
-    wanted.dispatcher = wanted.dispatcher.map(r => [...r.slice(0, 7), `tenant=${this.tenantId}`, ...r.slice(8)])
     const wantedSites = projectSites(sites, trunks)
-    wanted.dids.sort((a, b) => String(a[2]).localeCompare(String(b[2])) || String(a[0]).localeCompare(String(b[0])))
-    // As current() reads them: by set (the servers of each trunk, then the sources), the highest priority first.
-    wanted.dispatcher.sort((a, b) => Number(a[0]) - Number(b[0]) || Number(b[6]) - Number(a[6]))
     await this.opts.ready?.()
     const client = this.opts.pool.connect ? await this.opts.pool.connect() : undefined
     const q = client ?? this.opts.pool
     try {
       await q.query('BEGIN')
-      // Whose trunks the database holds is read under a lock that two writers cannot hold at once (each taking it
-      // waits for the other to commit): two tenants writing their first trunks at the same time never both pass.
+      // One writer at a time: two tenants writing at once never take the same set, number or registration.
       await q.query('LOCK TABLE trunks IN SHARE ROW EXCLUSIVE MODE')
-      if (wanted.trunks.length) {
-        const other = (await q.query('SELECT tenant_id FROM trunks WHERE tenant_id <> $1 LIMIT 1', [this.tenantId])) as { rows?: unknown[] } | undefined
-        if (other?.rows?.length)
-          throw Object.assign(new Error("OpenSIPS's database holds the trunks of another tenant: trunks for one tenant per database"), { statusCode: 409, code: 'TRUNK_OTHER_TENANT' })
-      }
+      const wanted = projectTrunks(trunks, dids, this.socket, this.advertise, await this.allocate(q, trunks))
+      await this.checkOthers(q, trunks, dids, wanted.trunks.map(r => ({ trunkId: String(r[0]), aor: String(r[11]) })))
+      // Whose trunk a server is, for OpenSIPS (ADR 0036, route[trunk_in]).
+      wanted.dispatcher = wanted.dispatcher.map(r => [...r.slice(0, 7), `tenant=${this.tenantId}`, ...r.slice(8)])
+      wanted.dids.sort((a, b) => String(a[2]).localeCompare(String(b[2])) || String(a[0]).localeCompare(String(b[0])))
+      // As current() reads them: by set (the servers of each trunk, then the sources), the highest priority first.
+      wanted.dispatcher.sort((a, b) => Number(a[0]) - Number(b[0]) || Number(b[6]) - Number(a[6]))
       const now = await this.current(q)
       const changed = {
         dispatcher: !sameRows(now.dispatcher, wanted.dispatcher),

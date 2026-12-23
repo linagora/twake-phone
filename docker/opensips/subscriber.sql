@@ -199,8 +199,8 @@ CREATE TABLE IF NOT EXISTS registrant (
 INSERT INTO version (table_name, table_version) VALUES ('dispatcher', 9), ('dialplan', 5), ('registrant', 3)
   ON CONFLICT (table_name) DO NOTHING;
 CREATE TABLE IF NOT EXISTS trunks (
-    id VARCHAR(32) PRIMARY KEY NOT NULL,
-    tenant_id TEXT DEFAULT '' NOT NULL,
+    id VARCHAR(32) NOT NULL,
+    tenant_id TEXT NOT NULL,
     setid INTEGER NOT NULL UNIQUE,
     position INTEGER DEFAULT 0 NOT NULL,
     domain VARCHAR(128) NOT NULL,
@@ -211,18 +211,21 @@ CREATE TABLE IF NOT EXISTS trunks (
     auth_realm VARCHAR(128) DEFAULT '' NOT NULL,
     codec_flags VARCHAR(255) DEFAULT '' NOT NULL,
     default_number VARCHAR(16) NOT NULL,
-    reg_aor VARCHAR(255) DEFAULT '' NOT NULL
+    reg_aor VARCHAR(255) DEFAULT '' NOT NULL,
+    PRIMARY KEY (tenant_id, id)
 );
 ALTER TABLE trunks ADD COLUMN IF NOT EXISTS allowed VARCHAR(128) DEFAULT ',fixed,mobile,freephone,standard-rate,' NOT NULL;
 ALTER TABLE trunks ADD COLUMN IF NOT EXISTS countries VARCHAR(1024) DEFAULT '' NOT NULL;
+CREATE SEQUENCE IF NOT EXISTS trunk_sets AS INTEGER MAXVALUE 999999;
 CREATE TABLE IF NOT EXISTS dids (
-    id VARCHAR(64) PRIMARY KEY NOT NULL,
-    tenant_id TEXT DEFAULT '' NOT NULL,
+    id VARCHAR(64) NOT NULL,
+    tenant_id TEXT NOT NULL,
     trunk_id VARCHAR(32) NOT NULL,
     first_number VARCHAR(16) NOT NULL,
     last_number VARCHAR(16) NOT NULL,
     target VARCHAR(64) DEFAULT '' NOT NULL,
-    suffix_digits SMALLINT DEFAULT 0 NOT NULL
+    suffix_digits SMALLINT DEFAULT 0 NOT NULL,
+    PRIMARY KEY (tenant_id, id)
 );
 CREATE INDEX IF NOT EXISTS dids_first_number_idx ON dids (first_number);
 ALTER TABLE trunks ADD COLUMN IF NOT EXISTS fallback VARCHAR(16) DEFAULT '' NOT NULL;
@@ -796,7 +799,7 @@ DECLARE
   k RECORD;
   pk TEXT;
 BEGIN
-  FOR k IN SELECT * FROM (VALUES ('call_rules', 'extension'), ('call_groups', 'number'), ('display_names', 'extension'), ('push_targets', 'extension'), ('voicemail_boxes', 'extension'), ('wazo_lines', 'extension'), ('call_flows', 'number')) AS v(tab, col) LOOP
+  FOR k IN SELECT * FROM (VALUES ('call_rules', 'extension'), ('call_groups', 'number'), ('display_names', 'extension'), ('push_targets', 'extension'), ('voicemail_boxes', 'extension'), ('wazo_lines', 'extension'), ('call_flows', 'number'), ('trunks', 'id'), ('dids', 'id')) AS v(tab, col) LOOP
     CONTINUE WHEN to_regclass(k.tab) IS NULL;
     IF NOT EXISTS (SELECT 1 FROM pg_constraint c JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY (c.conkey) WHERE c.conrelid = to_regclass(k.tab) AND c.contype = 'p' AND a.attname = 'tenant_id') THEN
       pk := NULL;

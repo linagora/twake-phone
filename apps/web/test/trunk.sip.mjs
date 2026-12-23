@@ -270,6 +270,11 @@ const until = async (what, fn, timeoutMs) => {
   }
 }
 const cdrOf = callId => until('the CDR', async () => (await db.query('SELECT external, duration FROM acc WHERE callid = $1', [callId])).rows[0], 5_000)
+/** Puts servers of a trunk up ('a') or down ('i'). Its set is read: a database used before gives it another number. */
+const setServers = async (trunk, state, ...servers) => {
+  const { setid } = (await tables.sets()).find(s => s.id === trunk.id)
+  for (const op of servers) await mi('ds_set_state', { state, group: setid, address: `sip:${op.address}` })
+}
 /** The calls to the public network in progress (dialog profile trunk_out). */
 const outCalls = async () => Number((await mi('profile_get_size', { profile: 'trunk_out' })).result?.Profile?.count ?? 0)
 
@@ -656,19 +661,19 @@ try {
 
   await step('n°7: none of the servers of the trunk of the caller\'s direct number is up: an emergency call goes through the default trunk', async () => {
     busy(A)
-    await mi('ds_set_state', { state: 'i', group: 2, address: `sip:${C.address}` })
+    await setServers(backup, 'i', C)
     try {
       const call = await p303.dial('112')
       const at = await atOperator(A, call)
       expect('Request-URI at the operator', at.invite.uri === 'sip:112@operator.example', at.invite.uri)
       expect('From', header(at.invite, 'from').includes('<sip:+33199000300@operator.example>'), header(at.invite, 'from'))
     } finally {
-      await mi('ds_set_state', { state: 'a', group: 2, address: `sip:${C.address}` })
+      await setServers(backup, 'a', C)
     }
   })
 
   await step('n°2: none of the operator\'s servers up: 112 is answered at once (503, emergency) and any other number too (503, no-trunk); nothing is ever sent to the addresses its calls come from (sources)', async () => {
-    for (const op of [A, B]) await mi('ds_set_state', { state: 'i', group: 1, address: `sip:${op.address}` })
+    await setServers(main, 'i', A, B)
     try {
       let started = Date.now()
       const sos = await p301.dial('112')
@@ -680,7 +685,7 @@ try {
       expect('answered at once', Date.now() - started < 2_000, `${Date.now() - started} ms`)
       expect('requests to the source', S.state.requests.length === 0, S.state.requests.map(r => r.method).join(', '))
     } finally {
-      for (const op of [A, B]) await mi('ds_set_state', { state: 'a', group: 1, address: `sip:${op.address}` })
+      await setServers(main, 'a', A, B)
     }
   })
 
