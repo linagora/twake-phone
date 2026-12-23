@@ -33,7 +33,8 @@ const until = async (check, what, ms = 10_000) => {
   for (const end = Date.now() + ms; Date.now() < end; await new Promise(r => setTimeout(r, 100))) if (await check()) return
   throw new Error(`${what}: not within ${ms} ms`)
 }
-const listen = server => new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(`http://127.0.0.1:${server.address().port}`)))
+// All on one site, as the apps of Twake Workplace are: the silent sign-in of a framed TwakePhone needs the provider's cookies.
+const listen = server => new Promise(resolve => server.listen(0, 'localhost', () => resolve(`http://localhost:${server.address().port}`)))
 const readBody = req => new Promise(resolve => {
   let body = ''
   req.on('data', chunk => (body += chunk))
@@ -52,7 +53,7 @@ const free = async () => {
   return Number(new URL(origin).port)
 }
 const [WEB_PORT, OIDC_PORT, GATEWAY_PORT] = [await free(), await free(), await free()]
-const webOrigin = `http://127.0.0.1:${WEB_PORT}`
+const webOrigin = `http://localhost:${WEB_PORT}`
 const gatewayUrl = `http://127.0.0.1:${GATEWAY_PORT}`
 
 const intents = new Map()
@@ -131,8 +132,9 @@ await gateway.listen({ host: '127.0.0.1', port: GATEWAY_PORT })
 // TwakePhone lets the Workplace app frame it, and nobody else.
 const web = await serveApp({
   dir: join(here, '../../web/dist'),
+  host: 'localhost',
   port: WEB_PORT,
-  config: { gatewayUrl, oidc: { authority: oidc.issuer, clientId: 'twakephone-web', resource: 'https://gateway.twakephone.test' } },
+  config: { gatewayUrl, oidc: { authority: oidc.issuer, clientId: 'twakephone-web' } },
   policy: { frameAncestors: [stackOrigin] }
 })
 
@@ -142,6 +144,14 @@ await context.route(/fonts\.g(static|oogleapis)\.com/, route => route.fulfill({ 
 const workplace = await context.newPage()
 workplace.on('pageerror', err => console.log('page error:', err.message))
 const phoneFrame = () => workplace.frameLocator('#embeddedApp')
+/** A new Twake Phone window whose frame cannot sign in by itself: the identity provider does not answer it. */
+const signedOutWindow = async () => {
+  const page = await context.newPage()
+  await page.route(`${oidc.issuer}/**`, route => route.abort('connectionrefused'))
+  await page.goto(`${stackOrigin}/`)
+  await page.frameLocator('#embeddedApp').getByRole('button', { name: 'Se connecter' }).waitFor()
+  return page
+}
 let failed = false
 try {
   await step('Twake Workplace shows TwakePhone in the frame of its Phone app, under the Twake bar', async () => {
@@ -162,7 +172,7 @@ try {
     await popup.waitForEvent('close')
     await phoneFrame().getByTestId('who').getByText('Alice Martin').waitFor()
   })
-  await step('a Workplace link to a number opens the dialer of the frame on it (ADR 0031: filled, not dialled)', async () => {
+  await step('a Workplace link to a number opens the dialer of the frame on it (ADR 0031: filled, not dialled); the new frame signs in without a click', async () => {
     // Opened as a link opens it: a new page load (a change of the hash alone would not reload the app).
     await workplace.goto('about:blank')
     await workplace.goto(`${stackOrigin}/#/bridge/?dial=${encodeURIComponent('06 12 34 56 02')}`)
@@ -190,10 +200,7 @@ try {
   })
   await step('a Twake Phone window whose frame is not signed in does not swallow the number: the app is opened on it', async () => {
     await workplace.close()
-    // A new tab of the Workplace app: its frame's session is the tab's (sessionStorage), so it is not signed in.
-    const fresh = await context.newPage()
-    await fresh.goto(`${stackOrigin}/`)
-    await fresh.frameLocator('#embeddedApp').getByRole('button', { name: 'Se connecter' }).waitFor()
+    const fresh = await signedOutWindow()
     const result = await drive.evaluate(() => window.callFromHost('06 12 34 56 08'))
     expectEqual(result.via, 'app', 'handled by')
     expectEqual(result.opened.length, 1, 'tabs opened')
@@ -221,9 +228,7 @@ try {
   })
   await step('the widget in another app (ADR 0034): a call ringing in the Twake Phone window shows there, with its name; Answer goes back to that window\'s frame; under way, Hang up; nothing once it ended', async () => {
     // A Twake Phone window, its frame not signed in: the e2e speaks for that frame (the frame's own side is unit-tested).
-    const phoneWindow = await context.newPage()
-    await phoneWindow.goto(`${stackOrigin}/`)
-    await phoneWindow.frameLocator('#embeddedApp').getByRole('button', { name: 'Se connecter' }).waitFor()
+    const phoneWindow = await signedOutWindow()
     const frame = phoneWindow.frames().find(f => f.url().startsWith(webOrigin))
     await frame.evaluate(() => {
       window.orders = []
