@@ -755,6 +755,11 @@
   resolved "https://registry.yarnpkg.com/@linagora/twake-css/-/twake-css-1.0.0.tgz#d1a23ab3853b6df88a6b9345463bc91428c365b8"
   integrity sha512-bhGX6UX/3djdnzbvhSVrl8Lu7GkXGleXuuRHNUozFFpnLNyZUTkS51RkjLJ+g0fD3lrvfx61xcy1N4GG2v35ag==
 
+"@linagora/twake-embed@^3.9.0":
+  version "3.9.0"
+  resolved "https://registry.yarnpkg.com/@linagora/twake-embed/-/twake-embed-3.9.0.tgz#05a99a47e91c0e468644c89b7d18c49030d73476"
+  integrity sha512-Zd5Y3uOt7lqmOTTVT5nQg+VbWvzxLmFflFEIvDqEn1k4YSblO9EzA+azVqvPER6eEFFH0ZXR8o8iqlii1RqU0Q==
+
 "@linagora/twake-icons@^2.16.0":
   version "2.16.0"
   resolved "https://registry.yarnpkg.com/@linagora/twake-icons/-/twake-icons-2.16.0.tgz#1397fdfa622024cd478c2dae25915245c5db9051"

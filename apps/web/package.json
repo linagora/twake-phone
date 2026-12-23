@@ -17,6 +17,7 @@
     "@emotion/react": "^11.14.0",
     "@emotion/styled": "^11.14.1",
     "@linagora/twake-css": "^1.0.0",
+    "@linagora/twake-embed": "^3.9.0",
     "@linagora/twake-icons": "^2.16.0",
     "@linagora/twake-mui": "^18.4.1",
     "@mui/lab": "^9.0.0-beta.10",

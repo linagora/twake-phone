@@ -32,6 +32,12 @@ describe('contentSecurityPolicy', () => {
     expect(csp).toContain("connect-src 'self' http://127.0.0.1:8080 ws://127.0.0.1:8080 http://127.0.0.1:9000 wss://sip.example.org")
     expect(csp).toContain('frame-ancestors https://chat.example.org https://example.org')
   })
+  it('frames the origin of Twake Contacts when its page is set, and nothing otherwise', () => {
+    const base = { gatewayUrl: 'https://x', oidcAuthority: 'https://y' }
+    expect(contentSecurityPolicy(base)).toContain("frame-src 'none'")
+    expect(contentSecurityPolicy({ ...base, contactsUrl: 'https://contacts.example.org/embed/phone' })).toContain('frame-src https://contacts.example.org;')
+    expect(() => contentSecurityPolicy({ ...base, contactsUrl: 'contacts.example.org' })).toThrow(/contactsUrl/)
+  })
   it('refuses a Gateway or provider that is not an http(s) URL', () => {
     expect(() => contentSecurityPolicy({ gatewayUrl: 'phone-api', oidcAuthority: 'https://auth.example.org' })).toThrow(/gatewayUrl/)
     expect(() => contentSecurityPolicy({ gatewayUrl: 'https://x', oidcAuthority: '' })).toThrow(/oidcAuthority/)
@@ -71,6 +77,12 @@ describe('settingsFromEnv', () => {
     expect(s.config).toEqual({ gatewayUrl: 'https://phone-api.example.org', oidc: { authority: 'https://auth.example.org', clientId: 'twakephone', prompt: '', resource: 'https://phone-api.example.org' } })
     expect(s.policy).toEqual({ frameAncestors: ['https://chat.example.org', 'https://example.org'], connectSrc: ['wss://sip.example.org'], hstsMaxAge: 31536000, hstsIncludeSubDomains: false })
     expect(s.port).toBe(3000)
+  })
+  it('gives the page of Twake Contacts to the app and to the policy, apart from who may frame the app', () => {
+    const s = settingsFromEnv({ ...base, CONTACTS_URL: 'https://contacts.example.org/embed/phone' })
+    expect(s.config).toMatchObject({ contactsUrl: 'https://contacts.example.org/embed/phone' })
+    expect(s.policy).toEqual({ contactsUrl: 'https://contacts.example.org/embed/phone', connectSrc: [] })
+    expect(() => settingsFromEnv({ ...base, CONTACTS_URL: 'contacts' })).toThrow(/contactsUrl/)
   })
   it('names the missing value, and refuses a bad HSTS age', () => {
     expect(() => settingsFromEnv({})).toThrow(/GATEWAY_URL is required/)
