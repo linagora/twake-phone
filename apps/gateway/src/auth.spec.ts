@@ -115,8 +115,13 @@ describe('JwtAuthenticator', () => {
   it('rejects wrong issuer, wrong audience, expired and unsigned tokens', async () => {
     const { sign, auth } = await make()
     for (const token of [await sign({ sub: 'a' }, { iss: 'https://evil' }), await sign({ sub: 'a' }, { aud: 'other' }), await sign({ sub: 'a' }, { exp: '-1m' }), 'not.a.jwt']) {
-      await expect(auth.authenticate(req({ authorization: `Bearer ${token}` }))).rejects.toMatchObject({ statusCode: 401 })
+      await expect(auth.authenticate(req({ authorization: `Bearer ${token}` }))).rejects.toMatchObject({ statusCode: 401, message: 'Unauthenticated' })
     }
+  })
+
+  it('says what to change when the identity provider issues opaque access tokens', async () => {
+    const { auth } = await make()
+    await expect(auth.authenticate(req({ authorization: 'Bearer 3f9a1c' }))).rejects.toMatchObject({ statusCode: 401, message: expect.stringContaining('opaque access token') })
   })
 })
 

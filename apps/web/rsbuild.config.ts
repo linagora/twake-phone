@@ -2,7 +2,7 @@ import { defineConfig, type MetaOptions } from '@rsbuild/core'
 import { pluginReact } from '@rsbuild/plugin-react'
 
 /**
- * Content Security Policy of the built page: tokens live in sessionStorage, so no script but ours may run. The Gateway
+ * Content Security Policy of the built page: it holds the person's tokens, so no script but ours may run. The Gateway
  * and the identity provider are only known at runtime (config.json), hence the broad connect-src; the server that
  * serves the app (apps/web/server) sends the tight one, with those two origins and frame-ancestors, as a header.
  * This one is the fallback of a static host that sets no header. Dev builds skip it: rsbuild injects styles inline.

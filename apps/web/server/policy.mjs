@@ -73,7 +73,7 @@ export const parseList = value => (value ?? '').split(/[\s,]+/).filter(Boolean)
  * What the server needs, from the environment: the runtime config.json it serves (GATEWAY_URL, OIDC_AUTHORITY,
  * OIDC_CLIENT_ID, optional OIDC_SCOPE, CONTACTS_URL), and the policy (CONTACTS_URL,
  * FRAME_ANCESTORS, CONNECT_SRC, HSTS_MAX_AGE, HSTS_INCLUDE_SUBDOMAINS=1). A missing or malformed value is a deployment
- * error, named.
+ * error, named. `ignored`: the variables of an older version still set, which no longer do anything.
  */
 export const settingsFromEnv = env => {
   const need = name => {
@@ -103,6 +103,7 @@ export const settingsFromEnv = env => {
   return {
     config,
     policy,
+    ignored: ['OIDC_PROMPT', 'OIDC_RESOURCE'].filter(name => env[name]),
     port: Number(env.PORT ?? 8080),
     host: env.HOST ?? '0.0.0.0'
   }

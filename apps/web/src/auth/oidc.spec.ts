@@ -1,42 +1,35 @@
 import { describe, expect, it } from 'vitest'
-import type { User } from 'oidc-client-ts'
-import { DEFAULT_SCOPE, bearerOf, displayNameFor, displayNameOf, promptFor } from './oidc.js'
+import { authConfigOf, displayNameFor, displayNameOf, type Profile } from './oidc.js'
 
-const user = (over: Partial<User>): User => ({ access_token: 'a.b.c', id_token: 'i.d.t', profile: { sub: 'alice' }, ...over } as unknown as User)
+const profile = (over: Partial<Profile> = {}): Profile => ({ sub: 'alice', ...over })
 
-describe('bearerOf', () => {
-  it('sends a JWT access token as is', () => {
-    expect(bearerOf(user({}))).toBe('a.b.c')
+describe('authConfigOf', () => {
+  const config = { gatewayUrl: 'https://gw.example.test', oidc: { authority: 'https://sso.example.test', clientId: 'phone' } }
+  it('comes back to this origin, with the scopes the Gateway reads the person from', () => {
+    expect(authConfigOf(config, 'https://phone.example.test')).toMatchObject({
+      ssoUrl: 'https://sso.example.test',
+      clientId: 'phone',
+      scope: 'openid profile email',
+      redirectUri: 'https://phone.example.test/callback',
+      postLogoutRedirectUri: 'https://phone.example.test/'
+    })
   })
-  it('never sends the ID token: an opaque access token is a configuration error, named as such', () => {
-    expect(() => bearerOf(user({ access_token: 'opaque' }))).toThrow(/oidc\.resource/)
-    expect(() => bearerOf(user({ access_token: 'a..c' }))).toThrow(/opaque/)
-    expect(() => bearerOf(user({ access_token: '' }))).toThrow(/opaque/)
-  })
-})
-
-describe('promptFor', () => {
-  it('asks for consent when offline_access is in the scope, as OIDC Core requires for a refresh token', () => {
-    expect(promptFor(DEFAULT_SCOPE)).toBe('consent')
-    expect(promptFor('openid profile')).toBeUndefined()
-  })
-  it('lets config.json override it, an empty string meaning no prompt at all', () => {
-    expect(promptFor(DEFAULT_SCOPE, '')).toBeUndefined()
-    expect(promptFor('openid', 'login')).toBe('login')
+  it('asks the scopes of config.json when it names some', () => {
+    expect(authConfigOf({ ...config, oidc: { ...config.oidc, scope: 'openid' } }, 'https://phone.example.test').scope).toBe('openid')
   })
 })
 
 describe('displayNameOf', () => {
   it('prefers name, then preferred_username, then email, then sub', () => {
-    expect(displayNameOf(user({ profile: { sub: 'alice', name: 'Alice Martin' } as User['profile'] }))).toBe('Alice Martin')
-    expect(displayNameOf(user({ profile: { sub: 'alice', preferred_username: 'amartin' } as User['profile'] }))).toBe('amartin')
-    expect(displayNameOf(user({ profile: { sub: 'alice', email: 'a@x.fr' } as User['profile'] }))).toBe('a@x.fr')
-    expect(displayNameOf(user({}))).toBe('alice')
+    expect(displayNameOf(profile({ name: 'Alice Martin', preferred_username: 'amartin' }))).toBe('Alice Martin')
+    expect(displayNameOf(profile({ preferred_username: 'amartin', email: 'alice@example.test' }))).toBe('amartin')
+    expect(displayNameOf(profile({ email: 'alice@example.test' }))).toBe('alice@example.test')
+    expect(displayNameOf(profile())).toBe('alice')
   })
 })
 
 describe('displayNameFor', () => {
-  const alice = user({ profile: { sub: 'alice', name: 'Alice Martin' } as User['profile'] })
+  const alice = profile({ name: 'Alice Martin' })
   it('prefers a real name from the Gateway directory', () => {
     expect(displayNameFor({ id: 'alice', displayName: 'Alice M. (LDAP)' }, alice)).toBe('Alice M. (LDAP)')
   })

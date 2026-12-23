@@ -86,6 +86,12 @@ describe('settingsFromEnv', () => {
     expect(s.policy).toEqual({ contactsUrl: 'https://contacts.example.org/embed/phone', connectSrc: [] })
     expect(() => settingsFromEnv({ ...base, CONTACTS_URL: 'contacts' })).toThrow(/contactsUrl/)
   })
+  it('names the variables of an older deployment that no longer do anything', () => {
+    expect(settingsFromEnv(base).ignored).toEqual([])
+    // Compose and Kubernetes pass a variable left empty: nothing to say about it.
+    expect(settingsFromEnv({ ...base, OIDC_PROMPT: '', OIDC_RESOURCE: '' }).ignored).toEqual([])
+    expect(settingsFromEnv({ ...base, OIDC_PROMPT: 'consent', OIDC_RESOURCE: 'https://phone-api.example.org' }).ignored).toEqual(['OIDC_PROMPT', 'OIDC_RESOURCE'])
+  })
   it('names the missing value, and refuses a bad HSTS age', () => {
     expect(() => settingsFromEnv({})).toThrow(/GATEWAY_URL is required/)
     expect(() => settingsFromEnv({ GATEWAY_URL: 'x' })).toThrow(/OIDC_AUTHORITY is required/)

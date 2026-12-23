@@ -111,9 +111,6 @@ umask 077
   if [ $demo = 1 ]; then
     echo "OIDC_AUTHORITY=https://$domain/auth/realms/twakephone"
     echo "OIDC_CLIENT_ID=twakephone-web"
-    # Keycloak issues a refresh token without offline_access: no consent page.
-    echo "OIDC_SCOPE=\"openid profile email\""
-    echo "OIDC_PROMPT="
     echo "JWT_ISSUER=https://$domain/auth/realms/twakephone"
     echo "JWT_JWKS_URL=http://127.0.0.1:8180/auth/realms/twakephone/protocol/openid-connect/certs"
     echo "JWT_AUDIENCE=twakephone-gateway"

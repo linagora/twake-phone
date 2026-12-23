@@ -155,7 +155,10 @@ export interface JwtAuthOptions {
   requireTenant?: boolean
 }
 
-/** Authenticates an OIDC access/ID token signed by the Twake SSO (LemonLDAP-NG), checked against its JWKS. */
+/**
+ * Authenticates an OIDC access token signed by the Twake SSO (LemonLDAP-NG), checked against its JWKS. `audience` is the
+ * Gateway's own: with the client id of the web app, its ID tokens would be accepted too.
+ */
 export class JwtAuthenticator implements Authenticator {
   private readonly keys: JWTVerifyGetKey
 
@@ -167,6 +170,7 @@ export class JwtAuthenticator implements Authenticator {
   async authenticate(req: FastifyRequest): Promise<Identity> {
     const token = bearer(req)
     if (!token) throw fail(401, 'Unauthenticated')
+    if (token.split('.').length !== 3) throw fail(401, 'opaque access token: the identity provider must issue a JWT for the Gateway')
     try {
       const { payload } = await jwtVerify(token, this.keys, { issuer: this.opts.issuer, audience: this.opts.audience, algorithms: ['RS256', 'ES256'] })
       const userId = payload[this.opts.userClaim ?? 'preferred_username'] ?? payload.sub

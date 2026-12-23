@@ -92,7 +92,7 @@ const LAST_ENDED_MS = 6_000
  */
 export const SoftphoneProvider = ({ children }: { children: ReactNode }) => {
   const { client, me } = useGateway()
-  const { state: auth } = useAuth()
+  const { state: auth, setInCall } = useAuth()
   const user = auth.status === 'signed-in' ? auth.user : null
   const displayName = displayNameFor(me, user)
   const audioHost = useRef<HTMLDivElement>(null)
@@ -121,6 +121,9 @@ export const SoftphoneProvider = ({ children }: { children: ReactNode }) => {
   const nameRef = useRef(displayName)
   // eslint-disable-next-line react-hooks/refs -- the latest value, read by an effect without restarting it
   nameRef.current = displayName
+
+  const inCall = calls.length > 0
+  useEffect(() => setInCall(inCall), [setInCall, inCall])
 
   useEffect(() => {
     if (!extension || !audioHost.current) {

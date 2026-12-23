@@ -11,6 +11,7 @@ type Gateway = ReturnType<typeof useGateway>
 // What the provider's softphone was given (its callbacks), and the call of the room it has for our call, if any.
 let softphoneOptions: { onCallChange: (call: SoftCall) => void } | undefined
 let roomCall: SoftCall | undefined
+let activeCalls: SoftCall[] = []
 vi.mock('@twake/softphone', () => ({
   Softphone: class {
     constructor(options: { onCallChange: (call: SoftCall) => void }) {
@@ -18,7 +19,7 @@ vi.mock('@twake/softphone', () => ({
     }
     start = async () => undefined
     stop = async () => undefined
-    activeCalls = () => []
+    activeCalls = () => activeCalls
     expectConference = () => 'token'
     cancelConference = () => undefined
     conferenceCall = (callId: string) => (roomCall?.conferenceOf === callId ? roomCall : undefined)
@@ -26,7 +27,8 @@ vi.mock('@twake/softphone', () => ({
 }))
 let gateway: Pick<Gateway, 'client' | 'me'>
 vi.mock('./gateway.js', () => ({ useGateway: () => gateway }))
-vi.mock('./auth/AuthProvider.js', () => ({ useAuth: () => ({ state: { status: 'signed-out' } }) }))
+const setInCall = vi.fn()
+vi.mock('./auth/AuthProvider.js', () => ({ useAuth: () => ({ state: { status: 'signed-out' }, setInCall }) }))
 vi.mock('./auth/oidc.js', () => ({ displayNameFor: () => 'Alice' }))
 
 const ROOM = 'twake-call-0123456789abcdef'
@@ -75,6 +77,15 @@ describe('SoftphoneProvider, the conferences this window made (third review of t
   afterEach(() => {
     act(() => root.unmount())
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: unknown }).IS_REACT_ACT_ENVIRONMENT = actEnvironment
+  })
+
+  it('tells the session when a call begins and when it ends', () => {
+    activeCalls = [first]
+    act(() => softphoneOptions!.onCallChange(first))
+    expect(setInCall).toHaveBeenLastCalledWith(true)
+    activeCalls = []
+    act(() => softphoneOptions!.onCallChange({ ...first, state: 'ended' }))
+    expect(setInCall).toHaveBeenLastCalledWith(false)
   })
 
   it("keeps the room of the conference it made and who it began with, until the room's call ends", async () => {

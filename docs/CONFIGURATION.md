@@ -28,7 +28,23 @@ Comptes : quand `LDAP_ATTR_EXTENSION` dit quel attribut porte le poste (`ipPhone
 
 ## App web en production
 
-App web en production : `yarn workspace @twake/phone-web start` (ou `docker/Dockerfile.web`) sert `apps/web/dist` avec son `config.json` et ses en-têtes de sécurité, à partir de `GATEWAY_URL`, `OIDC_AUTHORITY`, `OIDC_CLIENT_ID`, `OIDC_RESOURCE` (et `OIDC_SCOPE`, `OIDC_PROMPT`), `FRAME_ANCESTORS` (origines autorisées à encadrer l'app, par exemple celles de Twake Chat ; `'none'` sinon), `CONTACTS_URL` (page de Twake Contacts montrée à l'accueil, par exemple `https://contacts.example.org/embed/phone` ; sans elle, l'accueil montre l'annuaire de la passerelle ; le `FRAME_ANCESTORS` de Contacts doit alors garder `'self'`, dont sa connexion a besoin, et autoriser l'origine de Twake Phone ainsi que toutes celles qui encadrent Twake Phone, car le navigateur vérifie chaque page de la chaîne), `CONNECT_SRC` (origines supplémentaires : le WSS d'OpenSIPS quand il n'est pas sur l'origine de la passerelle), `HSTS_MAX_AGE` une fois derrière TLS (`HSTS_INCLUDE_SUBDOMAINS=1` pour l'étendre). La CSP n'autorise que les scripts et styles du build, les `<style>` du design system (Emotion, sous un nonce propre à chaque page, et celui de twake-icons par son empreinte), la passerelle (REST et WebSocket) et le fournisseur d'identité. La passerelle pose des en-têtes de même nature sur ses réponses (CSP sans source, `nosniff`, `no-store`, HSTS avec les mêmes variables).
+App web en production : `yarn workspace @twake/phone-web start` (ou `docker/Dockerfile.web`) sert `apps/web/dist` avec son `config.json` et ses en-têtes de sécurité, à partir de `GATEWAY_URL`, `OIDC_AUTHORITY`, `OIDC_CLIENT_ID` (et `OIDC_SCOPE`, `openid profile email` par défaut), `FRAME_ANCESTORS` (autres origines autorisées à encadrer l'app, par exemple celles de Twake Chat), `CONTACTS_URL` (page de Twake Contacts montrée à l'accueil, par exemple `https://contacts.example.org/embed/phone` ; sans elle, l'accueil montre l'annuaire de la passerelle ; le `FRAME_ANCESTORS` de Contacts doit alors garder `'self'`, dont sa connexion a besoin, et autoriser l'origine de Twake Phone ainsi que toutes celles qui encadrent Twake Phone, car le navigateur vérifie chaque page de la chaîne), `CONNECT_SRC` (origines supplémentaires : le WSS d'OpenSIPS quand il n'est pas sur l'origine de la passerelle), `HSTS_MAX_AGE` une fois derrière TLS (`HSTS_INCLUDE_SUBDOMAINS=1` pour l'étendre). La connexion est silencieuse quand la personne a déjà une session chez le fournisseur d'identité : une iframe cachée y va et revient sur l'app, qui doit donc être sur le même site que lui (`*.example.org`), pour que ses cookies soient envoyés (le même site, pas forcément la même origine). La CSP n'autorise que les scripts et styles du build, les `<style>` du design system (Emotion, sous un nonce propre à chaque page, et celui de twake-icons par son empreinte), la passerelle (REST et WebSocket) et le fournisseur d'identité. La passerelle pose des en-têtes de même nature sur ses réponses (CSP sans source, `nosniff`, `no-store`, HSTS avec les mêmes variables).
+
+### Jeton d'accès de l'app web
+
+Avec `AUTH_MODE=jwt` :
+
+- Le fournisseur d'identité émet un jeton d'accès JWT dont l'audience contient `JWT_AUDIENCE`, sans que l'app demande de ressource (RFC 8707). La passerelle refuse un jeton opaque, et l'app affiche pourquoi.
+- `JWT_AUDIENCE` est propre à la passerelle, par exemple `twakephone-gateway`. Ne pas y mettre l'identifiant du client de l'app web : c'est l'audience de ses jetons d'identité, que la passerelle accepterait alors aussi.
+- Sur LemonLDAP::NG, dans les options du client de l'app web : ajouter l'audience de la passerelle aux audiences additionnelles, et activer le jeton d'accès au format JWT. Sur Keycloak : un « audience mapper ».
+
+### Migration : `OIDC_RESOURCE` et `OIDC_PROMPT`
+
+L'app web ne lit plus ces deux variables, et le dit dans son journal au démarrage si elles sont encore renseignées.
+
+1. Avec `AUTH_MODE=jwt`, donner au client de l'app web une audience additionnelle, celle de la passerelle (ci-dessus). Un fournisseur qui n'émet un JWT que si une ressource est demandée ne convient plus.
+2. Vérifier que l'app et le fournisseur d'identité sont sur le même site.
+3. Retirer les deux variables.
 
 ## Téléphonie
 
