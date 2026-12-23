@@ -2,14 +2,16 @@ import { randomBytes } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import type { ProviderFactory, TelephonyProvider } from '@twake/telephony-provider-sdk'
 import type { DidRange, EmergencySite, Trunk } from '@twake/telephony-types'
-import { buildApp } from './app.js'
+import { buildApp, type BuildOptions } from './app.js'
 import { TicketStore } from './auth.js'
 import { decrypt } from './crypto.js'
 import { StoreDirectory } from './directory.js'
 import { EventBus } from './events.js'
 import { ProviderRegistry } from './registry.js'
 import { MemoryStore } from './store/memory.js'
+import { checkPublicAddresses } from './trunk-addresses.js'
 import { defaultTrunk, parseDid, parseSite, parseTrunk, providerTrunks, publicTrunk, trunkFromEnv, trunkRecord } from './trunks.js'
+import { parseNetworks } from './webhook-delivery.js'
 
 // Fictional numbers only (ARCEP: 01 99 00 xx xx, 06 39 98 xx xx), documentation addresses (RFC 5737) and names.
 const trunk = { auth: 'register', domain: 'operator.example', proxies: ['192.0.2.20', 'sip2.operator.example:5070'], username: '0033199000100', password: 'not-a-real-one', codecs: ['PCMA', 'PCMU'], defaultNumber: '+33199000100' }
@@ -263,7 +265,7 @@ describe('trunkFromEnv', () => {
 })
 
 describe('trunk routes', () => {
-  const setup = async (opts: { withTrunks?: boolean; key?: Buffer | null; store?: MemoryStore; refuse?: boolean; holds?: (extension: string, userId: string) => boolean; status?: () => Promise<unknown>; statusCacheMs?: number; logged?: unknown[][] } = {}) => {
+  const setup = async (opts: { withTrunks?: boolean; key?: Buffer | null; store?: MemoryStore; refuse?: boolean; holds?: (extension: string, userId: string) => boolean; status?: () => Promise<unknown>; statusCacheMs?: number; logged?: unknown[][]; trunkAddresses?: BuildOptions['trunkAddresses'] } = {}) => {
     process.env.AUTH_MODE = 'dev'
     const store = opts.store ?? new MemoryStore()
     // Who holds the extensions the direct numbers ring (tenant A), and its ring group 200.
@@ -304,6 +306,7 @@ describe('trunk routes', () => {
       tickets: new TicketStore(),
       admin: { adminRole: 'twakephone-admin', adminUsers: new Set() },
       ...(key ? { secretsKey: key } : {}),
+      ...(opts.trunkAddresses ? { trunkAddresses: opts.trunkAddresses } : {}),
       ...(opts.statusCacheMs !== undefined ? { trunkStatusCacheMs: opts.statusCacheMs } : {})
     })
     const logged = opts.logged
@@ -320,6 +323,18 @@ describe('trunk routes', () => {
     const as = (user: string, roles?: string, tenant = 'A') => ({ 'x-dev-user': user, 'x-dev-tenant': tenant, ...(roles ? { 'x-dev-roles': roles } : {}) })
     return { app, as, admin: as('root', 'twakephone-admin'), handed, handedSites, store, key, control }
   }
+
+  it('keeps nothing of a trunk whose addresses the platform refuses, and takes any address without that rule', async () => {
+    const internal = { ...trunk, domain: '10.0.0.5', proxies: ['10.0.0.5'] }
+    const shared = await setup({ trunkAddresses: t => checkPublicAddresses(t, parseNetworks('')) })
+    const refused = await shared.app.inject({ method: 'PUT', url: '/api/v1/admin/trunks/operator', headers: shared.admin, payload: internal })
+    expect(refused.statusCode).toBe(400)
+    expect(refused.json()).toMatchObject({ code: 'TRUNK_ADDRESS' })
+    expect(await shared.store.listTrunks('A')).toEqual([])
+
+    const single = await setup()
+    expect((await single.app.inject({ method: 'PUT', url: '/api/v1/admin/trunks/operator', headers: single.admin, payload: internal })).statusCode).toBe(201)
+  })
 
   it('lets an administrator set a trunk and its direct numbers, hands them whole to the provider, never shows the password', async () => {
     const { app, admin, handed, store, key } = await setup()

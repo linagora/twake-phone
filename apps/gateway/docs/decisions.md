@@ -71,3 +71,9 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Khaled Ferjani, 2026-12-23.
 - Why: the password was given for one operator, and the kept one must not be used with another.
 - Scope: `apps/gateway` (`trunks.ts`), `apps/web` (the trunk form asks for it too).
+## 2026-12-23, [Architecture] On a shared stack, a trunk only has public addresses
+
+- Decision: with `MULTI_TENANT=1`, `PUT /admin/trunks/:id` answers 400 `TRUNK_ADDRESS` when the domain, a server, the registrar or a source of the trunk is a private or internal address, one of `WEBHOOK_DENY_NETWORKS`, or a name the DNS gives such an address for (A, plus SRV and NAPTR when it is written without a port), and when a server has no address. A DNS that does not answer gives 503 `TRUNK_DNS`. The registrar only counts for a trunk that registers. Without the flag, any address is taken. OpenSIPS looks names up as the Gateway does, without the search list of `resolv.conf` (`dns_use_search_list=no`), and `WEBHOOK_DENY_NETWORKS` must also hold the public addresses of OpenSIPS, rtpengine and Wazo.
+- Decided by: Khaled Ferjani, in ADR 081 of twake-adr (draft, https://github.com/linagora/twake-adr/pull/18)
+- Why: on a shared stack the administrators of an organisation write its trunk, and an internal address there would have the SIP server send requests inside the platform's network. On premise the operator's equipment is often on the local network. With the search list, a public name the Gateway accepted (`redis.app`) could be a service of the cluster for OpenSIPS.
+- Scope: `apps/gateway` (`trunk-addresses.ts`, `app.ts`, `main.ts`), `apps/web` (the words of the refusal), `docker/opensips` (a host of `RTPENGINE_SOCK` is written in full). Not done yet: ADR 081 also asks for the check when the name is resolved; it is only made when the trunk is saved, and the SIP server resolves the names again later.

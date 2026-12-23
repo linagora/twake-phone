@@ -455,6 +455,7 @@
   "admin.trunk.err.idTaken": "A trunk already has this identifier: edit it from the list.",
   "admin.trunk.err.name": "The name fits on one line, 64 characters at most.",
   "admin.trunk.err.domain": "The domain must be a domain name or an IPv4 address.",
+  "admin.trunk.err.address": "This address is not public, or its name has no address in the DNS: this platform only takes public addresses.",
   "admin.trunk.err.proxies": "4 servers at most, each a domain name or an IPv4 address, with a port from 1 to 65535 if needed, no duplicates.",
   "admin.trunk.err.sources": "16 IPv4 addresses at most, no duplicates.",
   "admin.trunk.err.username": "The login: letters, digits and . _ + -, 64 at most.",
