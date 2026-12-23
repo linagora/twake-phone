@@ -41,7 +41,7 @@ import { VOICEMAIL_ID } from './voicemail.js'
 import { VoicemailLeases, voicemailRole, type VoicemailWeight } from './voicemail-lease.js'
 import { TranscriptWatcher, VoicemailTranscripts, publicTranscript, userOfHolder, type NoticeSettings, type TranscriptAlert, type TranscriptionSettings } from './voicemail-transcripts.js'
 import { DELIVERY_CURSOR, DELIVERY_ID, MAX_WEBHOOKS, WEBHOOK_ID, WEBHOOK_SECRET_GRACE_MS, WEBHOOK_SENDS_PER_MINUTE, WEBHOOK_TENANT_SENDS_PER_MINUTE, WebhookHub, parseSubscription, publicDelivery, publicSubscription, secretContext, type WebhookHubOptions } from './webhooks.js'
-import { MAX_DIDS, MAX_SITES, MAX_TRUNKS, TRUNK_ID, defaultTrunk, inDids, parseDid, parseOperatorLines, parseSite, parseTrunk, providerTrunks, publicDid, publicSite, publicTrunk, trunkRecord } from './trunks.js'
+import { MAX_DIDS, MAX_FREE_NUMBERS, MAX_SITES, MAX_TRUNKS, TRUNK_ID, defaultTrunk, freeNumbers, inDids, parseDid, parseOperatorLines, parseSite, parseTrunk, providerTrunks, publicDid, publicSite, publicTrunk, sharesNumbers, trunkRecord } from './trunks.js'
 import { EMPTY_OUTBOUND, PROFILE_ID, outboundVersion, parseOutbound, staleOutbound, type Outbound } from './outbound.js'
 import { MemoryStore } from './store/memory.js'
 import { ALERT_RETENTION_DAYS, clampLimit, isMissed, type AlertRecord, type HistoryEntry, type HistoryQuery, type ReplicaStore, type Store, type StoredAlert, type TrunkRecord, type VisioPerson, type VisioRecord, type UserPresenceRecord, type WebhookDeliveryStatus, type WebhookSubscriptionRecord } from './store/types.js'
@@ -2396,12 +2396,16 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         const apply = trunksOf(registry.forTenant(user.tenantId))
         const id = req.params.id
         if (!TRUNK_ID.test(id)) throw Object.assign(new Error('id: lower case letters, digits and dashes, 32 at most'), { statusCode: 400, code: 'TRUNK_INVALID' })
+        // Before the turn: a slow DNS would hold the organisation's other changes, or outlast the turn.
+        if (options.trunkAddresses) {
+          const current = (await store.listTrunks(user.tenantId)).find(t => t.id === id)
+          await options.trunkAddresses(parseTrunk(req.body, current).config)
+        }
         const { record, created, before } = await inTurn(user.tenantId, async () => {
           const records = await store.listTrunks(user.tenantId)
           const current = records.find(t => t.id === id)
           if (!current && records.length >= MAX_TRUNKS) throw Object.assign(new Error(`At most ${MAX_TRUNKS} trunks`), { statusCode: 409, code: 'TRUNK_LIMIT' })
           const parsed = parseTrunk(req.body, current)
-          await options.trunkAddresses?.(parsed.config)
           // The default trunk stays so unless another one is made the default: a change that does not say `default`
           // keeps the mark; `default: false` on the default trunk is refused, it would hand the number of everyone
           // without a direct number (and their emergency calls) to another trunk without a word.
@@ -2420,6 +2424,8 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
             throw Object.assign(new Error(`operator.fallback.number: ${atOperator.number} is one of the direct numbers of this platform`), { statusCode: 409, code: 'OPERATOR_FALLBACK_LOOP' })
           // Nor a line of a trunk at the operator, nor the number a trunk presents (review 10b, n°26): the same loop.
           const others = records.filter(t => t.id !== id)
+          const sharing = sharesNumbers(parsed.config.numbers ?? [], others)
+          if (sharing) throw Object.assign(new Error(`numbers: trunk ${sharing.id} has some of these numbers already`), { statusCode: 409, code: 'NUMBERS_OVERLAP' })
           const own = [...others, { config: parsed.config }].flatMap(t => [...(t.config.operator?.lines ?? []).map(e164Of), ...(t.config.defaultNumber ? [e164Of(t.config.defaultNumber)] : [])])
           if (atOperator?.number && own.includes(e164Of(atOperator.number)))
             throw Object.assign(new Error(`operator.fallback.number: ${atOperator.number} is a line or the number of a trunk of this platform`), { statusCode: 409, code: 'OPERATOR_FALLBACK_LOOP' })
@@ -2705,6 +2711,13 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         const user = await trunkAdministrator(req)
         trunksOf(registry.forTenant(user.tenantId))
         return { items: (await store.listDids(user.tenantId)).map(publicDid) }
+      })
+      v1.get<{ Querystring: { limit?: string } }>('/admin/numbers/free', async req => {
+        const user = await trunkAdministrator(req)
+        trunksOf(registry.forTenant(user.tenantId))
+        const limit = req.query.limit ? Number(req.query.limit) : 100
+        if (!Number.isInteger(limit) || limit < 1 || limit > MAX_FREE_NUMBERS) throw bad(`limit: from 1 to ${MAX_FREE_NUMBERS}`)
+        return freeNumbers(await store.listTrunks(user.tenantId), (await store.listDids(user.tenantId)).map(publicDid), limit)
       })
       v1.put<{ Params: { id: string } }>('/admin/dids/:id', async (req, reply) => {
         const user = await trunkAdministrator(req)
