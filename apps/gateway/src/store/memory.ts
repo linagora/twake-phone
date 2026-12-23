@@ -1288,6 +1288,17 @@ export class MemoryStore implements ReplicaStore {
     return hit && hit.until >= this.now() ? { tenantId: hit.tenantId, userId: hit.userId } : null
   }
 
+  private revokedSessions = new Map<string, number>()
+
+  async revokeSession(sessionId: string, expiresAt: Date) {
+    for (const [s, until] of this.revokedSessions) if (until <= this.now()) this.revokedSessions.delete(s)
+    this.revokedSessions.set(sessionId, expiresAt.getTime())
+  }
+
+  async isSessionRevoked(sessionId: string) {
+    return (this.revokedSessions.get(sessionId) ?? 0) > this.now()
+  }
+
   async runExclusive(job: string, work: () => Promise<void>) {
     if (this.jobs.has(job)) return false
     this.jobs.add(job)

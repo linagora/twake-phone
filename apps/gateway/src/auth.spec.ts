@@ -1,7 +1,9 @@
 import { generateKeyPair, SignJWT, exportJWK, createLocalJWKSet } from 'jose'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createServer } from 'node:http'
-import { CozyAuthenticator, DevAuthenticator, JwtAuthenticator, TicketStore, authenticatorFromEnv, hostAwareFetch } from './auth.js'
+import { anIdentity } from '@linagora/twake-node-oidc/testing'
+import { CozyAuthenticator, DevAuthenticator, JwtAuthenticator, OidcAuthenticator, TicketStore, authenticatorFromEnv, hostAwareFetch, oidcFromEnv } from './auth.js'
+import { MemoryStore } from './store/memory.js'
 
 const req = (headers: Record<string, string> = {}, query: Record<string, string> = {}) => ({ headers, query }) as never
 const cozyOk = (attrs: Record<string, string>) => vi.fn(async () => new Response(JSON.stringify({ data: { attributes: attrs } }), { status: 200 }))
@@ -115,6 +117,43 @@ describe('JwtAuthenticator', () => {
     for (const token of [await sign({ sub: 'a' }, { iss: 'https://evil' }), await sign({ sub: 'a' }, { aud: 'other' }), await sign({ sub: 'a' }, { exp: '-1m' }), 'not.a.jwt']) {
       await expect(auth.authenticate(req({ authorization: `Bearer ${token}` }))).rejects.toMatchObject({ statusCode: 401 })
     }
+  })
+})
+
+describe('OidcAuthenticator', () => {
+  const uuid = '0b7f6a1e-3c2d-4e5f-8a9b-1c2d3e4f5a6b'
+  const call = () => req({ authorization: 'Bearer t' })
+
+  it('names the person by their uuid and the tenant by their organisation', async () => {
+    const authenticate = vi.fn(async () => anIdentity({ userId: uuid, name: 'Alice Martin', organizationId: 'acme' }))
+    expect(await new OidcAuthenticator({ authenticate }).authenticate(call())).toEqual({ userId: uuid, tenantId: 'acme', displayName: 'Alice Martin', email: 'alice@example.com' })
+    expect(authenticate).toHaveBeenCalledWith('t')
+  })
+
+  it('refuses a person of no organisation', async () => {
+    const oidc = { authenticate: async () => anIdentity({ organizationId: null }) }
+    await expect(new OidcAuthenticator(oidc).authenticate(call())).rejects.toMatchObject({ statusCode: 401 })
+  })
+
+  it('answers 401 to a token the SSO refuses and to a request without a bearer, which never reaches the SSO', async () => {
+    const authenticate = vi.fn(async () => null)
+    const auth = new OidcAuthenticator({ authenticate })
+    await expect(auth.authenticate(call())).rejects.toMatchObject({ statusCode: 401 })
+    await expect(auth.authenticate(req())).rejects.toMatchObject({ statusCode: 401 })
+    await expect(auth.authenticate(req({ authorization: 'Basic dXNlcjpwYXNz' }))).rejects.toMatchObject({ statusCode: 401 })
+    expect(authenticate).toHaveBeenCalledTimes(1)
+  })
+
+  it('answers 503, keeping the reason for the log, when the SSO cannot say', async () => {
+    const cause = new Error('userinfo lacks the claims the backend needs')
+    const auth = new OidcAuthenticator({ authenticate: () => Promise.reject(cause) })
+    await expect(auth.authenticate(call())).rejects.toMatchObject({ statusCode: 503, message: 'Identity provider unavailable', cause })
+  })
+
+  it('connects only in oidc mode, and names the settings that are missing', async () => {
+    const store = new MemoryStore()
+    expect(await oidcFromEnv({ AUTH_MODE: 'jwt' }, store)).toBeUndefined()
+    await expect(oidcFromEnv({ AUTH_MODE: 'oidc', OIDC_ISSUER: 'https://sso.example.com' }, store)).rejects.toThrow('OIDC_CLIENT_ID, OIDC_CLIENT_SECRET, OIDC_AUDIENCE')
   })
 })
 

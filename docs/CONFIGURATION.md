@@ -6,6 +6,18 @@ Ce qu'il faut renseigner pour brancher l'annuaire, la téléphonie, les webhooks
 
 Plusieurs réplicas : plusieurs passerelles peuvent tourner derrière un même Service sur la même base (`DATABASE_URL`). Elles partagent par PostgreSQL les tickets WebSocket, les limites de débit, les tâches périodiques (une passerelle à la fois) et le bus d'événements (`LISTEN`/`NOTIFY`). `LISTEN` tient **une connexion directe** pendant toute la vie de la passerelle : derrière un pooler en mode transaction (PgBouncer, le pooler d'un PostgreSQL managé), `EVENTS_DATABASE_URL` donne l'adresse directe de la base pour cette connexion (par défaut `DATABASE_URL`).
 
+## Connexion par le SSO Twake
+
+`AUTH_MODE=oidc` vérifie les jetons auprès du SSO avec `OIDC_ISSUER`, `OIDC_CLIENT_ID` et `OIDC_CLIENT_SECRET` (le client de la passerelle), et `OIDC_AUDIENCE` (l'identifiant du client de l'app). La passerelle ne démarre pas si le SSO est injoignable.
+
+- Le client de l'app exporte `uuid`, `email`, `sid` et `org_id`, et les deux clients ont le même attribut d'identifiant.
+- L'URL de déconnexion back-channel du client de l'app est `https://<passerelle>/api/v1/auth/backchannel-logout`, avec l'option « session requise ».
+- Le tenant d'une personne est son organisation (`org_id`) ; une personne sans organisation est refusée (401), avec ou sans `MULTI_TENANT`. Sur un déploiement d'une seule organisation, `DEFAULT_TENANT` est son `org_id` : les réglages lus de l'environnement vont à ce tenant.
+- Les personnes sont connues par leur `uuid` : les correspondances le portent, et `LDAP_ATTR_ID=entryUUID` quand un annuaire est branché.
+- Aucun rôle n'est lu du jeton : les administrateurs et les superviseurs sont ceux d'`ADMIN_USERS` et de `SUPERVISOR_USERS`, écrits `org_id:uuid` (un `uuid` seul est dans `DEFAULT_TENANT`).
+- L'entrée du réseau limite les requêtes par adresse IP : au-delà de 110 jetons inconnus à la fois, la passerelle répond 429.
+- À réserver à un déploiement neuf : ailleurs, l'historique, les favoris et les correspondances sont rangés sous l'ancien identifiant des personnes, et aucune reprise n'existe encore.
+
 ## Annuaire
 
 Annuaire : la passerelle interroge un LDAP quand `LDAP_URL` est renseigné (`ldaps://` dès que le serveur n'est pas local ; `LDAP_BASE_DN` obligatoire ; `LDAP_BIND_DN` et `LDAP_BIND_PASSWORD` pour un compte lecteur ; `LDAP_USER_FILTER`, par défaut `(objectClass=inetOrgPerson)` ; `LDAP_ATTR_ID`, `_NAME`, `_SURNAME`, `_GIVENNAME`, `_EMAIL`, `_PHONE`, `_MOBILE`, `_EXTENSION`, `_DEPARTMENT`, `_TITLE`, `_PHOTO` (`jpegPhoto` par défaut, `thumbnailPhoto` sur un Active Directory, vide pour ne pas afficher de photos ; JPEG ou PNG de 48 Kio au plus, sinon ignorée) pour un schéma qui s'écarte d'inetOrgPerson ; `LDAP_TLS_CA_FILE` pour une autorité interne). Un seul annuaire par déploiement pour l'instant, servi au tenant `LDAP_TENANT` (par défaut `DEFAULT_TENANT`) : les autres tenants n'ont pas d'annuaire, la configuration par tenant viendra avec l'écran d'administration (étape 7). Sans `LDAP_URL`, l'app affiche que la plateforme n'a pas d'annuaire. Les favoris (100 au plus par personne) sont dans PostgreSQL.

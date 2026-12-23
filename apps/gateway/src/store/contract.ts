@@ -18,6 +18,9 @@ export interface SharedStore extends Store {
   putTicket(ticket: string, identity: { tenantId: string; userId: string }, ttlMs: number): Promise<void>
   /** The identity of the ticket, once: whichever Gateway asks, the ticket is burnt either way; null if unknown, used or late. */
   takeTicket(ticket: string): Promise<{ tenantId: string; userId: string } | null>
+  /** A session the SSO ended, refused by every Gateway until `expiresAt`. */
+  revokeSession(sessionId: string, expiresAt: Date): Promise<void>
+  isSessionRevoked(sessionId: string): Promise<boolean>
   /** Runs `work` unless another Gateway (or this one) runs the same `job` now; whether it ran. The hold ends with `work`, thrown or not. */
   runExclusive(job: string, work: () => Promise<void>): Promise<boolean>
   /** True when `count` events more fit in `limit` per `windowMs` for `key`, whichever Gateway counts them; then they count, otherwise none do. */
@@ -1906,6 +1909,16 @@ export const storeContract = (name: string, make: () => Promise<Store>, replica:
         await wait(400)
         expect(await b.takeTicket('late')).toBeNull()
         expect(await b.takeTicket('early')).toEqual({ tenantId: 'A', userId: 'bob' })
+        await close()
+      })
+
+      it('refuses on every replica a session ended on one, until its time', async () => {
+        const { a, b, close } = await two()
+        expect(await b.isSessionRevoked('s1')).toBe(false)
+        await a.revokeSession('s1', new Date(Date.now() + 60_000))
+        await a.revokeSession('s1', new Date(Date.now() + 90_000))
+        await a.revokeSession('past', new Date(Date.now() - 1_000))
+        expect([await b.isSessionRevoked('s1'), await b.isSessionRevoked('s2'), await b.isSessionRevoked('past')]).toEqual([true, false, false])
         await close()
       })
 

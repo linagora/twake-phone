@@ -1,7 +1,7 @@
 import { LiveKitConferenceBridge, MeetApi } from '@twake/conference-livekit'
 import { buildApp } from './app.js'
 import { createMetrics, metricsPortFromEnv, serveMetrics } from './metrics.js'
-import { authenticatorFromEnv } from './auth.js'
+import { authenticatorFromEnv, oidcFromEnv } from './auth.js'
 import { sweepDialIns, webhookKeyFromEnv } from './conference-sweep.js'
 import { parseKey } from './crypto.js'
 import { StoreDirectory, accessNumberInUse, meetAccessMismatch, reservedInUse, seedUserMap } from './directory.js'
@@ -221,6 +221,7 @@ const hstsMaxAge = env.HSTS_MAX_AGE ? Number(env.HSTS_MAX_AGE) : undefined
 if (hstsMaxAge !== undefined && !(Number.isInteger(hstsMaxAge) && hstsMaxAge >= 0)) throw new Error('HSTS_MAX_AGE must be a number of seconds')
 const metricsPort = metricsPortFromEnv(env)
 const metrics = metricsPort ? createMetrics() : undefined
+const oidc = await oidcFromEnv(env, store)
 const app = await buildApp(registry, {
   store,
   ...(metrics ? { metrics } : {}),
@@ -229,7 +230,8 @@ const app = await buildApp(registry, {
   ...(contacts ? { contacts } : {}),
   ...(directorySync ? { directorySync } : {}),
   ...(hstsMaxAge !== undefined ? { security: { hstsMaxAge, hstsIncludeSubDomains: env.HSTS_INCLUDE_SUBDOMAINS === '1' } } : {}),
-  auth: authenticatorFromEnv(env),
+  auth: authenticatorFromEnv(env, oidc),
+  ...(oidc ? { oidc } : {}),
   ...(push ? { push } : {}),
   ...(key ? { secretsKey: key } : {}),
   webhooks: { policy: { allowHttp: webhookHttp, ...(webhookPorts ? { ports: webhookPorts } : {}) }, open: webhookOpen, deny: webhookDeny },

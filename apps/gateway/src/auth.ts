@@ -1,6 +1,8 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { request as httpRequest } from 'node:http'
 import { request as httpsRequest } from 'node:https'
+import { TooManyNewTokensError, connectOidc, type Oidc } from '@linagora/twake-node-oidc'
+import { bearerToken } from '@linagora/twake-node-oidc/fastify'
 import type { FastifyRequest } from 'fastify'
 import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from 'jose'
 import { MemoryStore } from './store/memory.js'
@@ -185,6 +187,45 @@ export class JwtAuthenticator implements Authenticator {
   }
 }
 
+/** Authenticates an access token of the Twake SSO through the shared library (introspection and userinfo). */
+export class OidcAuthenticator implements Authenticator {
+  constructor(private readonly oidc: Pick<Oidc, 'authenticate'>) {}
+
+  async authenticate(req: FastifyRequest): Promise<Identity> {
+    const token = bearerToken(req)
+    if (!token) throw fail(401, 'Unauthenticated')
+    const person = await this.oidc.authenticate(token).catch((cause: unknown) => {
+      // A flood of made-up tokens: below 500, so that each is not an error in the log.
+      if (cause instanceof TooManyNewTokensError) throw Object.assign(fail(429, 'Too many sign-ins at once'), { headers: { 'retry-after': '1' } })
+      throw Object.assign(new Error('Identity provider unavailable', { cause }), { statusCode: 503 })
+    })
+    if (!person?.organizationId) throw fail(401, 'Unauthenticated')
+    return {
+      userId: person.userId,
+      tenantId: person.organizationId,
+      ...(person.name ? { displayName: person.name } : {}),
+      email: person.email
+    }
+  }
+}
+
+/** Undefined outside AUTH_MODE=oidc. The sessions the SSO ends are kept in `store`, for every replica. */
+export const oidcFromEnv = async (env: NodeJS.ProcessEnv, store: Pick<ReplicaStore, 'isSessionRevoked' | 'revokeSession'>): Promise<Oidc | undefined> => {
+  if (env.AUTH_MODE !== 'oidc') return undefined
+  const { OIDC_ISSUER: issuer, OIDC_CLIENT_ID: clientId, OIDC_CLIENT_SECRET: clientSecret, OIDC_AUDIENCE: audience } = env
+  if (!issuer || !clientId || !clientSecret || !audience) {
+    const missing = Object.entries({ OIDC_ISSUER: issuer, OIDC_CLIENT_ID: clientId, OIDC_CLIENT_SECRET: clientSecret, OIDC_AUDIENCE: audience }).filter(([, value]) => !value)
+    throw new Error(`required in oidc auth mode: ${missing.map(([name]) => name).join(', ')}`)
+  }
+  return connectOidc({
+    issuer: new URL(issuer),
+    clientId,
+    clientSecret,
+    audience,
+    store: { isRevoked: sessionId => store.isSessionRevoked(sessionId), revoke: (sessionId, expiresAt) => store.revokeSession(sessionId, expiresAt) }
+  })
+}
+
 /**
  * Single-use, short-lived tickets for the WebSocket: browsers cannot set headers on a WebSocket, and a
  * long-lived token in a URL ends up in logs and history. The client asks for a ticket over an authenticated
@@ -210,10 +251,10 @@ export class TicketStore {
   }
 }
 
-export type AuthMode = 'dev' | 'cozy' | 'jwt'
+export type AuthMode = 'dev' | 'cozy' | 'jwt' | 'oidc'
 
 /** Builds the authenticator selected by the environment. Refuses to guess: unknown modes fail at startup. */
-export const authenticatorFromEnv = (env: NodeJS.ProcessEnv): Authenticator => {
+export const authenticatorFromEnv = (env: NodeJS.ProcessEnv, oidc?: Oidc): Authenticator => {
   const mode = (env.AUTH_MODE ?? 'cozy') as AuthMode
   const defaultTenant = env.DEFAULT_TENANT ?? 'default'
   const requireTenant = env.MULTI_TENANT === '1'
@@ -238,6 +279,10 @@ export const authenticatorFromEnv = (env: NodeJS.ProcessEnv): Authenticator => {
       ...(env.JWT_TENANT_CLAIM ? { tenantClaim: env.JWT_TENANT_CLAIM } : {}),
       ...(env.JWT_ROLES_CLAIM ? { rolesClaim: env.JWT_ROLES_CLAIM } : {})
     })
+  }
+  if (mode === 'oidc') {
+    if (!oidc) throw new Error('AUTH_MODE=oidc needs the connected SSO (oidcFromEnv)')
+    return new OidcAuthenticator(oidc)
   }
   throw new Error(`Unknown AUTH_MODE: ${String(mode)}`)
 }
