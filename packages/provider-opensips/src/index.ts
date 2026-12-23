@@ -621,9 +621,8 @@ export class OpensipsProvider implements TelephonyProvider, MediaProvider {
     const log = this.config.logger ?? console
     const wanted = new Set([...this.pendingReloads, ...(changed.dispatcher ? ['ds_reload'] : []), ...(changed.registrant ? ['reg_reload'] : []), ...(this.dialplanLoaded ? [] : ['dp_reload'])])
     const reloads = ['ds_reload', 'reg_reload', 'dp_reload'].filter(m => wanted.has(m))
-    if (!reloads.length) return
     if (!this.events) {
-      log.warn(`OpenSIPS: trunks written, ${reloads.join(', ')} not asked (no MI): OpenSIPS reads them at its next start`)
+      if (reloads.length) log.warn(`OpenSIPS: trunks written, ${reloads.join(', ')} not asked (no MI): OpenSIPS reads them at its next start`)
       return
     }
     const failed: string[] = []
@@ -643,6 +642,10 @@ export class OpensipsProvider implements TelephonyProvider, MediaProvider {
       log.warn(`OpenSIPS: trunks written, ${failed.join(', ')} failed: not applied until it reloads them or restarts`)
       throw Object.assign(new Error(`OpenSIPS did not reload the trunks: ${failed.join(', ')}`), { statusCode: 502, code: 'TRUNK_RELOAD_FAILED' })
     }
+    // route[trunk_in] caches whose number is called: one that just changed hands would be refused until it is read again.
+    await this.events.call('cache_remove_chunk', { glob: 'did_org:*' }).catch((err: unknown) =>
+      log.warn(`OpenSIPS: trunks written, the cached owners of the numbers not removed (${err instanceof Error ? err.message : String(err)}): applied within 60 s`)
+    )
   }
 
   /**

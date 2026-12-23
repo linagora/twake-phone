@@ -185,6 +185,8 @@ interface Request {
   ru?: string
   replaces?: boolean
   replies?: number[]
+  /** The organisations whose trunks declare the address it comes from (`attrs` of their rows of `dispatcher`). */
+  declaredBy?: string[]
 }
 
 const newWorld = (db: Db): World => {
@@ -268,6 +270,7 @@ const run = (world: World, req: Request, route: string, params: Value[] = [], so
         return 1
       }
       case 'cache_remove': world.cache.delete(str(1)); return 1
+      case 'ds_is_in_list': return req.declaredBy?.some(tenant => `tenant=${tenant}` === str(5)) ? 1 : -1
       case 'sql_query_one':
       case 'sql_query': {
         const rows = world.db(str(0))
@@ -459,6 +462,96 @@ describe('the organisation of a request while the database is down (ADR 0036, se
     // spec-B has no trunk of its own here: the default trunk is spec-A's, never lent to spec-B with spec-A's 101 number.
     run(world, req, 'route[default_trunk]')
     expect(req.avp.get('t_presented')?.[0] ?? null).not.toBe('+33100000101')
+  })
+})
+
+describe('the organisation of a call from an operator is the one that owns the number called', () => {
+  const owners: Record<string, Value[]> = { '+33100000101': ['spec-A', 'a.example.test'], '+33200000101': ['spec-B', 'b.example.test'] }
+  const trunkIn = routeBody('route[trunk_in]')
+  const step = trunkIn.slice(trunkIn.indexOf('$var(tt_found) = 0;'), trunkIn.indexOf('record_route();'))
+  const operator = () => {
+    const state = { up: true, asked: 0, owners: { ...owners } }
+    const world = newWorld(query => {
+      if (!state.up) return -1
+      if (/auth_username = /.test(query)) return [[query.includes("'0033200000101'") ? '1' : '0']]
+      if (!/FROM dids d JOIN sip_domains/.test(query)) return database(twoOrgs())(query)
+      state.asked++
+      return Object.entries(state.owners).filter(([number]) => query.includes(`'${number}'`)).map(([, row]) => row)
+    })
+    return { world, state }
+  }
+  const incoming = (declaredBy: string[], n1: string, n2 = '', world = operator().world, rU?: string) => {
+    const req = newRequest()
+    if (rU) req.rU = rU
+    req.declaredBy = declaredBy
+    req.var.set('n1', n1)
+    req.var.set('n2', n2)
+    run(world, req, 'route[trunk_in]', [], step)
+    return { replies: req.replies ?? [], tenant: req.avp.get('tenant')?.[0] ?? null, domain: req.avp.get('domain')?.[0] ?? null }
+  }
+
+  it('tells two organisations of the same operator apart', () => {
+    expect(incoming(['spec-A', 'spec-B'], '+33100000101')).toEqual({ replies: [], tenant: 'spec-A', domain: 'a.example.test' })
+    expect(incoming(['spec-A', 'spec-B'], '+33200000101')).toEqual({ replies: [], tenant: 'spec-B', domain: 'b.example.test' })
+  })
+
+  it('refuses a call to an organisation from an address that only another one declares', () => {
+    expect(incoming(['spec-A'], '+33200000101')).toMatchObject({ replies: [404], tenant: null })
+  })
+
+  it('reads the number of the To when that of the Request-URI is no direct number, or not one of this operator', () => {
+    expect(incoming(['spec-B'], '', '+33200000101').tenant).toBe('spec-B')
+    expect(incoming(['spec-B'], '+33300000000', '+33200000101').tenant).toBe('spec-B')
+    expect(incoming(['spec-B'], '+33100000101', '+33200000101').tenant).toBe('spec-B')
+  })
+
+  it('reads the To first when the Request-URI is the user a trunk registers, even one that reads as the number of another organisation', () => {
+    const both = ['spec-A', 'spec-B']
+    const { world, state } = operator()
+    expect(incoming(both, '+33200000101', '+33100000101', world, '0033200000101').tenant).toBe('spec-A')
+    expect(incoming(both, '+33200000101', '+33100000101', world, '+33200000101').tenant).toBe('spec-B')
+    expect(incoming(both, '+33200000101', '+33300000000', world, '0033200000101').tenant).toBe('spec-B')
+    // Not read because the database does not answer: refused rather than given to the wrong organisation.
+    state.up = false
+    world.now = 3600
+    expect(incoming(both, '+33200000101', '+33100000101', world, '0033200000101')).toMatchObject({ replies: [503], tenant: null })
+  })
+
+  it('answers 404 for a number of nobody, asked of the database once in 10 s', () => {
+    const { world, state } = operator()
+    for (const now of [0, 9]) {
+      world.now = now
+      expect(incoming(['spec-A', 'spec-B'], '+33300000000', '', world)).toMatchObject({ replies: [404], tenant: null })
+    }
+    expect(state.asked).toBe(1)
+    state.owners['+33300000000'] = owners['+33100000101']!
+    world.now = 11
+    expect(incoming(['spec-A'], '+33300000000', '', world).tenant).toBe('spec-A')
+  })
+
+  it('takes the organisation of a number as last read while the database does not answer', () => {
+    const { world, state } = operator()
+    incoming(['spec-A'], '+33100000101', '', world)
+    state.up = false
+    world.now = 3600
+    expect(incoming(['spec-A'], '+33100000101', '', world)).toMatchObject({ replies: [], tenant: 'spec-A' })
+  })
+
+  it('answers 503, never 404, for a number not read because the database does not answer', () => {
+    const { world, state } = operator()
+    state.up = false
+    expect(incoming(['spec-A'], '+33100000101', '', world)).toMatchObject({ replies: [503], tenant: null })
+  })
+
+  it('forgets who had a number once the database says nobody has it', () => {
+    const { world, state } = operator()
+    incoming(['spec-A'], '+33100000101', '', world)
+    delete state.owners['+33100000101']
+    world.now = 61
+    expect(incoming(['spec-A'], '+33100000101', '', world).replies).toEqual([404])
+    state.up = false
+    world.now = 120
+    expect(incoming(['spec-A'], '+33100000101', '', world).replies).toEqual([503])
   })
 })
 

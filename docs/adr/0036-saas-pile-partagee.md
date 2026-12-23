@@ -18,7 +18,7 @@ TwakePhone sera vendu en SaaS dans Twake Workplace, à plusieurs organisations. 
 Réglé le 2026-12-16 (journal `packages/provider-opensips/docs/decisions.md`) :
 
 - OpenSIPS : `use_domain 1` sur `auth_db` et `usrloc`. Pas de module `domain` : la table `sip_domains (domain, tenant_id)`, tenue par la passerelle, donne le tenant d'une requête (`route[tenant]`) ; un domaine inconnu est refusé.
-- Le tenant d'une requête est `$avp(tenant)` (lié à la transaction), gardé avec le dialogue ; un appel de l'opérateur prend celui du trunk qui l'a reçu.
+- Le tenant d'une requête est `$avp(tenant)` (lié à la transaction), gardé avec le dialogue ; un appel de l'opérateur prend celui qui a le numéro appelé, si l'un de ses trunks déclare l'adresse d'où vient l'appel.
 - Chaque requête SQL du script nomme le tenant (`subscriber` : le domaine) ; `tenant-isolation.spec.ts` échoue sur celle qui l'oublie.
 - Plusieurs tenants partagent une base OpenSIPS ; les CDR (`acc`, `missed_calls`) et les événements portent `tenant_id`.
 
