@@ -23,6 +23,7 @@ import { HOLDER_RECORD, VOICEMAIL_HELD, holderIdOf, type DirectorySync, type Hol
 import { EventBus, PgEventBus } from './events.js'
 import { historyEntryFor } from './history.js'
 import { ENDED_TTL_SEC, MISSED_TTL_SEC, type PushMessage, type WebPush } from './push.js'
+import type { MemberAccounts } from './member-events.js'
 import type { Metrics } from './metrics.js'
 import type { ProviderRegistry } from './registry.js'
 import { securityHeadersFor, type SecurityOptions } from './security.js'
@@ -227,6 +228,8 @@ export interface BuildOptions {
   pushPurgeGraceMs?: number
   /** Copies the directory's accounts into the user ↔ extension mappings; administrators can run it from the app. */
   directorySync?: DirectorySync
+  /** Keeps the user ↔ extension mappings from the platform's member events, in place of `directorySync`. */
+  memberAccounts?: MemberAccounts
   /** Who administers the platform. Default: from ADMIN_ROLE and ADMIN_USERS. */
   admin?: AdminPolicy
   /** Refuses the addresses a trunk may not have (checkPublicAddresses, several organisations). Absent: all are taken. */
@@ -1613,15 +1616,18 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       })
       .catch(err => app.log.error({ err, tenantId }, 'push for the end of a call not sent'))
   }
-  // A synchronisation that changed who holds which extension: the provider hears it at once.
-  options.directorySync?.onChange((tenantId, extensions) => {
+  // A synchronisation, or a member event, that changed who holds which extension: the provider hears it at once.
+  const extensionsMoved = (tenantId: string, extensions: string[]) => {
     const provider = started.get(tenantId)
     if (provider) void restorePresences(tenantId, provider)
     // The extensions given to someone else lose their mailbox at once, whatever Gateway made the change, and the one that writes the mailboxes hears of it.
     if (provider) void withdrawVoicemail(tenantId, provider, extensions).then(() => syncVoicemail(tenantId, provider))
     // Extensions given to someone else, or to nobody: what was heard of them before is forgotten.
     void checkedPresences(tenantId).catch((err: unknown) => app.log.error({ err, tenantId }, 'presences not checked against the directory'))
-  })
+  }
+  options.directorySync?.onChange(extensionsMoved)
+  options.memberAccounts?.onChange(extensionsMoved)
+  options.memberAccounts?.useTurns(inTurn)
   /** The tenants whose provider this Gateway listens to now. */
   const listened = new Set<string>()
   const listenTo = (tenantId: string, provider: TelephonyProvider) => {
@@ -2669,7 +2675,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
           return reply.code(400).send({ statusCode: 400, code: 'VOICEMAIL_ERASE_USER', error: 'Bad Request', message: 'Give the id of the person (userId)' })
         if ((await store.listMappings(user.tenantId)).some(m => m.userId === userId))
           return reply.code(409).send({ statusCode: 409, code: 'VOICEMAIL_ERASE_HOLDER', error: 'Conflict', message: 'This person holds an extension: their messages are theirs to erase' })
-        const listed = await options.directorySync?.lists(user.tenantId, userId).catch((err: unknown) => {
+        const listed = await (options.directorySync ?? options.memberAccounts)?.lists(user.tenantId, userId).catch((err: unknown) => {
           req.log.error({ err, tenantId: user.tenantId }, 'mailboxes: the directory not read for an erasure an administrator asked')
           throw Object.assign(new Error('The directory did not answer: try again later'), { statusCode: 503, code: 'DIRECTORY_UNAVAILABLE' })
         })

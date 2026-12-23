@@ -1,6 +1,8 @@
+import { RabbitMQClient } from '@linagora/rabbitmq-client'
 import { createLogger } from '@linagora/twake-node-telemetry'
 import { LiveKitConferenceBridge, MeetApi } from '@twake/conference-livekit'
 import { buildApp } from './app.js'
+import { MemberAccounts, consumeMemberEvents } from './member-events.js'
 import { createMetrics, metricsPortFromEnv, serveMetrics } from './metrics.js'
 import { authenticatorFromEnv, oidcFromEnv } from './auth.js'
 import { sweepDialIns, webhookKeyFromEnv } from './conference-sweep.js'
@@ -174,7 +176,10 @@ const groupNumbers = async (tenantId: string) => {
   // The numbers of the call flows (step 11c-2) are no one's extension either.
   return [...(provider.listGroups ? (await provider.listGroups()).map(g => g.number) : []), ...(await store.listCallFlows(tenantId)).map(f => f.number)]
 }
-const directorySync = contacts && env.LDAP_ATTR_EXTENSION ? new DirectorySync({ store, directory: contacts, tenantId: env.LDAP_TENANT ?? tenant, absenceMs: absenceMsOf(env), recordKeepMs: holderRecordKeepMsOf(env), reserved: async t => [...(await groupNumbers(t)), ...(conference && accessNumber ? [accessNumber] : [])] }) : undefined
+const reserved = async (t: string) => [...(await groupNumbers(t)), ...(conference && accessNumber ? [accessNumber] : [])]
+// The member events of the platform (RABBITMQ_URL) give the extensions instead: one source, never both.
+const memberAccounts = env.RABBITMQ_URL ? new MemberAccounts({ store, reserved, serves: t => registry.serves(t), log }) : undefined
+const directorySync = !memberAccounts && contacts && env.LDAP_ATTR_EXTENSION ? new DirectorySync({ store, directory: contacts, tenantId: env.LDAP_TENANT ?? tenant, absenceMs: absenceMsOf(env), recordKeepMs: holderRecordKeepMsOf(env), reserved }) : undefined
 // Webhooks (step 10a, ADR 0020), with SECRETS_KEY: deliveries in https only, on port 443 (80 in http; WEBHOOK_PORTS:
 // others), never to this host or the private networks, unless the operator opens some to one organisation
 // (WEBHOOK_PRIVATE_NETWORKS, `acme=10.20.0.0/16;beta=192.0.2.10`, a bare list for DEFAULT_TENANT: the CRM of that
@@ -234,6 +239,7 @@ const app = await buildApp(registry, {
   directory: new StoreDirectory(store),
   ...(contacts ? { contacts } : {}),
   ...(directorySync ? { directorySync } : {}),
+  ...(memberAccounts ? { memberAccounts } : {}),
   ...(hstsMaxAge !== undefined ? { security: { hstsMaxAge, hstsIncludeSubDomains: env.HSTS_INCLUDE_SUBDOMAINS === '1' } } : {}),
   auth: authenticatorFromEnv(env, oidc),
   ...(oidc ? { oidc } : {}),
@@ -255,6 +261,10 @@ const syncEvery = parseInterval(env.LDAP_SYNC_INTERVAL, 3_600_000)
 if (directorySync && syncEvery > 0) directorySync.start(syncEvery)
 app.addHook('onClose', async () => directorySync?.stop())
 registry.startAll(message => log.warn(message))
+if (memberAccounts) {
+  const memberEvents = consumeMemberEvents(new RabbitMQClient({ url: need('RABBITMQ_URL'), logger: log }), memberAccounts, { log })
+  app.addHook('onClose', memberEvents.close)
+}
 // Extensions and groups kept from before step 6a that are emergency numbers (or other short numbers of the French
 // plan): a call to them goes to the operator, never to whoever has them. Said at each start until changed.
 for (const what of await reservedInUse(store, tenant, await groupNumbers(tenant).catch(() => [])))

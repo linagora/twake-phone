@@ -1,3 +1,4 @@
+import { DeadLetterError, type RabbitMQClient } from '@linagora/rabbitmq-client'
 import { EXTENSION_FORMAT, isReservedNumber } from '@twake/telephony-types'
 import type { Store, UserMapping } from './store/types.js'
 
@@ -71,11 +72,6 @@ export class MemberAccounts {
   /** The turns group writes take in each organisation: a number is never given to a group and to a member at once. */
   useTurns(inTurn: <T>(tenantId: string, run: () => Promise<T>) => Promise<T>) {
     this.inTurn = inTurn
-  }
-
-  /** The Gateway's logger, once it exists. */
-  useLogger(log: NonNullable<MemberAccountsOptions['log']>) {
-    this.opts.log = log
   }
 
   /** Whether the platform still has this person, with or without an extension. */
@@ -167,6 +163,54 @@ export class MemberAccounts {
       } catch (err) {
         this.opts.log?.error({ err }, 'member event: a listener failed')
       }
+    }
+  }
+}
+
+export type MemberEventsClient = Pick<RabbitMQClient, 'init' | 'subscribe' | 'close'>
+
+/** PostgreSQL refuses the values themselves (class 22, data exception): it will each time. */
+const isBadData = (err: unknown) => /^22/.test(String((err as { code?: unknown } | null)?.code))
+
+/**
+ * One queue, read by one Gateway of the deployment, one message at a time: a member's events apply in the order they
+ * happened. A message that cannot be applied (the database down) is tried again until it is, for the same reason.
+ */
+export const consumeMemberEvents = (client: MemberEventsClient, accounts: MemberAccounts, { retryMs = 10_000, log }: { retryMs?: number; log?: MemberAccountsOptions['log'] } = {}) => {
+  let closed = false
+  let timer: NodeJS.Timeout | undefined
+  const handle = async (message: unknown, { routingKey }: { routingKey: string }) => {
+    try {
+      await accounts.apply(routingKey, message)
+    } catch (err) {
+      throw isBadData(err) ? new DeadLetterError((err as Error).message) : err
+    }
+  }
+  const connect = async (): Promise<void> => {
+    try {
+      await client.init()
+      await client.subscribe('b2b', 'b2b.member.*', 'twake-phone.members', handle, {
+        deadLetterExchange: 'twake-phone.dlx',
+        passiveExchanges: true,
+        concurrency: 1,
+        maxRetries: Infinity,
+        maxRetryDelay: 60_000,
+        // RabbitMQ 4 drops a message given back 20 times unless told otherwise; 3.13 refuses the -1 that means never.
+        queueArguments: { 'x-single-active-consumer': true, 'x-delivery-limit': 1_000_000 }
+      })
+    } catch (err) {
+      if (closed) return
+      log?.error({ err }, 'member events: not listening, trying again')
+      timer = setTimeout(() => void connect(), retryMs)
+      timer.unref()
+    }
+  }
+  void connect()
+  return {
+    close: async () => {
+      closed = true
+      clearTimeout(timer)
+      await client.close()
     }
   }
 }
