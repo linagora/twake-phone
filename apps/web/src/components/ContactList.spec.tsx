@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { MemoryRouter } from 'react-router-dom'
 import { describe, expect, it, vi } from 'vitest'
 import type { Contact } from '@twake/telephony-client'
-import { AlertProvider } from '@linagora/twake-mui'
+import { AlertProvider, TwakeMuiThemeProvider } from '@linagora/twake-mui'
 import { ContactList } from './ContactList.js'
 
 vi.mock('../i18n/useT.js', () => ({ useT: () => ({ lang: 'fr', t: (key: string) => key }) }))
@@ -22,7 +22,7 @@ describe('ContactList', () => {
     ]
     const div = document.createElement('div')
     const root = createRoot(div)
-    act(() => root.render(<MemoryRouter><AlertProvider><ContactList contacts={contacts} /></AlertProvider></MemoryRouter>))
+    act(() => root.render(<TwakeMuiThemeProvider><MemoryRouter><AlertProvider><ContactList contacts={contacts} /></AlertProvider></MemoryRouter></TwakeMuiThemeProvider>))
     const imgs = div.querySelectorAll('img')
     expect(imgs).toHaveLength(1)
     expect(imgs[0]?.getAttribute('src')).toBe(photo)
