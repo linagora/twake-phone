@@ -459,6 +459,7 @@
   "admin.trunk.err.sources": "16 adresses IPv4 au plus, sans doublon.",
   "admin.trunk.err.username": "L'identifiant : lettres, chiffres et . _ + -, 64 au plus.",
   "admin.trunk.err.password": "Le mot de passe tient sur une ligne, 64 caractères au plus.",
+  "admin.trunk.err.passwordAgain": "Saisissez de nouveau le mot de passe : le domaine, un serveur, le serveur d'enregistrement, l'identifiant ou le domaine d'authentification a changé.",
   "admin.trunk.err.realm": "Le domaine d'authentification tient sur une ligne, 128 caractères au plus, sans guillemet ni barre oblique inverse.",
   "admin.trunk.err.registrar": "Le serveur d'enregistrement doit être un nom de domaine ou une adresse IPv4, avec un port si besoin.",
   "admin.trunk.err.registerExpires": "Une durée entière de 60 à 3600 secondes.",

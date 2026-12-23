@@ -216,6 +216,13 @@ export const droppedOperatorLines = (f: TrunkForm, current: Trunk | null | undef
   return current.operator.lines.filter(l => !lines.includes(l))
 }
 
+/** Whether the change sends the login elsewhere than where the password kept was given for: the Gateway wants it again. */
+export const passwordNeededAgain = (f: TrunkForm, current: Trunk | null | undefined): boolean => {
+  if (!current?.hasPassword) return false
+  const destination = (t: TrunkForm) => JSON.stringify([t.domain.trim(), splitList(t.proxies), t.registrar.trim(), t.username.trim(), t.realm.trim()])
+  return destination(f) !== destination(trunkForm(current))
+}
+
 /**
  * The trunk as the Gateway takes it (PUT /admin/trunks/:id), or what is wrong. `current`: the trunk being changed (its
  * password is kept unless a new one is typed or its removal asked); `ids`: those of the other trunks.
@@ -248,6 +255,7 @@ export const checkTrunk = (f: TrunkForm, ctx: { current?: Trunk; ids: readonly s
   const willHavePassword = typed ? true : f.removePassword ? false : !!ctx.current?.hasPassword
   if (f.auth === 'register' && !username) problems.username ??= p('admin.trunk.err.registerNeeds')
   if (f.auth === 'register' && !willHavePassword) problems.password ??= p('admin.trunk.err.registerNeeds')
+  if (!typed && !f.removePassword && passwordNeededAgain(f, ctx.current)) problems.password ??= p('admin.trunk.err.passwordAgain')
   if (!f.allowed.length) problems.allowed = p('admin.trunk.err.allowed')
   const international = f.allowed.includes('international')
   const countries = listOf(f.countries, 64, v => TRUNK_COUNTRY.test(v) && !TRUNK_COUNTRY_EXCLUDED.test(v), p('admin.trunk.err.countries'))
@@ -569,6 +577,7 @@ export const refusalOf = <F extends string>(err: unknown, fields: (gatewayField:
 export const trunkRefusal = (err: unknown) =>
   refusalOf<TrunkField>(err, (field, code, detail) => {
     if (code === 'FALLBACK_TARGET') return { field: 'fallbackTarget', problem: p('admin.err.targetUnknown') }
+    if (/^password: required again/.test(detail)) return { field: 'password', problem: p('admin.trunk.err.passwordAgain') }
     if (field === 'countries') return { field: 'countries', problem: p('admin.trunk.err.countries') }
     if (field === 'operator.lines') return { field: 'operatorLines', problem: p('admin.trunk.err.operatorLines') }
     if (field === 'operator.fallback.number') return { field: 'operatorNumber', problem: p('admin.trunk.err.operatorNumber') }
