@@ -17,15 +17,19 @@ const sources = (name, list) => {
   return list
 }
 
+/** The origins, among those that may frame the app, that are not the app. */
+const othersAmong = frameAncestors => frameAncestors.filter(source => source !== "'self'" && source !== "'none'")
+
 /**
  * The policy the served page runs under. Scripts, styles and fonts are the build's only; the page connects to the
  * Gateway (REST and WebSocket) and to the identity provider, plus what `connectSrc` adds (the SIP WebSocket of step 3);
- * `frameAncestors` says who may embed the app ("'none'" by default; the Twake origins once Twake Chat shows it).
- * `contactsUrl`: the page of Twake Contacts the app shows; the app frames nothing else.
+ * `frameAncestors` says who else may embed the app (the Twake origins once Twake Chat shows it). The app embeds itself:
+ * the hidden frame of the silent sign-in goes to the identity provider and comes back to the app.
+ * `contactsUrl`: the page of Twake Contacts the app shows.
  * `styleNonce`: the nonce of the page's answer, carried by the `<style>` tags the design system (twake-mui, through
  * Emotion) writes at runtime; no other inline style runs.
  */
-export const contentSecurityPolicy = ({ gatewayUrl, oidcAuthority, contactsUrl, frameAncestors = ["'none'"], connectSrc = [], styleNonce }) => {
+export const contentSecurityPolicy = ({ gatewayUrl, oidcAuthority, contactsUrl, frameAncestors = [], connectSrc = [], styleNonce }) => {
   for (const [name, value] of Object.entries({ gatewayUrl, oidcAuthority, ...(contactsUrl !== undefined ? { contactsUrl } : {}) })) {
     if (typeof value !== 'string' || !/^https?:\/\//.test(value)) throw new Error(`${name} must be an http(s) URL`)
   }
@@ -42,22 +46,22 @@ export const contentSecurityPolicy = ({ gatewayUrl, oidcAuthority, contactsUrl, 
     `connect-src ${connect.join(' ')}`,
     // The service worker of the notifications (public/sw.js, step 5): ours only.
     "worker-src 'self'",
-    `frame-src ${contactsUrl ? origin(contactsUrl) : "'none'"}`,
+    `frame-src ${[...new Set(["'self'", origin(oidcAuthority), ...(contactsUrl ? [origin(contactsUrl)] : [])])].join(' ')}`,
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",
-    `frame-ancestors ${frameAncestors.join(' ')}`
+    `frame-ancestors ${["'self'", ...othersAmong(frameAncestors)].join(' ')}`
   ].join('; ')
 }
 
-/** Headers of every answer. X-Frame-Options only when nobody may frame the app: with ancestors allowed, the CSP decides. */
-export const securityHeaders = ({ csp, frameAncestors = ["'none'"], hstsMaxAge, hstsIncludeSubDomains = false }) => ({
+/** Headers of every answer. X-Frame-Options only when no other origin may frame the app: with some allowed, the CSP decides. */
+export const securityHeaders = ({ csp, frameAncestors = [], hstsMaxAge, hstsIncludeSubDomains = false }) => ({
   'content-security-policy': csp,
   'x-content-type-options': 'nosniff',
   'referrer-policy': 'no-referrer',
   // Step 3 needs the microphone, for this origin only; nothing else.
   'permissions-policy': 'microphone=(self), camera=(), geolocation=(), payment=()',
-  ...(frameAncestors.length === 1 && frameAncestors[0] === "'none'" ? { 'x-frame-options': 'DENY' } : {}),
+  ...(othersAmong(frameAncestors).length ? {} : { 'x-frame-options': 'SAMEORIGIN' }),
   // max-age=0 retracts a policy sent earlier; subdomains only on request, when every one of them is served over TLS.
   ...(hstsMaxAge !== undefined ? { 'strict-transport-security': `max-age=${hstsMaxAge}${hstsIncludeSubDomains ? '; includeSubDomains' : ''}` } : {})
 })
@@ -67,7 +71,7 @@ export const parseList = value => (value ?? '').split(/[\s,]+/).filter(Boolean)
 
 /**
  * What the server needs, from the environment: the runtime config.json it serves (GATEWAY_URL, OIDC_AUTHORITY,
- * OIDC_CLIENT_ID, optional OIDC_SCOPE, OIDC_PROMPT, OIDC_RESOURCE, CONTACTS_URL), and the policy (CONTACTS_URL,
+ * OIDC_CLIENT_ID, optional OIDC_SCOPE, CONTACTS_URL), and the policy (CONTACTS_URL,
  * FRAME_ANCESTORS, CONNECT_SRC, HSTS_MAX_AGE, HSTS_INCLUDE_SUBDOMAINS=1). A missing or malformed value is a deployment
  * error, named.
  */
@@ -81,9 +85,7 @@ export const settingsFromEnv = env => {
     oidc: {
       authority: need('OIDC_AUTHORITY'),
       clientId: need('OIDC_CLIENT_ID'),
-      ...(env.OIDC_SCOPE ? { scope: env.OIDC_SCOPE } : {}),
-      ...(env.OIDC_PROMPT !== undefined ? { prompt: env.OIDC_PROMPT } : {}),
-      ...(env.OIDC_RESOURCE ? { resource: env.OIDC_RESOURCE } : {})
+      ...(env.OIDC_SCOPE ? { scope: env.OIDC_SCOPE } : {})
     },
     ...(env.CONTACTS_URL ? { contactsUrl: env.CONTACTS_URL } : {})
   }
