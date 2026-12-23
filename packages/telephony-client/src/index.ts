@@ -68,7 +68,8 @@ export { backoffDelay } from './backoff.js'
 
 export interface TelephonyClientOptions {
   baseUrl: string
-  getToken: () => Promise<string>
+  /** The bearer of a request. `refused`: the one the Gateway just answered 401 to; the request goes again if another comes back. */
+  getToken: (refused?: string) => Promise<string>
   /** URL of the user's Cozy instance. Sent with a Cozy token so the Gateway can ask that instance who it belongs to. */
   getInstance?: () => string
 }
@@ -387,16 +388,30 @@ const flowBody = (f: CallFlow, withNumber: boolean) => ({
 export class TelephonyClient {
   constructor(private readonly options: TelephonyClientOptions) {}
 
-  private async request<T>(path: string, init: RequestInit = {}): Promise<T> {
-    const res = await fetch(`${this.options.baseUrl}/api/v1${path}`, {
-      ...init,
-      headers: {
-        'content-type': 'application/json',
-        authorization: `Bearer ${await this.options.getToken()}`,
-        ...(this.options.getInstance ? { 'x-cozy-instance': this.options.getInstance() } : {}),
-        ...init.headers
-      }
+  private async send(path: string, init: RequestInit = {}): Promise<Response> {
+    const sendWith = (token: string) =>
+      fetch(`${this.options.baseUrl}/api/v1${path}`, {
+        ...init,
+        headers: {
+          authorization: `Bearer ${token}`,
+          ...(this.options.getInstance ? { 'x-cozy-instance': this.options.getInstance() } : {}),
+          ...init.headers
+        }
+      })
+    const token = await this.options.getToken()
+    const res = await sendWith(token)
+    if (res.status !== 401) return res
+    const renewed = await this.options.getToken(token).catch(async (cause: unknown) => {
+      await res.text().catch(() => undefined)
+      throw Object.assign(new Error(`Gateway ${res.status} on ${path}`, { cause }), { status: res.status })
     })
+    if (renewed === token) return res
+    await res.text().catch(() => undefined)
+    return sendWith(renewed)
+  }
+
+  private async request<T>(path: string, init: RequestInit = {}): Promise<T> {
+    const res = await this.send(path, { ...init, headers: { 'content-type': 'application/json', ...init.headers } })
     if (!res.ok) {
       // The Gateway says why it refused (a forward target that is not an extension…): `code` for the screen to put
       // into words, `detail` as it said it.
@@ -700,9 +715,7 @@ export class TelephonyClient {
   /** The recording of a message, to play (a WAV); 404 when it is not in the person's mailbox. */
   async getVoicemailAudio(id: string): Promise<Blob> {
     const path = `/voicemails/${encodeURIComponent(id)}/audio`
-    const res = await fetch(`${this.options.baseUrl}/api/v1${path}`, {
-      headers: { authorization: `Bearer ${await this.options.getToken()}`, ...(this.options.getInstance ? { 'x-cozy-instance': this.options.getInstance() } : {}) }
-    })
+    const res = await this.send(path)
     if (!res.ok) {
       await res.text().catch(() => undefined)
       throw Object.assign(new Error(`Gateway ${res.status} on ${path}`), { status: res.status })
@@ -751,9 +764,7 @@ export class TelephonyClient {
   /** The audio of a recording, to play (a WAV); each listening is journalled. */
   async getRecordingAudio(id: string): Promise<Blob> {
     const path = `/supervision/recordings/${encodeURIComponent(id)}/audio`
-    const res = await fetch(`${this.options.baseUrl}/api/v1${path}`, {
-      headers: { authorization: `Bearer ${await this.options.getToken()}`, ...(this.options.getInstance ? { 'x-cozy-instance': this.options.getInstance() } : {}) }
-    })
+    const res = await this.send(path)
     if (!res.ok) {
       await res.text().catch(() => undefined)
       throw Object.assign(new Error(`Gateway ${res.status} on ${path}`), { status: res.status })
