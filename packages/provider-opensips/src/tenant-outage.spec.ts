@@ -216,6 +216,7 @@ const run = (world: World, req: Request, route: string, params: Value[] = [], so
     if (name === 's.select') { const parts = String(v ?? '').split(a[1] ?? ','); const i = Number(a[0]); return parts[i < 0 ? parts.length + i : i] ?? null }
     if (name === 're.subst') { const [, pat, to] = a.join(',').split('/'); return String(v ?? '').replace(new RegExp(pat!), to ?? '') }
     if (name === 's.int') return Number.parseInt(String(v ?? '0'), 10) || 0
+    if (name === 's.decode.hexa') return Buffer.from(String(v ?? ''), 'hex').toString('utf8')
     if (name === 's.tolower') return v === null ? null : String(v).toLowerCase()
     if (name === 's.substr') { const s = String(v ?? ''); const len = Number(a[1]); return s.substr(Number(a[0]), len === 0 ? undefined : len) }
     throw new Error(`transformation not supported: ${t}`)
@@ -338,21 +339,43 @@ const ORGS: Record<string, { tenant: string; domain: string }> = {
   A: { tenant: 'spec-A', domain: 'a.example.test' },
   B: { tenant: 'spec-B', domain: 'b.example.test' }
 }
-/** Answers the queries of route[tenant] (`sip_domains`) and of the default trunk's timer, column by column. */
-const database = (state: { up: boolean; domains: Record<string, string> }): Db => query => {
+interface Trunk { setid: number; number: string; password: string; direct: Value[][] | -1; sites?: Value[][] }
+interface State { up: boolean; domains: Record<string, string>; trunks: Record<string, Trunk> }
+const hex = (s: string) => Buffer.from(s).toString('hex')
+/** Answers the queries of route[tenant] (`sip_domains`) and of the default trunks' timer, column by column. */
+const database = (state: State): Db => query => {
   if (!state.up) return -1
   const quoted = [...query.matchAll(/'([^']*)'/g)].map(m => m[1]!)
-  if (/FROM dispatcher d JOIN sip_domains/.test(query)) return [['spec-A', 'a.example.test']]
+  if (/FROM sip_domains sd LEFT JOIN LATERAL/.test(query))
+    return Object.entries(state.domains).map(([domain, tenant]) => {
+      const t = state.trunks[tenant]
+      return [tenant, domain, t ? [t.setid, 'trunk.example.test', 'e164', 1, t.number, hex('login'), hex(t.password), '', ''].join('|') : '0']
+    })
   if (/sip_domains/.test(query)) {
     const domain = quoted.find(q => q in state.domains)
     return domain ? [[state.domains[domain]!, 1]] : []
   }
-  if (/^SELECT setid, domain/.test(query)) return quoted.includes('spec-A') ? [[7, 'trunk.example.test', 'e164', 1, '', '', '', 0, '+33100000000']] : []
-  if (/FROM subscriber s CROSS JOIN LATERAL/.test(query)) return quoted.includes('spec-A') ? [['101', '+33100000101']] : []
-  if (/FROM emergency_sites/.test(query)) return []
+  const trunk = Object.entries(state.trunks).find(([tenant]) => quoted.includes(tenant))?.[1]
+  if (/FROM subscriber s CROSS JOIN LATERAL/.test(query)) return trunk?.direct ?? []
+  if (/FROM emergency_sites/.test(query)) return trunk?.sites ?? []
   throw new Error(`a query the spec's database does not know: ${query.slice(0, 120)}`)
 }
-const twoOrgs = () => ({ up: true, domains: { [ORGS.A!.domain]: ORGS.A!.tenant, [ORGS.B!.domain]: ORGS.B!.tenant } })
+const twoOrgs = (): State => ({
+  up: true,
+  domains: { [ORGS.A!.domain]: ORGS.A!.tenant, [ORGS.B!.domain]: ORGS.B!.tenant },
+  trunks: { 'spec-A': { setid: 7, number: '+33100000000', password: 'a|b;$c', direct: [['101', '+33100000101']] } }
+})
+const trunkOfB = (): Trunk => ({ setid: 8, number: '+33200000000', password: 'secret-b', direct: [['101', '+33200000101']] })
+const readDefaultTrunks = (world: World) => run(world, newRequest(), 'timer_route[default_trunk, 15]')
+/** What an emergency call of this extension takes: the result of route[default_trunk], and the trunk it wrote. */
+const emergencyOf = (world: World, tenant: string, caller = '101') => {
+  const req = newRequest()
+  req.avp.set('tenant', [tenant])
+  req.avp.set('caller', [caller])
+  const code = run(world, req, 'route[default_trunk]')
+  const avp = (name: string) => req.avp.get(name)?.[0] ?? null
+  return { code, setid: avp('t_setid'), presented: avp('t_presented'), user: avp('t_user'), password: avp('t_pass'), realm: avp('t_realm'), pai: avp('t_pai') }
+}
 
 const tenantOf = (world: World, domain: string) => {
   const req = newRequest()
@@ -420,7 +443,6 @@ describe('the organisation of a request while the database is down (ADR 0036, se
     const world = newWorld(database(state))
     // Before the outage: the timer read the default trunk and the direct numbers; 101 registered.
     run(world, newRequest(), 'timer_route[default_trunk, 15]')
-    expect(world.shv.get('dt_setid')).toBe(7)
     expect(tenantOf(world, 'a.example.test').tenant).toBe('spec-A')
     state.up = false
     for (let t = 15; t <= 600; t += 15) {
@@ -462,6 +484,102 @@ describe('the organisation of a request while the database is down (ADR 0036, se
     // spec-B has no trunk of its own here: the default trunk is spec-A's, never lent to spec-B with spec-A's 101 number.
     run(world, req, 'route[default_trunk]')
     expect(req.avp.get('t_presented')?.[0] ?? null).not.toBe('+33100000101')
+  })
+})
+
+describe('the default trunk of each organisation, as last read (ADR 0036)', () => {
+  it('gives an emergency call the trunk of its own organisation, however long the database is down', () => {
+    const state = twoOrgs()
+    state.trunks['spec-B'] = trunkOfB()
+    const world = newWorld(database(state))
+    readDefaultTrunks(world)
+    state.up = false
+    world.now = 3600
+    readDefaultTrunks(world)
+    expect(emergencyOf(world, 'spec-A')).toEqual({ code: 1, setid: 7, presented: '+33100000101', user: 'login', password: 'a|b;$c', realm: '', pai: 1 })
+    expect(emergencyOf(world, 'spec-B')).toEqual({ code: 1, setid: 8, presented: '+33200000101', user: 'login', password: 'secret-b', realm: '', pai: 1 })
+    expect(emergencyOf(world, 'spec-B', '102')).toMatchObject({ code: 1, setid: 8, presented: '+33200000000' })
+  })
+
+  it('forgets the trunk of the organisation that has none any more, and keeps the other\'s', () => {
+    const state = twoOrgs()
+    state.trunks['spec-B'] = trunkOfB()
+    const world = newWorld(database(state))
+    readDefaultTrunks(world)
+    delete state.trunks['spec-A']
+    readDefaultTrunks(world)
+    expect(emergencyOf(world, 'spec-A')).toMatchObject({ code: -1, setid: null })
+    expect(emergencyOf(world, 'spec-B')).toMatchObject({ code: 1, setid: 8 })
+  })
+
+  it('keeps the direct numbers of an organisation whose read fails while the other\'s succeeds', () => {
+    const state = twoOrgs()
+    state.trunks['spec-B'] = trunkOfB()
+    const world = newWorld(database(state))
+    readDefaultTrunks(world)
+    state.trunks['spec-A']!.direct = -1
+    state.trunks['spec-B'].direct = []
+    readDefaultTrunks(world)
+    expect(emergencyOf(world, 'spec-A').presented).toBe('+33100000101')
+    expect(emergencyOf(world, 'spec-B').presented).toBe('+33200000000')
+  })
+
+  it('presents no direct number of the default trunk before, when those of the new one are not read yet', () => {
+    const state = twoOrgs()
+    const world = newWorld(database(state))
+    readDefaultTrunks(world)
+    state.trunks['spec-A'] = { ...state.trunks['spec-A']!, setid: 9, number: '+33100000900', direct: -1 }
+    readDefaultTrunks(world)
+    expect(emergencyOf(world, 'spec-A')).toMatchObject({ code: 1, setid: 9, presented: '+33100000900' })
+  })
+
+  it('reads the numbers of the trunk it has just read, whichever is the first by then', () => {
+    const queries: string[] = []
+    const answer = database(twoOrgs())
+    readDefaultTrunks(newWorld(query => { queries.push(query); return answer(query) }))
+    const numbers = queries.filter(q => /FROM subscriber s CROSS JOIN|FROM emergency_sites/.test(q))
+    expect(numbers).toHaveLength(2)
+    for (const q of numbers) expect(q).toContain("trunk_id = (SELECT id FROM trunks WHERE tenant_id = 'spec-A' AND setid = 7)")
+  })
+
+  it('stops asking a database that no longer answers, and still keeps the trunk of every organisation', () => {
+    const state: State = { up: true, domains: {}, trunks: {} }
+    for (let i = 1; i <= 20; i++) {
+      state.domains[`o${i}.example.test`] = `spec-${i}`
+      state.trunks[`spec-${i}`] = { ...trunkOfB(), setid: i, direct: -1 }
+    }
+    let asked = 0
+    const answer = database(state)
+    const world = newWorld(query => {
+      if (/FROM sip_domains sd LEFT JOIN/.test(query)) return answer(query)
+      asked++
+      return -1
+    })
+    readDefaultTrunks(world)
+    expect(asked).toBe(4)
+    expect(emergencyOf(world, 'spec-20')).toMatchObject({ code: 1, setid: 20 })
+  })
+
+  it('has the trunk of every organisation before it reads the numbers of the first', () => {
+    const state = twoOrgs()
+    state.trunks['spec-B'] = trunkOfB()
+    const answer = database(state)
+    const known: string[][] = []
+    const world: World = newWorld(query => {
+      if (/FROM subscriber s CROSS JOIN LATERAL/.test(query)) known.push([...world.cache.keys()].filter(k => k.startsWith('dt:')))
+      return answer(query)
+    })
+    readDefaultTrunks(world)
+    expect(known[0]?.sort()).toEqual(['dt:spec-A', 'dt:spec-B'])
+  })
+
+  it('presents the number of the caller\'s site on the trunk of its organisation', () => {
+    const state = twoOrgs()
+    state.trunks['spec-B'] = { ...trunkOfB(), sites: [['101', '+33200000999']] }
+    const world = newWorld(database(state))
+    readDefaultTrunks(world)
+    expect(emergencyOf(world, 'spec-B').presented).toBe('+33200000999')
+    expect(emergencyOf(world, 'spec-A').presented).toBe('+33100000101')
   })
 })
 
