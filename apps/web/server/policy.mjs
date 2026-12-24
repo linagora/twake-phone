@@ -74,9 +74,10 @@ export const parseList = value => (value ?? '').split(/[\s,]+/).filter(Boolean)
 
 /**
  * What the server needs, from the environment: the runtime config.json it serves (GATEWAY_URL, OIDC_AUTHORITY,
- * OIDC_CLIENT_ID, optional OIDC_SCOPE, CONTACTS_URL, PLATFORM_ORIGINS), and the policy (CONTACTS_URL, FRAME_ANCESTORS,
- * CONNECT_SRC, PLATFORM_ORIGINS, HSTS_MAX_AGE, HSTS_INCLUDE_SUBDOMAINS=1). A missing or malformed value is a deployment
- * error, named. `ignored`: the variables of an older version still set, which no longer do anything.
+ * OIDC_CLIENT_ID, optional OIDC_SCOPE, CONTACTS_URL, PLATFORM_ORIGINS, WORKPLACE_APP_ORIGINS), and the policy (CONTACTS_URL,
+ * FRAME_ANCESTORS, CONNECT_SRC, PLATFORM_ORIGINS, HSTS_MAX_AGE, HSTS_INCLUDE_SUBDOMAINS=1). A missing or malformed value is a deployment
+ * error, named. `ignored`: the variables of an older version still set, which no longer do anything. `anyFrameCommands`:
+ * pages may frame the app, and none is named as the Workplace app, so each of them sees the calls and gives orders on them.
  */
 export const settingsFromEnv = env => {
   const need = name => {
@@ -84,6 +85,13 @@ export const settingsFromEnv = env => {
     return env[name]
   }
   const platformOrigins = parseList(env.PLATFORM_ORIGINS)
+  const workplaceApps = parseList(env.WORKPLACE_APP_ORIGINS)
+  for (const item of workplaceApps) {
+    // A browser leaves :443 out of an origin: with it, the item would match no page.
+    if (!/^https:\/\/[a-z0-9.*-]+(:(?!443$)\d+)?$/i.test(item)) throw new Error(`WORKPLACE_APP_ORIGINS: ${JSON.stringify(item)} is not an https origin (such as https://*-phone.example.org)`)
+    // In one of the last two names, * would take in domains of anyone.
+    if (/\*[^.]*(\.[^.]*)?$/.test(item)) throw new Error(`WORKPLACE_APP_ORIGINS: ${JSON.stringify(item)} has a * in its domain (it goes before it, as in https://*-phone.example.org)`)
+  }
   const config = {
     gatewayUrl: need('GATEWAY_URL'),
     oidc: {
@@ -92,7 +100,8 @@ export const settingsFromEnv = env => {
       ...(env.OIDC_SCOPE ? { scope: env.OIDC_SCOPE } : {})
     },
     ...(env.CONTACTS_URL ? { contactsUrl: env.CONTACTS_URL } : {}),
-    ...(platformOrigins.length ? { platformOrigins } : {})
+    ...(platformOrigins.length ? { platformOrigins } : {}),
+    ...(workplaceApps.length ? { workplaceApps } : {})
   }
   const frameAncestors = parseList(env.FRAME_ANCESTORS)
   const hstsMaxAge = env.HSTS_MAX_AGE ? Number(env.HSTS_MAX_AGE) : undefined
@@ -110,6 +119,7 @@ export const settingsFromEnv = env => {
     config,
     policy,
     ignored: ['OIDC_PROMPT', 'OIDC_RESOURCE'].filter(name => env[name]),
+    anyFrameCommands: frameAncestors.length > 0 && !workplaceApps.length,
     port: Number(env.PORT ?? 8080),
     host: env.HOST ?? '0.0.0.0'
   }

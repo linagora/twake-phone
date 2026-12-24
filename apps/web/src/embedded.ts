@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import type { SoftCall } from '@twake/softphone'
 import { usePhone } from './softphone.js'
+import { isWorkplaceApp } from './workplaceApp.js'
 
 /**
  * TwakePhone shown in the frame of its Twake Workplace app (`apps/workplace`, ADR 0032). The identity provider refuses
@@ -34,19 +35,19 @@ export const dialRequestOf = (event: Pick<MessageEvent, 'source' | 'data'>, pare
 }
 
 /** Opens the dialer on the numbers the parent page posts, when framed and signed in, and says it took each one. */
-export const ParentDial = () => {
+export const ParentDial = ({ workplaceApps }: { workplaceApps?: string[] | undefined }) => {
   const navigate = useNavigate()
   useEffect(() => {
     if (!isFramed()) return
     const onMessage = (event: MessageEvent) => {
       const request = dialRequestOf(event, window.parent)
-      if (!request) return
+      if (!request || !isWorkplaceApp(event.origin, workplaceApps)) return
       void navigate(request.path)
       window.parent.postMessage({ type: DIAL_ACK, id: request.id }, event.origin)
     }
     window.addEventListener('message', onMessage)
     return () => window.removeEventListener('message', onMessage)
-  }, [navigate])
+  }, [navigate, workplaceApps])
   return null
 }
 
@@ -109,7 +110,7 @@ export const commandOf = (event: Pick<MessageEvent, 'source' | 'origin' | 'data'
 }
 
 /** Tells the parent the calls as they change, and carries out its orders on them, when framed. */
-export const ParentCalls = () => {
+export const ParentCalls = ({ workplaceApps }: { workplaceApps?: string[] | undefined }) => {
   const { calls } = usePhone()
   const [origin, setOrigin] = useState<string>()
   const current = useRef(calls)
@@ -123,14 +124,14 @@ export const ParentCalls = () => {
     const ask = async () => {
       for (let tries = 0; tries < 5 && !cancelled; tries++) {
         const found = await parentOrigin(1_000)
-        if (found) return !cancelled && setOrigin(found)
+        if (found) return !cancelled && isWorkplaceApp(found, workplaceApps) && setOrigin(found)
       }
     }
     void ask()
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [workplaceApps])
   // Said at each change, and again every 10 s while there are calls: a parent that no longer hears it (this frame
   // crashed) forgets them. Signed out or gone: no call.
   useEffect(() => {

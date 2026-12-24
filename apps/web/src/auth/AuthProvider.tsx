@@ -24,7 +24,7 @@ const describe = (err: unknown) => (err instanceof Error ? err.message : String(
  * sign in there. Framed (ADR 0032), the identity provider refuses to be shown: the page around the app goes there and comes
  * back. When it stays, the person clicks, and signs in in a popup.
  */
-export const AuthProvider = ({ platformOrigins, children }: { platformOrigins?: string[] | undefined; children: ReactNode }) => {
+export const AuthProvider = ({ platformOrigins, workplaceApps, children }: { platformOrigins?: string[] | undefined; workplaceApps?: string[] | undefined; children: ReactNode }) => {
   const [state, setState] = useState<AuthState>({ status: 'loading' })
   const session = useMemo(
     () =>
@@ -56,7 +56,7 @@ export const AuthProvider = ({ platformOrigins, children }: { platformOrigins?: 
       login => {
         // Null: the page is on its way to the identity provider.
         if (!login) return
-        const workplace = workplaceToReturnTo(platformOrigins)
+        const workplace = workplaceToReturnTo(platformOrigins, workplaceApps)
         if (workplace) leaveFor(workplace)
         else enter(login)
       },
@@ -67,7 +67,7 @@ export const AuthProvider = ({ platformOrigins, children }: { platformOrigins?: 
         if (loginRequired && isFramed()) askWorkplaceToSignIn()
       }
     )
-  }, [enter, platformOrigins])
+  }, [enter, platformOrigins, workplaceApps])
 
   useEffect(() => onSessionEndedElsewhere(() => session.end(() => setState({ status: 'anonymous' }))), [session])
 
