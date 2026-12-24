@@ -156,6 +156,7 @@ Toutes les variables (comptes, téléphonie, webhooks, OVHcloud, messagerie, par
 | `yarn e2e:web` | l'app dans Chromium : connexion, administration, réglages |
 | `yarn e2e:sip` | de vrais appels entre navigateurs à travers OpenSIPS et rtpengine (`BROWSER=chromium`, `firefox` ou `msedge`) ; demande la stack SIP |
 | `node apps/web/test/trunk.sip.mjs` | le trunk, l'anti-fraude et les urgences, sans navigateur, sur la même stack |
+| `node apps/web/test/trunk-orgs.sip.mjs` | les trunks de plusieurs organisations sur cette stack, sans navigateur |
 | `yarn e2e:pilot` | un kit pilote déployé, depuis un navigateur |
 
 La CI joue `yarn test`, `yarn e2e:web` et le kit pilote à chaque PR ; `yarn e2e:sip` (trois navigateurs) et `trunk.sip.mjs` tournent sur main, chaque nuit, et sur une PR qui porte le label `e2e-sip`. Détail de chaque commande : [docs/TESTS.md](docs/TESTS.md).

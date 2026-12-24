@@ -1,0 +1,196 @@
+// The trunks of several organisations on one SIP stack (ADR 0036), without a browser: acme and beta are customers of the
+// same operator, which calls from one address, and both have an extension 101 and 102; gamma has no trunk. Same stack
+// and variables as trunk.sip.mjs (SIP_UDP, SIP_TRUNK, TRUNK_ADVERTISE, OPENSIPS_DB_URL, OPENSIPS_MI_URL), to run after
+// it, never at the same time. Fictional numbers only. What it writes is removed at the end.
+import { randomBytes } from 'node:crypto'
+import { createSocket } from 'node:dgram'
+import pg from 'pg'
+import { SubscriberProvisioner } from '../../../packages/provider-opensips/dist/subscriber.js'
+import { sipPhone } from './sip-phone.mjs'
+import { startOperator } from './sip-trunk.mjs'
+
+const SIP_UDP = process.env.SIP_UDP ?? '127.0.0.1:5060'
+const SIP_TRUNK = process.env.SIP_TRUNK ?? '127.0.0.1:5070'
+const TRUNK_ADVERTISE = process.env.TRUNK_ADVERTISE ?? ''
+const DB_URL = process.env.OPENSIPS_DB_URL ?? 'postgres://twake:twake@127.0.0.1:54320/twake'
+const [miHost, miPort] = (process.env.OPENSIPS_MI_URL ?? 'udp:127.0.0.1:8880').replace(/^udp:/, '').split(':')
+const PASSWORD = 'not-a-real-password'
+/** timer_route[default_trunk] reads the default trunks every 15 s. */
+const DEFAULT_TRUNK_READ_MS = 17_000
+
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
+const header = (msg, name) => msg?.headers.get(name)?.[0] ?? ''
+let failed = 0
+const step = async (name, fn) => {
+  try {
+    await fn()
+    console.log(`ok   ${name}`)
+  } catch (err) {
+    failed++
+    console.log(`FAIL ${name}\n     ${err instanceof Error ? err.message : String(err)}`)
+  }
+}
+const expect = (what, ok, detail = '') => {
+  if (!ok) throw new Error(`${what}${detail ? `: ${detail}` : ''}`)
+}
+const mi = (method, params) =>
+  new Promise((resolve, reject) => {
+    const s = createSocket('udp4')
+    const t = setTimeout(() => (s.close(), reject(new Error(`MI ${method}: no answer`))), 3000)
+    s.on('message', m => {
+      clearTimeout(t)
+      s.close()
+      resolve(JSON.parse(m.toString()))
+    })
+    s.send(JSON.stringify({ jsonrpc: '2.0', method, id: 1, ...(params ? { params } : {}) }), Number(miPort), miHost)
+  })
+const reload = async () => {
+  for (const m of ['ds_reload', 'reg_reload', 'dp_reload']) await mi(m)
+}
+
+const nat = TRUNK_ADVERTISE ? { [TRUNK_ADVERTISE.includes(':') ? TRUNK_ADVERTISE : `${TRUNK_ADVERTISE}:${SIP_TRUNK.split(':')[1]}`]: SIP_TRUNK } : {}
+const org = async (name, { user, number, sources, extensions = ['101', '102'] }) => {
+  const tenantId = `trunk-orgs-${name}`
+  const domain = `${name}.trunk-orgs.test`
+  const prov = new SubscriberProvisioner({ databaseUrl: DB_URL, realm: domain })
+  await prov.ensureSchema()
+  await prov.claimDomain(tenantId)
+  const tables = prov.trunkTables({ tenantId, socket: `udp:${SIP_TRUNK}`, ...(TRUNK_ADVERTISE ? { advertise: TRUNK_ADVERTISE } : {}) })
+  const phones = {}
+  for (const ext of extensions) {
+    const secret = randomBytes(8).toString('hex')
+    await prov.setSipSecret(ext, secret, `${tenantId}-${ext}`)
+    phones[ext] = await sipPhone({ proxy: SIP_UDP, domain, user: ext, password: secret })
+  }
+  if (!user) return { tenantId, prov, tables, phones }
+  // The operator's side of this customer: its own account and port, the address every customer has.
+  const operator = await startOperator({ opensips: SIP_TRUNK, user, password: PASSWORD, nat })
+  // The same ids in both organisations: they are only unique within one.
+  const trunk = { id: 'main', auth: 'register', domain: 'operator.example', proxies: [operator.address], ...(sources ? { sources } : {}), username: user, password: PASSWORD, codecs: ['PCMA'], numberFormat: 'e164', defaultNumber: `${number}0` }
+  const did = { id: 'desk', trunkId: 'main', first: `${number}1`, last: `${number}1`, target: '101' }
+  return { tenantId, prov, tables, phones, operator, trunk, did }
+}
+
+const acme = await org('acme', { user: 'acme-line', number: '+3319900040' })
+const beta = await org('beta', { user: 'beta-line', number: '+3319900050', sources: ['127.0.0.4'] })
+const gamma = await org('gamma', { extensions: ['101'] })
+const orgs = [acme, beta, gamma]
+const betaOnly = await startOperator({ opensips: SIP_TRUNK, user: 'beta-line', password: PASSWORD, nat, bind: '127.0.0.4' })
+const db = new pg.Client({ connectionString: DB_URL })
+await db.connect()
+
+const rang = (phone, callId) => [...phone.calls.values()].some(c => c.callId === callId && c.invite)
+const sentTo = (operator, call) => operator.state.attempts.some(a => header(a, 'call-id') === call.callId)
+/** A call placed by `from` reaches its own operator account, presenting `number`, and never `other`'s. */
+const goesOut = async (from, other, dialled, number) => {
+  from.operator.state.next.push({ reply: '486 Busy Here' })
+  const call = await from.phones['101'].dial(dialled)
+  const at = await from.operator.until(`the call to ${dialled}`, () => from.operator.state.invites.find(c => c.callId === call.callId), 10_000)
+  expect('the number presented', header(at.invite, 'from').includes(`sip:${number}@`), header(at.invite, 'from'))
+  expect("nothing on the other organisation's trunk", !sentTo(other.operator, call))
+}
+/** A call of `operator` to `number` rings 101 of `to`, never that of `other`. */
+const comesIn = async (operator, number, to, other) => {
+  const placed = await operator.call(number)
+  const answer = await placed.final
+  expect('answered', answer.status === 200, answer.first)
+  expect('its 101 rang', rang(to.phones['101'], placed.callId))
+  expect("the other organisation's 101 did not", !rang(other.phones['101'], placed.callId))
+  expect('BYE', (await placed.hangup()).status === 200)
+}
+
+try {
+  await step('both organisations register their trunk with the same operator', async () => {
+    for (const o of [acme, beta]) await o.tables.set([o.trunk], [o.did])
+    await reload()
+    for (const o of [acme, beta]) await o.operator.registered(1)
+    for (const o of orgs) for (const p of Object.values(o.phones)) expect(`registration of ${p.user}`, (await p.register()) === 200)
+  })
+
+  await step('102 calls 101: the one of its own organisation answers', async () => {
+    for (const [o, other] of [[acme, beta], [beta, acme]]) {
+      const call = await o.phones['102'].dial('101')
+      expect('answered', call.final.status === 200, call.final.first)
+      expect('its 101 rang', rang(o.phones['101'], call.callId))
+      expect("the other organisation's 101 did not", !rang(other.phones['101'], call.callId))
+      await o.phones['102'].hangup(call)
+    }
+  })
+
+  await step("a call from the operator's one address goes to the organisation that has the number", async () => {
+    await comesIn(acme.operator, acme.did.first, acme, beta)
+    await comesIn(acme.operator, beta.did.first, beta, acme)
+    await comesIn(beta.operator, acme.did.first, acme, beta)
+  })
+
+  await step("a server only beta declares reaches beta's number, and not acme's (404)", async () => {
+    await comesIn(betaOnly, beta.did.first, beta, acme)
+    const placed = await betaOnly.call(acme.did.first)
+    const answer = await placed.final
+    expect("acme's number", answer.status === 404, answer.first)
+    expect("acme's 101 did not ring", !rang(acme.phones['101'], placed.callId))
+  })
+
+  await step("a call out leaves by the trunk of the caller's organisation, with its number", async () => {
+    await goesOut(acme, beta, '0199009999', acme.did.first)
+    await goesOut(beta, acme, '0199009999', beta.did.first)
+  })
+
+  await step('an organisation without a trunk cannot call out through those of the others', async () => {
+    const call = await gamma.phones['101'].dial('0199009999')
+    expect('refused', call.final.status >= 400, call.final.first)
+    for (const o of [acme, beta]) expect('nothing sent', !sentTo(o.operator, call))
+  })
+
+  await step('a number or a registration of another organisation is refused (409), and changes nothing', async () => {
+    const refusal = (trunk, did) => beta.tables.set([trunk], [did]).then(() => undefined, err => `${err.statusCode} ${err.code}`)
+    const number = await refusal(beta.trunk, { ...beta.did, first: acme.did.first, last: acme.did.first })
+    expect('the number', number === '409 NUMBER_OTHER_TENANT', String(number))
+    const registration = await refusal({ ...beta.trunk, username: acme.trunk.username }, beta.did)
+    expect('the registration', registration === '409 REGISTRATION_OTHER_TENANT', String(registration))
+    await reload()
+    await comesIn(beta.operator, beta.did.first, beta, acme)
+  })
+
+  await step('while the trunks cannot be read, 112 leaves by the trunk of its own organisation, and by none without one', async () => {
+    await sleep(DEFAULT_TRUNK_READ_MS)
+    const locker = new pg.Client({ connectionString: DB_URL })
+    await locker.connect()
+    try {
+      await locker.query('BEGIN')
+      await locker.query('LOCK TABLE trunks IN ACCESS EXCLUSIVE MODE')
+      await goesOut(acme, beta, '112', acme.did.first)
+      await goesOut(beta, acme, '112', beta.did.first)
+      const call = await gamma.phones['101'].dial('112')
+      expect('without a trunk', call.final.status === 503, call.final.first)
+      for (const o of [acme, beta]) expect('nothing sent', !sentTo(o.operator, call))
+    } finally {
+      await locker.query('ROLLBACK').catch(() => undefined)
+      await locker.end()
+    }
+  })
+
+  await step("an organisation that removes its trunk leaves the other's in service", async () => {
+    await acme.tables.set([], [])
+    await reload()
+    await goesOut(beta, acme, '0199009999', beta.did.first)
+    await comesIn(beta.operator, beta.did.first, beta, acme)
+  })
+} finally {
+  for (const o of orgs) {
+    await o.tables.set([], []).catch(err => console.log(`trunks not removed: ${err.message}`))
+    for (const [ext, p] of Object.entries(o.phones)) {
+      await p.close().catch(() => undefined)
+      await o.prov.removeSipSecret(ext).catch(() => undefined)
+    }
+    await db.query('DELETE FROM sip_domains WHERE tenant_id = $1', [o.tenantId]).catch(() => undefined)
+    await o.prov.close()
+    await o.operator?.close()
+  }
+  await betaOnly.close()
+  await reload().catch(() => undefined)
+  for (const glob of ['*dom:*', '*did_org:*']) await mi('cache_remove_chunk', { glob }).catch(() => undefined)
+  await db.end()
+}
+console.log(failed ? `${failed} step(s) failed` : 'all steps passed')
+process.exit(failed ? 1 : 0)

@@ -179,7 +179,9 @@ jobs:
       # OpenSIPS y est tué (SIGKILL) puis relancé pendant des appels : ils doivent survivre (revue 6b, n°5).
       - name: Trunk SIP (téléphones et opérateurs simulés, sans navigateur)
         if: matrix.browser == 'chromium'
-        run: node apps/web/test/trunk.sip.mjs
+        run: |
+          node apps/web/test/trunk.sip.mjs
+          node apps/web/test/trunk-orgs.sip.mjs
         env:
           OPENSIPS_DB_URL: postgres://twake:twake@127.0.0.1:54320/twake
           OPENSIPS_RESTART: docker compose -f docker/docker-compose.sip.yml kill -s KILL opensips && docker compose -f docker/docker-compose.sip.yml up -d --wait --wait-timeout 120 opensips
