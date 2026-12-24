@@ -8,7 +8,7 @@ describe('serveApp', () => {
   let web
   beforeAll(async () => {
     const dir = await mkdtemp(join(tmpdir(), 'twakephone-web-'))
-    await writeFile(join(dir, 'index.html'), '<!doctype html><head><title>TwakePhone</title></head>')
+    await writeFile(join(dir, 'index.html'), `<!doctype html><head><meta http-equiv="Content-Security-Policy" content="default-src 'self'"><title>TwakePhone</title></head>`)
     await mkdir(join(dir, 'static'))
     await writeFile(join(dir, 'static', 'app.abc123.js'), 'console.log(1)')
     await writeFile(join(dir, 'public.json'), '{"dev":true}')
@@ -72,6 +72,12 @@ describe('serveApp', () => {
     expect(head.status).toBe(200)
     expect(Number(head.headers.get('content-length'))).toBeGreaterThan(Buffer.byteLength('<!doctype html><head><title>TwakePhone</title></head>'))
     expect(await head.text()).toBe('')
+  })
+
+  it('leaves its own CSP alone on the page: the one of the build is for a host that sends none', async () => {
+    const res = await get('/')
+    expect(res.headers.get('content-security-policy')).toContain("default-src 'self'")
+    expect(await res.text()).not.toContain('http-equiv')
   })
 
   it('gives each page a nonce of its own for the styles of the design system, in its CSP and its <meta>', async () => {

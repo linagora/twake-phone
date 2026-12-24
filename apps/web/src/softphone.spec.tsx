@@ -88,6 +88,17 @@ describe('SoftphoneProvider, the conferences this window made (third review of t
     expect(setInCall).toHaveBeenLastCalledWith(false)
   })
 
+  it('has the browser ask before the page is left during a call, and only then', () => {
+    const leaves = () => window.dispatchEvent(new Event('beforeunload', { cancelable: true }))
+    expect(leaves()).toBe(true)
+    activeCalls = [first]
+    act(() => softphoneOptions!.onCallChange(first))
+    expect(leaves()).toBe(false)
+    activeCalls = []
+    act(() => softphoneOptions!.onCallChange({ ...first, state: 'ended' }))
+    expect(leaves()).toBe(true)
+  })
+
   it("keeps the room of the conference it made and who it began with, until the room's call ends", async () => {
     roomCall = theRoomsCall
     await act(() => phone.addParticipant(first, '103'))

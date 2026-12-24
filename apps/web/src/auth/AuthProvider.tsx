@@ -1,10 +1,12 @@
-import { LoginRequiredError, logOut, onSessionEndedElsewhere, relayCallback, resumeSession, signInWithPopup, startLogin } from '@linagora/twake-oidc'
+import { LoginRequiredError, logOut, onSessionEndedElsewhere, relayCallback, resumeSession, signInWithPopup, startLogin, type SignInResult } from '@linagora/twake-oidc'
+import type { Sdk } from '@linagora/twake-sdk'
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { isFramed } from '../embedded.js'
 import { CALLBACK_PATH, type Profile } from './oidc.js'
+import { platformOf, retryPlatform } from './platform.js'
 import { createSession, type Session } from './session.js'
 
-export type AuthState = { status: 'loading' } | { status: 'anonymous'; error?: string } | { status: 'signed-in'; user: Profile }
+export type AuthState = { status: 'loading' } | { status: 'anonymous'; error?: string } | { status: 'signed-in'; user: Profile; platform: Sdk | null }
 
 interface Auth extends Pick<Session, 'getToken' | 'setInCall'> {
   state: AuthState
@@ -20,7 +22,7 @@ const describe = (err: unknown) => (err instanceof Error ? err.message : String(
  * The person's session, through the identity provider's: reused without a click when there is one, else the page goes to
  * sign in there. Framed (ADR 0032), the identity provider refuses to be shown: the person clicks, and signs in in a popup.
  */
-export const AuthProvider = ({ children }: { children: ReactNode }) => {
+export const AuthProvider = ({ platformOrigins, children }: { platformOrigins?: string[] | undefined; children: ReactNode }) => {
   const [state, setState] = useState<AuthState>({ status: 'loading' })
   const session = useMemo(
     () =>
@@ -31,6 +33,14 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     []
   )
   const started = useRef(false)
+  const enter = useCallback(
+    (login: SignInResult) => {
+      const platform = platformOf(login, platformOrigins)
+      session.adopt(login, renewed => retryPlatform(platform, renewed))
+      setState({ status: 'signed-in', user: login.userinfo, platform })
+    },
+    [session, platformOrigins]
+  )
 
   useEffect(() => {
     // Once per page: the identity provider's answer is good for one use, and StrictMode runs effects twice.
@@ -41,9 +51,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     resumeSession().then(
       login => {
         // Null: the page is on its way to the identity provider.
-        if (!login) return
-        session.adopt(login)
-        setState({ status: 'signed-in', user: login.userinfo })
+        if (login) enter(login)
       },
       (err: unknown) => {
         const loginRequired = err instanceof LoginRequiredError
@@ -51,16 +59,14 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         setState({ status: 'anonymous', ...(loginRequired ? {} : { error: describe(err) }) })
       }
     )
-  }, [session])
+  }, [enter])
 
   useEffect(() => onSessionEndedElsewhere(() => session.end(() => setState({ status: 'anonymous' }))), [session])
 
   const signIn = useCallback(async () => {
     if (!isFramed()) return startLogin()
-    const login = await signInWithPopup()
-    session.adopt(login)
-    setState({ status: 'signed-in', user: login.userinfo })
-  }, [session])
+    enter(await signInWithPopup())
+  }, [enter])
 
   const value = useMemo(() => ({ state, signIn, signOut: logOut, getToken: session.getToken, setInCall: session.setInCall }), [state, signIn, session])
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

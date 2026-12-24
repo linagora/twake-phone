@@ -1,4 +1,4 @@
-import { TwakeBar } from '@linagora/twake-bar'
+import { SdkProvider, TwakeBar } from '@linagora/twake-bar'
 import { Logout } from '@linagora/twake-icons'
 import { Button, Chip, IconButton, Stack, SvgIcon, Toolbar, Tooltip, Typography, type ChipProps } from '@linagora/twake-mui'
 import { useAuth } from '../auth/AuthProvider.js'
@@ -18,6 +18,7 @@ export const TopBar = ({ onSignOut }: { onSignOut: () => void }) => {
   const { me } = useGateway()
   const phone = usePhone()
   const user = state.status === 'signed-in' ? state.user : null
+  const platform = state.status === 'signed-in' ? state.platform : null
   const name = displayNameFor(me, user)
   const status = (
     <Stack direction="row" spacing={1.5} className="u-flex-items-center u-mh-1">
@@ -41,6 +42,14 @@ export const TopBar = ({ onSignOut }: { onSignOut: () => void }) => {
       ) : null}
     </Stack>
   )
+  const bar = (
+    <TwakeBar
+      app={{ slug: 'phone', name: t('app.name'), icon: '/phone.svg', textIcon: '/phone-text.svg' }}
+      onLogOut={onSignOut}
+      slots={{ right: status }}
+      fallback={{ user: { name, email: user?.email ?? '' } }}
+    />
+  )
   return (
     <>
       {isFramed() ? (
@@ -52,13 +61,10 @@ export const TopBar = ({ onSignOut }: { onSignOut: () => void }) => {
             </IconButton>
           </Tooltip>
         </Toolbar>
+      ) : platform ? (
+        <SdkProvider client={platform}>{bar}</SdkProvider>
       ) : (
-        <TwakeBar
-          app={{ slug: 'phone', name: t('app.name'), icon: '/phone.svg', textIcon: '/phone-text.svg' }}
-          onLogOut={onSignOut}
-          slots={{ right: status }}
-          fallback={{ user: { name, email: user?.email ?? '' } }}
-        />
+        bar
       )}
       {phone.soundBlocked ? (
         // The browser wants a gesture before any sound (ringtone, voice): this click is one.

@@ -87,7 +87,9 @@ export const serveApp = ({ dir, port, host = '127.0.0.1', config, policy = {} })
       // The page gets a nonce of its own, in its CSP and in a <meta> the app hands to Emotion for its <style> tags.
       const nonce = randomBytes(16).toString('base64')
       res.setHeader('content-security-policy', cspWith(nonce))
-      body = Buffer.from(body.toString('utf8').replace(/<head>/i, `<head><meta name="csp-nonce" content="${nonce}">`))
+      // The CSP the build wrote in the page is for a host that sends none: both would apply, and it names no workplace.
+      const page = body.toString('utf8').replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/i, '')
+      body = Buffer.from(page.replace(/<head>/i, `<head><meta name="csp-nonce" content="${nonce}">`))
     }
     const type = TYPES[extname(file)] ?? 'application/octet-stream'
     // Hashed assets live under /static/ and never change; the page and anything else may change at each deploy.

@@ -39,6 +39,14 @@ describe('contentSecurityPolicy', () => {
     expect(contentSecurityPolicy({ ...base, contactsUrl: 'https://contacts.example.org/embed/phone' })).toContain("frame-src 'self' https://y https://contacts.example.org;")
     expect(() => contentSecurityPolicy({ ...base, contactsUrl: 'contacts.example.org' })).toThrow(/contactsUrl/)
   })
+  it('reaches the workplaces of the top bar, and shows their avatars and the icons of their apps', () => {
+    const base = { gatewayUrl: 'https://x', oidcAuthority: 'https://y' }
+    expect(contentSecurityPolicy(base)).toContain("img-src 'self' data:;")
+    const csp = contentSecurityPolicy({ ...base, connectSrc: ['wss://sip.example.org'], platformOrigins: ['https://*.workplace.example.org'] })
+    expect(csp).toContain("connect-src 'self' https://x wss://x https://y wss://sip.example.org https://*.workplace.example.org;")
+    expect(csp).toContain("img-src 'self' data: blob: https://*.workplace.example.org;")
+    expect(() => contentSecurityPolicy({ ...base, platformOrigins: ['x; default-src *'] })).toThrow(/platformOrigins/)
+  })
   it('refuses a Gateway or provider that is not an http(s) URL', () => {
     expect(() => contentSecurityPolicy({ gatewayUrl: 'phone-api', oidcAuthority: 'https://auth.example.org' })).toThrow(/gatewayUrl/)
     expect(() => contentSecurityPolicy({ gatewayUrl: 'https://x', oidcAuthority: '' })).toThrow(/oidcAuthority/)
@@ -91,6 +99,13 @@ describe('settingsFromEnv', () => {
     // Compose and Kubernetes pass a variable left empty: nothing to say about it.
     expect(settingsFromEnv({ ...base, OIDC_PROMPT: '', OIDC_RESOURCE: '' }).ignored).toEqual([])
     expect(settingsFromEnv({ ...base, OIDC_PROMPT: 'consent', OIDC_RESOURCE: 'https://phone-api.example.org' }).ignored).toEqual(['OIDC_PROMPT', 'OIDC_RESOURCE'])
+  })
+  it('gives the origins of the workplaces to the app and to the policy, https only', () => {
+    const platformOrigins = ['https://*.a.example.org', 'https://*.b.example.org']
+    const s = settingsFromEnv({ ...base, PLATFORM_ORIGINS: platformOrigins.join(' ') })
+    expect(s.config).toMatchObject({ platformOrigins })
+    expect(s.policy).toEqual({ connectSrc: [], platformOrigins })
+    for (const bad of ['https:', '*.a.example.org', 'http://a.example.org', "'self'"]) expect(() => settingsFromEnv({ ...base, PLATFORM_ORIGINS: bad }), bad).toThrow(/platformOrigins/)
   })
   it('names the missing value, and refuses a bad HSTS age', () => {
     expect(() => settingsFromEnv({})).toThrow(/GATEWAY_URL is required/)

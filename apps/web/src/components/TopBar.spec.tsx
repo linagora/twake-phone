@@ -6,12 +6,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { I18nProvider } from '../i18n/useT.js'
 import { TopBar } from './TopBar.js'
 
-const { framed, phone } = vi.hoisted(() => ({
+const { framed, auth, phone } = vi.hoisted(() => ({
   framed: vi.fn(() => false),
+  auth: { platform: null as object | null},
   phone: { state: 'registered', detail: null, soundBlocked: false, unblockAudio: vi.fn() }
 }))
 vi.mock('../auth/AuthProvider.js', () => ({
-  useAuth: () => ({ state: { status: 'signed-in', user: { sub: 'alice', name: 'Alice Martin', email: 'alice@example.org' } } })
+  useAuth: () => ({ state: { status: 'signed-in', user: { sub: 'alice', name: 'Alice Martin', email: 'alice@example.org' }, ...auth } })
 }))
 vi.mock('../embedded.js', () => ({ isFramed: framed }))
 vi.mock('../gateway.js', () => ({ useGateway: () => ({ me: { id: 'alice', displayName: 'alice', extension: '101' } }) }))
@@ -38,6 +39,7 @@ describe('TopBar', () => {
     localStorage.setItem('twakephone.lang', 'fr')
     framed.mockReturnValue(false)
     phone.soundBlocked = false
+    auth.platform = null
     onSignOut.mockClear()
     host = document.body.appendChild(document.createElement('div'))
     root = createRoot(host)
@@ -63,6 +65,27 @@ describe('TopBar', () => {
     expect(at('twake-bar-user-menu')?.textContent).toContain('alice@example.org')
     act(() => at('twake-bar-logout')!.click())
     expect(onSignOut).toHaveBeenCalledOnce()
+  })
+
+  it('follows the platform of the person, and keeps the account menu when it refuses them', async () => {
+    let tell = (_status: string) => {}
+    const sdk = {
+      platformURL: 'https://alice.example.org',
+      status: 'waiting',
+      onStatusChange: (listener: typeof tell) => {
+        tell = status => {
+          sdk.status = status
+          listener(status)
+        }
+        return () => {}
+      }
+    }
+    auth.platform = sdk
+    await mount()
+    expect(at('twake-bar')?.dataset.status).toBe('waiting')
+    act(() => tell('public'))
+    act(() => at('twake-bar-user-button')!.click())
+    expect(at('twake-bar-user-menu')?.textContent).toContain('alice@example.org')
   })
 
   it('leaves the bar to the page that frames the app, and keeps the state of the phone and the sign-out', async () => {
