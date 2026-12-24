@@ -382,6 +382,13 @@ try {
     await goesOut(beta, acme, '0199009999', beta.did.first)
     await comesIn(beta.operator, beta.did.first, beta, acme)
   })
+
+  await step('the calls of an organisation whose domain is no longer served are refused for that reason, not as declined', async () => {
+    await db.query('DELETE FROM sip_domains WHERE tenant_id = $1', [acme.tenantId])
+    await mi('cache_remove_chunk', { glob: '*dom:*' })
+    const call = await acme.phones['101'].dial('102')
+    expect('refused', call.final.status === 403 && header(call.final, 'twake-call-refused') === 'not-served', `${call.final.first} ${header(call.final, 'twake-call-refused')}`)
+  })
 } finally {
   for (const { phone } of placers) await phone.close().catch(() => undefined)
   for (const o of orgs) {

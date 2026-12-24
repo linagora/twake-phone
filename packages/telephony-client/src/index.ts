@@ -54,6 +54,7 @@ export {
   TRUNK_OUTBOUND_CLASSES,
   TRUNK_OUTBOUND_DEFAULT,
   WEBHOOK_EVENT_TYPES,
+  isEmergencyNumber,
   isReservedNumber,
   isValidExtension
 } from '@twake/telephony-types'

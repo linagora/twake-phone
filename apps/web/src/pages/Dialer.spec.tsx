@@ -100,6 +100,27 @@ describe('the search of the dialer', () => {
     vi.restoreAllMocks()
   })
 
+  it.each(['off', 'failed', 'unregistered'] as const)('tells to call an emergency number from another phone as soon as it is typed, when nothing can call (%s)', async state => {
+    phone.state = state
+    vi.spyOn(gateway.client, 'getCapabilities').mockRejectedValue(new Error('Gateway 404 no provider'))
+    const alert = () => host.querySelector('[role="alert"]')?.textContent
+    await render()
+    await type('11')
+    expect(alert()).toBeUndefined()
+    await type('112')
+    expect(alert()).toBe('call.endedRefusedEmergency 112')
+    await type('0123456789')
+    expect(alert()).toBeUndefined()
+    vi.restoreAllMocks()
+  })
+
+  it.each(['registered', 'connecting'] as const)('says nothing of an emergency number while it can be called, or soon (%s)', async state => {
+    phone.state = state
+    await render()
+    await type('112')
+    expect(host.querySelector('[role="alert"]')).toBeNull()
+  })
+
   it('shows the people found in place of the keys', async () => {
     await render()
     expect(host.querySelector('label')?.textContent).toBe('dialer.nameOrNumber')

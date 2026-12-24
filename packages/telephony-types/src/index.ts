@@ -125,6 +125,13 @@ export const RESERVED_NUMBER = /^(1[578]|11[2459]|19[167]|116[0-9]{3}|118[0-9]{3
 export const isReservedNumber = (number: string) => RESERVED_NUMBER.test(number)
 
 /**
+ * The emergency numbers of France: 15, 17, 18, 112, 114 (deaf and hard of hearing), 115, 119, 191, 196, 197, 116000,
+ * and 116117 (the doctors on duty). Routed to the operator as they are (ADR 0016).
+ */
+export const EMERGENCY_NUMBER = /^(1[578]|11[2459]|19[167]|116000|116117)$/
+export const isEmergencyNumber = (number: string) => EMERGENCY_NUMBER.test(number)
+
+/**
  * The internal plan: an extension, or the number of a ring group, is 2 to 6 digits, the first not 0. Dialled, anything
  * else would be taken for a public number by the SIP server's numbering plan (a 0 or a + first, 33 and nine digits: to
  * the operator, or refused as incomplete) or be no number at all. With RESERVED_NUMBER left out, the plan reads none of

@@ -2,7 +2,7 @@ import { Exchange, PersonAdd, Telephone } from '@linagora/twake-icons'
 import { Alert, Button, Card, CardContent, List, ListItem, Stack, SvgIcon, TextField, Typography, type ButtonBaseProps } from '@linagora/twake-mui'
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type Ref, type SyntheticEvent } from 'react'
 import type { SoftCall } from '@twake/softphone'
-import { formatNumber, toDialTarget, type CallVisio, type Person } from '@twake/telephony-client'
+import { formatNumber, isEmergencyNumber, toDialTarget, type CallVisio, type Person } from '@twake/telephony-client'
 import type { ConferenceParticipant } from '@twake/telephony-types'
 import { useGateway } from '../gateway.js'
 import type { Key } from '../i18n/index.js'
@@ -50,8 +50,12 @@ const REFUSAL_KEY: Record<NonNullable<SoftCall['endRefusal']>, Key> = {
   limit: 'call.endedRefusedLimit',
   fraud: 'call.endedRefusedFraud',
   'policy-unavailable': 'call.endedRefusedPolicyUnavailable',
+  'not-served': 'call.endedRefusedNotServed',
   'not-allowed': 'call.endedRefusedNotAllowed'
 }
+
+/** The ends of a call of ours that did not get through. */
+const NOT_THROUGH: readonly SoftCall['endReason'][] = ['rejected', 'busy', 'no-answer', 'unavailable', 'failed', 'refused', 'no-network']
 
 /** The name the SIP server gave the far end, if any. */
 const nameOf = (call: SoftCall) => (call.remoteName?.toLowerCase() === 'anonymous' ? undefined : call.remoteName || undefined)
@@ -67,9 +71,10 @@ const who = (call: SoftCall, t: (key: Key) => string, colleague?: Person) => {
  * How a call ended, for the person: a ringing call of theirs cancelled is a missed one (`answered-elsewhere` and
  * `declined-elsewhere` are apart), and one they declined reads the same in all their windows; one refused by a "do not
  * disturb" says the message the person called left, when they left one; a number the platform does not call says why
- * (an emergency number: to call from another phone).
+ * (an emergency number: to call from another phone, whatever refused the call, the SIP server's word for it or not).
  */
 const reasonKey = (call: SoftCall): Key => {
+  if (call.direction === 'outbound' && !call.connectedAt && NOT_THROUGH.includes(call.endReason) && isEmergencyNumber(call.remoteNumber)) return 'call.endedRefusedEmergency'
   // A conference's call (step 8b) names whoever the room called at: not who the person was with.
   if (call.room === 'conference' && (call.endReason ?? 'hangup') === 'hangup') return 'call.endedConferenceOver'
   if (call.direction === 'inbound' && call.endReason === 'cancelled') return 'call.endedMissed'

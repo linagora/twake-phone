@@ -86,6 +86,21 @@ describe('CallPanel, the picture of the other person', () => {
     expect(host.querySelector('[data-testid="call-status"]')?.textContent).toBe(`${said} Paul Dupont (201)`)
   })
 
+  const OTHER_PHONE = 'call.endedRefusedEmergency 112'
+  const NO_NAME = { direction: 'outbound', remoteName: '' } as const
+  it.each<[string, Partial<SoftCall>, string]>([
+    ['the organisation has lost the phone', { endReason: 'refused', endRefusal: 'not-served' }, OTHER_PHONE],
+    ['its account is no longer accepted', { endReason: 'failed' }, OTHER_PHONE],
+    ['a SIP server that does not say why', { endReason: 'rejected' }, OTHER_PHONE],
+    ['cancelled by the person', { endReason: 'cancelled' }, 'call.endedCancelled 112'],
+    ['cut once answered', { endReason: 'failed', connectedAt: new Date() }, 'call.endedFailed 112'],
+    ['another number, the organisation has lost the phone', { endReason: 'refused', endRefusal: 'not-served', remoteNumber: '102' }, 'call.endedRefusedNotServed 102']
+  ])('tells to call an emergency number from another phone when the call does not get through: %s', async (_what, end, said) => {
+    phone = { calls: [], lastEnded: ringing({ ...NO_NAME, state: 'ended', remoteNumber: '112', ...end }), tones: {} }
+    await draw()
+    expect(host.querySelector('[data-testid="call-status"]')?.textContent).toBe(said)
+  })
+
   it('keeps the call that waits for a consultation to one line, without controls, and names it in the transfer', async () => {
     const waiting = ringing({ id: 'first', direction: 'outbound', state: 'held', remoteName: '' })
     const consultation = ringing({ id: 'second', direction: 'outbound', state: 'connected', remoteNumber: '202', remoteName: 'Jean Petit', consultationOf: 'first' })

@@ -94,6 +94,7 @@ class FakeUa extends EventEmitter implements UserAgentLike {
   registered = false
   start = vi.fn()
   stop = vi.fn()
+  register = vi.fn()
   unregister = vi.fn(() => {
     // The server's 200 to the REGISTER expires=0, a round trip later.
     setTimeout(() => {
@@ -118,7 +119,7 @@ const audio = () => {
   return a as unknown as HTMLAudioElement
 }
 
-const setup = async (over: Partial<ConstructorParameters<typeof Softphone>[0]> = {}) => {
+const setup = async (over: Partial<ConstructorParameters<typeof Softphone>[0]> = {}, started = true) => {
   const uas: FakeUa[] = []
   const configs: unknown[] = []
   const registration: string[] = []
@@ -147,7 +148,7 @@ const setup = async (over: Partial<ConstructorParameters<typeof Softphone>[0]> =
     },
     ...over
   })
-  await phone.start()
+  if (started) await phone.start()
   return { phone, uas, configs, registration, changes, incoming, tones, blocked, ringer, getSession, ua: () => uas[uas.length - 1]! }
 }
 
@@ -1430,6 +1431,74 @@ describe('Softphone', () => {
       expect(getSession).toHaveBeenCalledTimes(2)
       expect(uas[0]!.stop).toHaveBeenCalled()
       expect(uas[1]!.start).toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it.each([
+    ['the domain is no longer served', 403, { 'Twake-Call-Refused': 'not-served' }, 'refused', 'not-served'],
+    ['the account is no longer accepted', 407, {}, 'failed', undefined]
+  ] as [string, number, Record<string, string>, string, string | undefined][])('registers at once after a call refused because %s, so that the page stops saying it is online', async (_why, status_code, headers, endReason, endRefusal) => {
+    const { phone, ua } = await setup()
+    ua().emit('registered', {})
+    const call = await phone.call('102')
+    ua().lastCall!.emit('failed', { originator: 'remote', cause: status_code === 407 ? 'Authentication Error' : 'Rejected', message: { status_code, getHeader: (name: string) => headers[name] } })
+    expect([call.endReason, call.endRefusal]).toEqual([endReason, endRefusal])
+    expect(ua().register).toHaveBeenCalledTimes(1)
+    const declined = await phone.call('102')
+    ua().lastCall!.emit('failed', { originator: 'remote', cause: 'Rejected', message: { status_code: 603, getHeader: () => undefined } })
+    expect(declined.endReason).toBe('rejected')
+    expect(ua().register).toHaveBeenCalledTimes(1)
+  })
+
+  it('says that it failed while the Gateway has no session for it, and comes back however long that lasts', async () => {
+    vi.useFakeTimers()
+    try {
+      const { ua, uas, getSession, registration } = await setup()
+      ua().emit('registered', {})
+      const session = await getSession()
+      getSession.mockRejectedValue(new Error('Gateway 404 on /me/media-session'))
+      ua().emit('registrationFailed', { cause: 'Rejected', response: { status_code: 404 } })
+      ua().emit('unregistered', {})
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(registration.at(-1)).toBe('failed')
+      await vi.advanceTimersByTimeAsync(3_600_000)
+      getSession.mockClear()
+      await vi.advanceTimersByTimeAsync(3_600_000)
+      expect(getSession.mock.calls.length).toBeGreaterThanOrEqual(11)
+      expect(getSession.mock.calls.length).toBeLessThanOrEqual(25)
+      expect(uas).toHaveLength(1)
+      getSession.mockResolvedValue(session)
+      await vi.advanceTimersByTimeAsync(300_000)
+      expect(uas).toHaveLength(2)
+      ua().emit('registered', {})
+      expect(registration.at(-1)).toBe('registered')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('starts later, without a word meanwhile, when the Gateway had no session at the start; never once stopped', async () => {
+    vi.useFakeTimers()
+    try {
+      const { phone, uas, getSession, registration } = await setup({}, false)
+      const session = await getSession()
+      getSession.mockRejectedValue(new Error('Gateway 404 on /me/media-session'))
+      await expect(phone.start()).rejects.toThrow('Gateway 404')
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect([registration, uas]).toEqual([[], []])
+      getSession.mockResolvedValue(session)
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(uas).toHaveLength(1)
+
+      let answer!: (s: typeof session) => void
+      const late = await setup({ getSession: () => new Promise(resolve => (answer = resolve)) }, false)
+      const started = late.phone.start()
+      await late.phone.stop()
+      answer(session)
+      await started
+      expect(late.uas).toHaveLength(0)
     } finally {
       vi.useRealTimers()
     }

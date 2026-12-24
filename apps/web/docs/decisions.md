@@ -223,3 +223,11 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: next to the contacts the field can be 181px wide, and a number has to be read before it is called.
 - Scope: `apps/web` (`ds/Keypad`).
+
+## 2026-12-24, [UX] A page follows its organisation losing the phone, and getting it back
+
+- Decision: OpenSIPS refuses a call from a domain it does not serve with `Twake-Call-Refused: not-served`, and the page says "Calling is not available right now". That refusal, or one of the credentials (407), has the page register at once, so it stops saying "Online". The retry of a refused registration does not end: after the first 12, one every 2.5 to 5 minutes, at random so that the pages of an organisation do not come back together. A page opened while the organisation has no phone retries in the same way.
+- Decision: an emergency number that does not get through always says to call it from another phone. The page knows it from the number (the list the numbering plan of OpenSIPS uses), whatever refused the call. When nothing can call, the dialer says it as soon as the number is typed.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: a page can stay open for days. Without a call, it learns the loss at the next refresh of its registration, at most 5 minutes later. The text of the dialer no longer names the platform, because it is also read by a person whose organisation is suspended (it replaces the text quoted in "A member without an extension is told to ask for one", same date).
+- Scope: `packages/softphone`, `apps/web`, `docker/opensips`.
