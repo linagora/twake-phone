@@ -58,6 +58,11 @@ describe('CallPanel, the picture of the other person', () => {
     expect(findColleague.mock.calls).toEqual([['201']])
   })
 
+  it('names the colleague called, whose name the SIP server does not say', async () => {
+    await render(ringing({ direction: 'outbound', remoteName: '' }))
+    expect([picture(), host.textContent]).toEqual([PICTURE, expect.stringContaining('Paul Dupont')])
+  })
+
   it('shows the initials when nobody has the number, or the Gateway does not answer', async () => {
     await render(ringing({ remoteNumber: '+33612345678', remoteName: 'Anne Roux' }))
     expect([picture(), avatar().textContent]).toEqual([undefined, 'AR'])
