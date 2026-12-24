@@ -373,3 +373,12 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: the log says why a member is not called on their work number.
 - Scope: `apps/gateway` (`work-numbers.ts`, `app.ts`).
+
+## 2026-12-24, [Architecture] The isolation check runs on both stores, and lists every method
+
+- Decision: `isolation.spec.ts` makes the same calls on `PgStore` and on `MemoryStore`. The run on `MemoryStore` needs no database. This replaces "The isolation check runs on PostgreSQL only".
+- A field added to `MemoryStore` is read as rows of organisations, unless the test names it as something else.
+- `yarn typecheck` compares the public methods of `PgStore` with the lists of `test/tenant-isolation.ts`, and fails with the name of a method that is in none. The method does not have to be called by a test.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: both stores have the same contract, and a new method gets its isolation call when it is added.
+- Scope: `apps/gateway` (`isolation.spec.ts`, `test/tenant-isolation.ts`), and `MemoryStore`: a list of presences removes the expired ones of its organisation only, as `PgStore` does.
