@@ -66,13 +66,6 @@
       "verbs": [
         "GET"
       ]
-    },
-    "contacts": {
-      "description": "Required to name the numbers of the calls with the person's contacts",
-      "type": "io.cozy.contacts",
-      "verbs": [
-        "GET"
-      ]
     }
   }
 }

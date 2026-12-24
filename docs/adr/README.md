@@ -54,7 +54,7 @@ Limites communes aujourd'hui : le chemin d'appel sépare les organisations par d
 | [0029](0029-enregistrement-supervision-wazo.md) | Enregistrement et supervision des appels qui ont un canal Wazo, par l'AMI (`MixMonitor`, `ChanSpy`) | proposée |
 | [0030](0030-deux-interfaces-rtpengine.md) | Deux interfaces rtpengine, `internal` et `external`, choisies à chaque offre | proposée |
 | [0031](0031-integration-twake-chat-liens-tel.md) | Twake Chat ouvre TwakePhone sur `/?dial=` : numéro rempli, jamais composé par le lien seul | proposée |
-| [0032](0032-twakephone-dans-twake-workplace.md) | TwakePhone dans Workplace par une coquille Cozy ; intent `CALL` qui remplit le clavier ; contacts de Workplace | proposée |
+| [0032](0032-twakephone-dans-twake-workplace.md) | TwakePhone dans Workplace par une coquille Cozy ; intent `CALL` qui remplit le clavier | proposée |
 | [0033](0033-click-to-call-par-wazo.md) | Click-to-call : Wazo sonne la ligne (`Originate`), puis `Dial` vers la cible sous l'autorisation d'OpenSIPS | acceptée |
 | [0034](0034-widget-telecommande.md) | Le widget est une télécommande de la fenêtre Twake Phone, relayée par la coquille ; pas de softphone | acceptée |
 | [0035](0035-cluster-de-dev.md) | Clusters de la dev : images publiées sur Harbor par la CI ; pile SIP et média en réseau de l'hôte sur le cluster média, TLS et liens entre clusters à confirmer | proposée |
