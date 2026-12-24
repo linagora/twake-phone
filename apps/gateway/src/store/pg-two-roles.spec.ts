@@ -65,6 +65,40 @@ describe.skipIf(!system)('a PgStore with a role for the tenants and one for the 
     }
   })
 
+  describe('the check of the role at start', () => {
+    const group = `group_${process.pid}`
+    const start = async (tenantUrl = url.toString()) => {
+      const store = new PgStore(tenantUrl, undefined, system)
+      try {
+        await store.migrate()
+      } finally {
+        await store.close()
+      }
+    }
+
+    it.each([
+      ['is a superuser', `ALTER ROLE ${role} SUPERUSER`, `ALTER ROLE ${role} NOSUPERUSER`, `${role} is a superuser`],
+      ['has BYPASSRLS', `ALTER ROLE ${role} BYPASSRLS`, `ALTER ROLE ${role} NOBYPASSRLS`, `${role} has BYPASSRLS`],
+      ['owns a table', `ALTER TABLE sites OWNER TO ${role}`, 'ALTER TABLE sites OWNER TO CURRENT_USER', `${role} owns sites`],
+      ['is a member of the owner of a table', `CREATE ROLE ${group}; ALTER TABLE sites OWNER TO ${group}; GRANT ${group} TO ${role}`, `ALTER TABLE sites OWNER TO CURRENT_USER; DROP OWNED BY ${group}; DROP ROLE ${group}`, `${role} is a member of ${group}, which owns sites`],
+      ['is a member of a role with BYPASSRLS through another one', `CREATE ROLE ${group} BYPASSRLS; CREATE ROLE ${group}_2 NOINHERIT; GRANT ${group} TO ${group}_2; GRANT ${group}_2 TO ${role}`, `DROP ROLE ${group}_2; DROP ROLE ${group}`, `${role} is a member of ${group}, which has BYPASSRLS`],
+      ['reads another table of that name, its own', `CREATE SCHEMA ${group}; CREATE TABLE ${group}.sites (tenant_id text); ALTER TABLE ${group}.sites OWNER TO ${role}; GRANT USAGE ON SCHEMA ${group} TO ${role}; ALTER ROLE ${role} SET search_path = ${group}, public`, `ALTER ROLE ${role} RESET search_path; DROP SCHEMA ${group} CASCADE`, `${role} owns sites`]
+    ])('refuses a role of the tenants that %s', async (_, make, undo, message) => {
+      await start()
+      await owner.query(make)
+      try {
+        await expect(start()).rejects.toThrow(message)
+      } finally {
+        await owner.query(undo)
+      }
+      await start()
+    })
+
+    it('refuses the role of the owner given twice', async () => {
+      await expect(start(system)).rejects.toThrow('is a superuser')
+    })
+  })
+
   it('knows each table a migration gives a tenant', async () => {
     const { rows } = await owner.query<{ name: string }>("SELECT table_name AS name FROM information_schema.columns WHERE table_schema = 'public' AND column_name = 'tenant_id'")
     // The tickets are found by their key alone; the people of a visio have the tenant of their visio.

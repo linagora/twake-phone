@@ -293,11 +293,12 @@ export class PgStore implements ReplicaStore {
   constructor(
     connectionString: string,
     private readonly log: { warn(what: unknown, message?: string): void } = console,
-    systemConnectionString = connectionString
+    systemConnectionString?: string
   ) {
     this.pool = new pg.Pool({ connectionString, max: 10 })
-    this.systemPool = systemConnectionString === connectionString ? this.pool : new pg.Pool({ connectionString: systemConnectionString, max: 10 })
-    this.leasePool = new pg.Pool({ connectionString: systemConnectionString, max: 1 })
+    // The same address given twice is two pools: checkTenantRole then refuses it.
+    this.systemPool = systemConnectionString === undefined ? this.pool : new pg.Pool({ connectionString: systemConnectionString, max: 10 })
+    this.leasePool = new pg.Pool({ connectionString: systemConnectionString ?? connectionString, max: 1 })
     this.pools = [...new Set([this.pool, this.systemPool, this.leasePool])]
     // Times read and written in ISO whatever the server's or the role's DateStyle (fourth review 10b, n°8): pg reads
     // ISO dates only, and a time sent back as text must read as the same one. Queued before any query of the client.
@@ -344,7 +345,10 @@ export class PgStore implements ReplicaStore {
           throw Object.assign(error as Error, { migration: file })
         }
       }
-      if (this.pool !== this.systemPool) await this.grantTenantRole(client)
+      if (this.pool !== this.systemPool) {
+        await this.checkTenantRole()
+        await this.grantTenantRole(client)
+      }
     } catch (err) {
       failure = err
       throw err
@@ -354,6 +358,20 @@ export class PgStore implements ReplicaStore {
       if (locked && !failure) await client.query("SELECT pg_advisory_unlock(hashtextextended('schema_migrations', 0))").catch((err: unknown) => (failure = err))
       client.release(failure !== undefined)
     }
+  }
+
+  /** Refuses a role that row level security would not hold. Asked on its own connection: the tables it names are those its requests use. */
+  private async checkTenantRole() {
+    // MEMBER, not USAGE: a role that does not inherit can still take the other with SET ROLE.
+    const { rows } = await this.pool.query<{ role: string; name: string; why: string }>(
+      `SELECT current_user AS role, r.rolname AS name, CASE WHEN r.rolsuper THEN 'is a superuser' WHEN r.rolbypassrls THEN 'has BYPASSRLS' ELSE 'owns ' || o.tables END AS why
+       FROM pg_roles r CROSS JOIN LATERAL (SELECT string_agg(c.relname, ', ' ORDER BY c.relname) AS tables FROM pg_class c WHERE c.oid = ANY($1::regclass[]) AND c.relowner = r.oid) o
+       WHERE (r.rolsuper OR r.rolbypassrls OR o.tables IS NOT NULL) AND pg_has_role(r.oid, 'MEMBER')
+       ORDER BY r.rolname <> current_user, r.rolname LIMIT 1`,
+      [TENANT_TABLES]
+    )
+    const found = rows[0]
+    if (found) throw new Error(`With SYSTEM_DATABASE_URL, DATABASE_URL takes a role that is not a superuser, has no BYPASSRLS and owns no table: ${found.role} ${found.name === found.role ? '' : `is a member of ${found.name}, which `}${found.why} (docs/CONFIGURATION.md)`)
   }
 
   private async grantTenantRole(owner: pg.PoolClient) {
