@@ -220,6 +220,8 @@ export class OpensipsProvider implements TelephonyProvider, MediaProvider {
   private dialplanLoaded = false
   /** What OpenSIPS was asked to reload and did not: asked again at the next change, whatever it changes. */
   private readonly pendingReloads = new Set<string>()
+  /** The keys of its cache OpenSIPS was not made to forget yet (TrunkTables.set). */
+  private readonly pendingForget = new Set<string>()
 
   constructor(private readonly config: OpensipsConfig) {
     for (const [name, value] of Object.entries({ websocketUrl: config.websocketUrl, domain: config.domain })) {
@@ -645,6 +647,7 @@ export class OpensipsProvider implements TelephonyProvider, MediaProvider {
       if (reloads.length) log.warn(`OpenSIPS: trunks written, ${reloads.join(', ')} not asked (no MI): OpenSIPS reads them at its next start`)
       return
     }
+    for (const glob of changed.forget) this.pendingForget.add(glob)
     const failed: string[] = []
     for (const method of reloads) {
       try {
@@ -664,9 +667,14 @@ export class OpensipsProvider implements TelephonyProvider, MediaProvider {
     }
     // route[trunk_in] caches whose number is called: one that just changed hands would be refused until it is read again,
     // or go to the organisation it left while the database is down (`lastdid_org:`, which never expires).
-    await this.events.call('cache_remove_chunk', { glob: '*did_org:*' }).catch((err: unknown) =>
+    try {
+      for (const glob of this.pendingForget) {
+        await this.events.call('cache_remove_chunk', { glob })
+        this.pendingForget.delete(glob)
+      }
+    } catch (err) {
       log.warn(`OpenSIPS: trunks written, the cached owners of the numbers not removed (${err instanceof Error ? err.message : String(err)}): applied within 60 s while the database answers`)
-    )
+    }
   }
 
   /**
