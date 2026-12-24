@@ -702,6 +702,8 @@ export type MediaSession =
       /** Short-lived credential, never a permanent SIP password. */
       credential: string
       iceServers: { urls: string[]; username?: string; credential?: string }[]
+      /** Seconds the credentials of `iceServers` open a new call for; absent when they do not end. */
+      iceServersTtlSec?: number
     }
   | { type: 'external' }
 

@@ -171,3 +171,15 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Khaled Ferjani.
 - Why: these events already feed the names, and the Workplace is where the person sets their picture. The 404 lets the app show the initials.
 - Scope: `apps/gateway` (`member-events.ts`, `member-names.ts`, `app.ts`). A member already known gets both at their next event: an install that has members needs the platform to publish them again.
+## 2026-12-24, [Architecture] The Gateway signs the credentials of the platform's TURN relay
+
+- Decision: with `TURN_URLS` and `TURN_SECRET`, the answer of `GET /me/media-session` carries the relay with a credential for the person, signed with the secret the relay shares (coturn's `use-auth-secret`), and `iceServersTtlSec`. The two settings are read at each start and apply to every organisation. `TURN_TTL_SEC` is an hour by default, from 300 to 86400.
+- Decided by: the brief of the calls POC on dev (main session, 2026-12-24, asked by Khaled Ferjani) for credentials that end, signed by the Gateway. The settings in the environment for all organisations and the hour: default choice made while implementing, not yet confirmed by Khaled Ferjani.
+- Why: one relay serves every organisation (ADR 0036), so its secret is the platform's and not a field of a stored provider. A credential that ends is of no use to someone who copies it later.
+- Scope: `apps/gateway` (`providers.ts`, `main.ts`), `packages/provider-opensips`, `packages/softphone`, `packages/telephony-types`, `docs/CONFIGURATION.md`. The `iceServers` of a stored provider are still given, before the relay. A call under way keeps its relay after its credential ended: measured with coturn 4.7, a credential of 45 s and a call of 12 minutes.
+## 2026-12-24, [Architecture] No row level security
+
+- Decision: the Gateway does not use the row level security of PostgreSQL. The store's code keeps the organisations apart: in a method that works for one organisation, each statement names it, or uses a key unique in the deployment that the method has just read under it. `isolation.spec.ts` calls each of these methods for one organisation, with and without another one beside it, and expects the same result, the same rows, and the rows of the other one as they were. A method that reaches a table with a `tenant_id` and has no call there fails `store.spec.ts`. This differs from ADR 067 of twake-adr, which asks for row level security.
+- Decided by: Crash-- (CTO), 2026-12-24
+- Why: row level security ties the Gateway to PostgreSQL.
+- Scope: `apps/gateway` (`store/`). The methods that find a row by a key unique in the deployment name no organisation: a route that uses one compares the organisation of the row with the person's. Open question for Crash--: whether `app.org_id` in each transaction and the second database role stay, since both were made for row level security.

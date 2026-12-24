@@ -4,7 +4,18 @@
 set -eu
 
 : "${SIP_DOMAIN:=127.0.0.1}"
+# The host OpenSIPS announces to the phones (Via, Record-Route), which must resolve: set it when SIP_DOMAIN is a name
+# without a DNS record.
+case "${SIP_ADVERTISE:=}" in
+  *[!A-Za-z0-9.-]*) echo "SIP_ADVERTISE must be a host name or an IPv4 address, without a port" >&2; exit 1 ;;
+  '') SIP_ADVERTISE=$SIP_DOMAIN sip_advertise_from=SIP_DOMAIN ;;
+  *) sip_advertise_from=SIP_ADVERTISE ;;
+esac
+# LISTEN_IP is for WSS. WS is for a proxy that ends TLS: set WS_LISTEN_IP to the loopback when the proxy is on this
+# machine, or when there is none. UDP is for the user agents of the tests.
 : "${LISTEN_IP:=127.0.0.1}"
+: "${WS_LISTEN_IP:=$LISTEN_IP}"
+: "${UDP_LISTEN_IP:=127.0.0.1}"
 : "${SIP_PORT:=5060}"
 : "${WS_PORT:=8088}"
 : "${WSS_PORT:=8089}"
@@ -117,7 +128,7 @@ esac
 if [ "$TRUNK_PORT" -lt 1 ] || [ "$TRUNK_PORT" -gt 65535 ]; then
   echo "TRUNK_PORT must be 1 to 65535" >&2; exit 1
 fi
-if [ "$TRUNK_LISTEN_IP" = "$LISTEN_IP" ] && [ "$TRUNK_PORT" = "$SIP_PORT" ]; then
+if [ "$TRUNK_LISTEN_IP" = "$UDP_LISTEN_IP" ] && [ "$TRUNK_PORT" = "$SIP_PORT" ]; then
   echo "TRUNK_PORT must differ from SIP_PORT on the same address: the trunk has a socket of its own" >&2; exit 1
 fi
 # A name or an IPv4 address, as the trunk socket (an IPv6 one has more than one colon).
@@ -197,7 +208,7 @@ esac
 if [ "$MEET_PORT" -lt 1 ] || [ "$MEET_PORT" -gt 65535 ]; then
   echo "MEET_PORT must be 1 to 65535" >&2; exit 1
 fi
-if { [ "$MEET_LISTEN_IP" = "$LISTEN_IP" ] && [ "$MEET_PORT" = "$SIP_PORT" ]; } || { [ "$MEET_LISTEN_IP" = "$TRUNK_LISTEN_IP" ] && [ "$MEET_PORT" = "$TRUNK_PORT" ]; }; then
+if { [ "$MEET_LISTEN_IP" = "$UDP_LISTEN_IP" ] && [ "$MEET_PORT" = "$SIP_PORT" ]; } || { [ "$MEET_LISTEN_IP" = "$TRUNK_LISTEN_IP" ] && [ "$MEET_PORT" = "$TRUNK_PORT" ]; }; then
   echo "MEET_PORT must differ from SIP_PORT and TRUNK_PORT on the same address: LiveKit SIP has a socket of its own" >&2; exit 1
 fi
 # An extension's format (the Gateway's): two to six digits, not starting with 0.
@@ -256,7 +267,7 @@ esac
 if [ "$WAZO_PORT" -lt 1 ] || [ "$WAZO_PORT" -gt 65535 ]; then
   echo "WAZO_PORT must be 1 to 65535" >&2; exit 1
 fi
-if { [ "$WAZO_LISTEN_IP" = "$LISTEN_IP" ] && [ "$WAZO_PORT" = "$SIP_PORT" ]; } || { [ "$WAZO_LISTEN_IP" = "$TRUNK_LISTEN_IP" ] && [ "$WAZO_PORT" = "$TRUNK_PORT" ]; } || { [ "$WAZO_LISTEN_IP" = "$MEET_LISTEN_IP" ] && [ "$WAZO_PORT" = "$MEET_PORT" ]; }; then
+if { [ "$WAZO_LISTEN_IP" = "$UDP_LISTEN_IP" ] && [ "$WAZO_PORT" = "$SIP_PORT" ]; } || { [ "$WAZO_LISTEN_IP" = "$TRUNK_LISTEN_IP" ] && [ "$WAZO_PORT" = "$TRUNK_PORT" ]; } || { [ "$WAZO_LISTEN_IP" = "$MEET_LISTEN_IP" ] && [ "$WAZO_PORT" = "$MEET_PORT" ]; }; then
   echo "WAZO_PORT must differ from SIP_PORT, TRUNK_PORT and MEET_PORT on the same address: Wazo has a socket of its own" >&2; exit 1
 fi
 WAZO_ON=0
@@ -304,7 +315,7 @@ case "$WAZO_LINES" in
     if [ "$WAZO_LINES_LISTEN_IP" = "$WAZO_LISTEN_IP" ]; then
       echo "WAZO_LINES_LISTEN_IP must differ from WAZO_LISTEN_IP: Wazo's Asterisk tells the lines' requests from OpenSIPS's own by the address" >&2; exit 1
     fi
-    if { [ "$WAZO_LINES_LISTEN_IP" = "$LISTEN_IP" ] && [ "$WAZO_LINES_PORT" = "$SIP_PORT" ]; } || { [ "$WAZO_LINES_LISTEN_IP" = "$TRUNK_LISTEN_IP" ] && [ "$WAZO_LINES_PORT" = "$TRUNK_PORT" ]; } || { [ "$WAZO_LINES_LISTEN_IP" = "$MEET_LISTEN_IP" ] && [ "$WAZO_LINES_PORT" = "$MEET_PORT" ]; }; then
+    if { [ "$WAZO_LINES_LISTEN_IP" = "$UDP_LISTEN_IP" ] && [ "$WAZO_LINES_PORT" = "$SIP_PORT" ]; } || { [ "$WAZO_LINES_LISTEN_IP" = "$TRUNK_LISTEN_IP" ] && [ "$WAZO_LINES_PORT" = "$TRUNK_PORT" ]; } || { [ "$WAZO_LINES_LISTEN_IP" = "$MEET_LISTEN_IP" ] && [ "$WAZO_LINES_PORT" = "$MEET_PORT" ]; }; then
       echo "WAZO_LINES_PORT must differ from SIP_PORT, TRUNK_PORT and MEET_PORT on the same address: the lines of Wazo have a socket of their own" >&2; exit 1
     fi
     case "$WAZO_LINE_KEY" in
@@ -425,7 +436,7 @@ set +f
 if [ -z "$RTPENGINE_SOCK" ]; then
   echo "RTPENGINE_SOCK must name at least one rtpengine (udp:host:port)" >&2; exit 1
 fi
-export REGISTRANT_MODULE METRICS_MODULES RTPENGINE_DIRECTIONS SIP_DOMAIN LISTEN_IP SIP_PORT WS_PORT WSS_PORT OPENSIPS_DB_URL OPENSIPS_RULES_DB_URL RULES_QUERY_TIMEOUT_MS DB_MAX_ASYNC_CONNECTIONS PUSH_WAIT_SEC RTPENGINE_SOCK OPENSIPS_LOG_LEVEL OPENSIPS_MPATH MI_FIFO MI_LISTEN_IP MI_PORT TLS_CERT TLS_KEY TRUNK_LISTEN_IP TRUNK_PORT TRUNK_SOCKET_AS TRUNK_MAX_CALL_SEC TRUNK_MIN_CALL_SEC CALL_PING_SEC CALL_PING_TIMEOUT_SEC TZ MEET_ON MEET_SIP MEET_SIP_IP MEET_LISTEN_IP MEET_PORT MEET_NUMBER MEET_SIP_USER MEET_SIP_HA1 MEET_SOCKET MEET_PIN_TRIES MEET_PIN_TRIES_ALL MEET_CALLS_PER_CALLER MEET_CALLS_ALL MEET_MAX_CALL_SEC WAZO_ON WAZO_SIP WAZO_SIP_IP WAZO_LISTEN_IP WAZO_PORT WAZO_SOCKET WAZO_LINES_ON WAZO_LINES_LISTEN_IP WAZO_LINES_PORT WAZO_LINES_SOCKET WAZO_LINE_KEY VOICEMAIL_MAX_CALL_SEC VOICEMAIL_CALLS_PER_CALLER VOICEMAIL_CALLS_HIDDEN VOICEMAIL_CALLS_HIDDEN_ALL VOICEMAIL_CALLS_ALL VOICEMAIL_CALLS_PER_HOUR VOICEMAIL_CALLER_KEY FLOW_CALLS_PER_CALLER FLOW_CALLS_ALL PIKE_DENSITY
+export REGISTRANT_MODULE METRICS_MODULES RTPENGINE_DIRECTIONS SIP_DOMAIN SIP_ADVERTISE LISTEN_IP WS_LISTEN_IP UDP_LISTEN_IP SIP_PORT WS_PORT WSS_PORT OPENSIPS_DB_URL OPENSIPS_RULES_DB_URL RULES_QUERY_TIMEOUT_MS DB_MAX_ASYNC_CONNECTIONS PUSH_WAIT_SEC RTPENGINE_SOCK OPENSIPS_LOG_LEVEL OPENSIPS_MPATH MI_FIFO MI_LISTEN_IP MI_PORT TLS_CERT TLS_KEY TRUNK_LISTEN_IP TRUNK_PORT TRUNK_SOCKET_AS TRUNK_MAX_CALL_SEC TRUNK_MIN_CALL_SEC CALL_PING_SEC CALL_PING_TIMEOUT_SEC TZ MEET_ON MEET_SIP MEET_SIP_IP MEET_LISTEN_IP MEET_PORT MEET_NUMBER MEET_SIP_USER MEET_SIP_HA1 MEET_SOCKET MEET_PIN_TRIES MEET_PIN_TRIES_ALL MEET_CALLS_PER_CALLER MEET_CALLS_ALL MEET_MAX_CALL_SEC WAZO_ON WAZO_SIP WAZO_SIP_IP WAZO_LISTEN_IP WAZO_PORT WAZO_SOCKET WAZO_LINES_ON WAZO_LINES_LISTEN_IP WAZO_LINES_PORT WAZO_LINES_SOCKET WAZO_LINE_KEY VOICEMAIL_MAX_CALL_SEC VOICEMAIL_CALLS_PER_CALLER VOICEMAIL_CALLS_HIDDEN VOICEMAIL_CALLS_HIDDEN_ALL VOICEMAIL_CALLS_ALL VOICEMAIL_CALLS_PER_HOUR VOICEMAIL_CALLER_KEY FLOW_CALLS_PER_CALLER FLOW_CALLS_ALL PIKE_DENSITY
 
 # The MI socket (mi_datagram) has no authentication: whoever reaches it can stop OpenSIPS, drop registrations, end
 # calls, read who is registered and subscribe to the events (who calls whom). It listens on its own address, the
@@ -507,6 +518,22 @@ else
   METRICS_MODULES='# None: no metrics (OPENSIPS_METRICS_PORT empty).'
 fi
 
+# OpenSIPS starts without the sockets whose advertised name does not resolve, and looks healthy: refused here, once a
+# DNS that is late at boot has had 30 tries.
+must_resolve() {
+  tries=1
+  until getent ahosts "$2" >/dev/null; do
+    if [ "$tries" -ge 30 ]; then
+      echo "$1=$2 does not resolve: OpenSIPS announces this name and cannot listen without its address" >&2; exit 1
+    fi
+    [ "$tries" -gt 1 ] || echo "$1=$2 does not resolve yet: trying again" >&2
+    tries=$((tries + 1))
+    sleep 1
+  done
+}
+must_resolve "$sip_advertise_from" "$SIP_ADVERTISE"
+if [ -n "$TRUNK_ADVERTISE" ]; then must_resolve TRUNK_ADVERTISE "${TRUNK_ADVERTISE%%:*}"; fi
+
 if [ ! -f "$TLS_CERT" ] || [ ! -f "$TLS_KEY" ]; then
   echo "No certificate at $TLS_CERT: making a self-signed one for $SIP_DOMAIN (dev and CI only)" >&2
   mkdir -p "$(dirname "$TLS_CERT")" "$(dirname "$TLS_KEY")"
@@ -516,7 +543,7 @@ if [ ! -f "$TLS_CERT" ] || [ ! -f "$TLS_KEY" ]; then
 fi
 
 # Only the listed variables are substituted: a "$avp(...)" of the script must stay as it is.
-envsubst '$REGISTRANT_MODULE $METRICS_MODULES $RTPENGINE_DIRECTIONS $SIP_DOMAIN $LISTEN_IP $SIP_PORT $WS_PORT $WSS_PORT $OPENSIPS_DB_URL $OPENSIPS_RULES_DB_URL $RULES_QUERY_TIMEOUT_MS $DB_MAX_ASYNC_CONNECTIONS $PUSH_WAIT_SEC $RTPENGINE_SOCK $OPENSIPS_LOG_LEVEL $OPENSIPS_MPATH $MI_FIFO $MI_LISTEN_IP $MI_PORT $TLS_CERT $TLS_KEY $TRUNK_LISTEN_IP $TRUNK_PORT $TRUNK_SOCKET_AS $TRUNK_MAX_CALL_SEC $TRUNK_MIN_CALL_SEC $CALL_PING_SEC $CALL_PING_TIMEOUT_SEC $MEET_ON $MEET_SIP $MEET_SIP_IP $MEET_LISTEN_IP $MEET_PORT $MEET_NUMBER $MEET_SIP_USER $MEET_SIP_HA1 $MEET_SOCKET $MEET_PIN_TRIES $MEET_PIN_TRIES_ALL $MEET_CALLS_PER_CALLER $MEET_CALLS_ALL $MEET_MAX_CALL_SEC $WAZO_ON $WAZO_SIP $WAZO_SIP_IP $WAZO_LISTEN_IP $WAZO_PORT $WAZO_SOCKET $WAZO_LINES_ON $WAZO_LINES_LISTEN_IP $WAZO_LINES_PORT $WAZO_LINES_SOCKET $WAZO_LINE_KEY $VOICEMAIL_MAX_CALL_SEC $VOICEMAIL_CALLS_PER_CALLER $VOICEMAIL_CALLS_HIDDEN $VOICEMAIL_CALLS_HIDDEN_ALL $VOICEMAIL_CALLS_ALL $VOICEMAIL_CALLS_PER_HOUR $VOICEMAIL_CALLER_KEY $FLOW_CALLS_PER_CALLER $FLOW_CALLS_ALL $PIKE_DENSITY' \
+envsubst '$REGISTRANT_MODULE $METRICS_MODULES $RTPENGINE_DIRECTIONS $SIP_DOMAIN $SIP_ADVERTISE $LISTEN_IP $WS_LISTEN_IP $UDP_LISTEN_IP $SIP_PORT $WS_PORT $WSS_PORT $OPENSIPS_DB_URL $OPENSIPS_RULES_DB_URL $RULES_QUERY_TIMEOUT_MS $DB_MAX_ASYNC_CONNECTIONS $PUSH_WAIT_SEC $RTPENGINE_SOCK $OPENSIPS_LOG_LEVEL $OPENSIPS_MPATH $MI_FIFO $MI_LISTEN_IP $MI_PORT $TLS_CERT $TLS_KEY $TRUNK_LISTEN_IP $TRUNK_PORT $TRUNK_SOCKET_AS $TRUNK_MAX_CALL_SEC $TRUNK_MIN_CALL_SEC $CALL_PING_SEC $CALL_PING_TIMEOUT_SEC $MEET_ON $MEET_SIP $MEET_SIP_IP $MEET_LISTEN_IP $MEET_PORT $MEET_NUMBER $MEET_SIP_USER $MEET_SIP_HA1 $MEET_SOCKET $MEET_PIN_TRIES $MEET_PIN_TRIES_ALL $MEET_CALLS_PER_CALLER $MEET_CALLS_ALL $MEET_MAX_CALL_SEC $WAZO_ON $WAZO_SIP $WAZO_SIP_IP $WAZO_LISTEN_IP $WAZO_PORT $WAZO_SOCKET $WAZO_LINES_ON $WAZO_LINES_LISTEN_IP $WAZO_LINES_PORT $WAZO_LINES_SOCKET $WAZO_LINE_KEY $VOICEMAIL_MAX_CALL_SEC $VOICEMAIL_CALLS_PER_CALLER $VOICEMAIL_CALLS_HIDDEN $VOICEMAIL_CALLS_HIDDEN_ALL $VOICEMAIL_CALLS_ALL $VOICEMAIL_CALLS_PER_HOUR $VOICEMAIL_CALLER_KEY $FLOW_CALLS_PER_CALLER $FLOW_CALLS_ALL $PIKE_DENSITY' \
   < "$CFG_TEMPLATE" > "$CFG_OUT"
 
 # The tables of the trunks (step 6): dispatcher, dialplan and uac_registrant read theirs at start and OpenSIPS stops
