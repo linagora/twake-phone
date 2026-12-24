@@ -1993,7 +1993,9 @@ describe.skipIf(!hasEnvsubst)('docker/opensips', () => {
     // Which number was the site's is kept (`t_site`): what route[emergency_fallback] needs to try the trunk again without it.
     expect(out).toContain('$var(site_col) = "e.number";')
     expect(out).toContain('$avp(t_countries);$avp(t_internal);$avp(t_site)')
-    expect(out).toContain('ORDER BY " + $var(site_order) + "(d.number IS NULL), t.position LIMIT 1')
+    expect(out).toContain('ORDER BY " + $var(site_order) + "(d.number IS NULL), d.work, t.position LIMIT 1')
+    // The number an administrator gave before the work number, in the copy for when the database is down too.
+    expect(cfg.match(/ORDER BY x\.id LIKE 'work:%', x\.suffix_digits, x\.first_number LIMIT 1\) d/g)).toHaveLength(2)
     // Never the query of the rights, never the Gateway.
     expect(out).not.toContain('twake_outbound')
     // From memory (`es:`, with the generation of `dn:`) when the database does not answer, before the direct number.

@@ -265,21 +265,29 @@ if (process.env.TEST_DATABASE_URL) {
 
     it('writes the projection once, and nothing when it holds already (no reload, no registration sent again)', async () => {
       const tables = new TrunkTables({ pool, ready, tenantId: 'spec-A', socket: 'udp:192.0.2.1:5070' })
-      expect(await tables.set([OPERATOR], DIDS)).toEqual({ dispatcher: true, registrant: true })
-      expect(await tables.set([OPERATOR], [...DIDS].reverse())).toEqual({ dispatcher: false, registrant: false })
-      // A new number: only our tables change.
-      expect(await tables.set([OPERATOR], [...DIDS, { id: 'd3', trunkId: 'operator', first: '+33199000120', last: '+33199000120', target: '200' }])).toEqual({ dispatcher: false, registrant: false })
+      expect(await tables.set([OPERATOR], DIDS)).toEqual({ dispatcher: true, registrant: true, forget: ['*did_org:*'] })
+      expect(await tables.set([OPERATOR], [...DIDS].reverse())).toEqual({ dispatcher: false, registrant: false, forget: [] })
+      // A new number: only our tables change, and OpenSIPS forgets whose that number was, no other.
+      const forgotten = { forget: ['*did_org:*+33199000120'] }
+      expect(await tables.set([OPERATOR], [...DIDS, { id: 'd3', trunkId: 'operator', first: '+33199000120', last: '+33199000120', target: '200' }])).toEqual({ dispatcher: false, registrant: false, ...forgotten })
       const { rows } = await pool.query('SELECT count(*)::int AS n FROM dids')
       expect(rows[0].n).toBe(3)
-      // Another expiry: the registration only.
-      expect(await tables.set([{ ...OPERATOR, registerExpires: 300 }], DIDS)).toEqual({ dispatcher: false, registrant: true })
+      // Another expiry: the registration only. The number leaves the tenant.
+      expect(await tables.set([{ ...OPERATOR, registerExpires: 300 }], DIDS)).toEqual({ dispatcher: false, registrant: true, ...forgotten })
+      // A number of its own inside a range, then both gone: each number of the range, that one too.
+      const inside: DidRange = { id: 'd4', trunkId: 'operator', first: '+33199000113', last: '+33199000113', target: '200' }
+      const trunk = { ...OPERATOR, registerExpires: 300 }
+      expect((await tables.set([trunk], [...DIDS, inside])).forget).toEqual([])
+      expect((await tables.set([trunk], [DIDS[1]!])).forget).toEqual(Array.from({ length: 10 }, (_, i) => `*did_org:*+3319900011${i}`))
+      // Too many to say one by one.
+      expect((await tables.set([trunk], [DIDS[1]!, { ...DIDS[0]!, last: '+33199000199' }])).forget).toEqual(['*did_org:*'])
       const reg = await pool.query('SELECT aor, binding_uri, expiry, forced_socket, state FROM registrant')
       expect(reg.rows).toEqual([{ aor: 'sip:0033199000100@sip.operator.example', binding_uri: 'sip:0033199000100@192.0.2.1:5070', expiry: 300, forced_socket: 'udp:192.0.2.1:5070', state: 0 }])
       // Step 7: the set and address of record of each trunk, which the status read from OpenSIPS is matched against.
       expect(await tables.sets()).toEqual([{ id: 'operator', setid: 1, aor: 'sip:0033199000100@sip.operator.example' }])
       expect(await new TrunkTables({ pool, ready, tenantId: 'spec-B' }).sets()).toEqual([])
       // No trunk any more: everything of the tenant goes.
-      expect(await tables.set([], [])).toEqual({ dispatcher: true, registrant: true })
+      expect(await tables.set([], [])).toMatchObject({ dispatcher: true, registrant: true })
       for (const t of ['trunks', 'dids', 'dispatcher', 'registrant']) expect((await pool.query(`SELECT count(*)::int AS n FROM ${t}`)).rows[0].n, t).toBe(0)
       const dp = await pool.query('SELECT count(*)::int AS n FROM dialplan')
       expect(dp.rows[0].n).toBeGreaterThan(10)
@@ -291,8 +299,8 @@ if (process.env.TEST_DATABASE_URL) {
         { ...OPERATOR, allowed: ['fixed' as const, 'international' as const], countries: ['44', '32'] },
         { ...OPERATOR, id: 'backup', auth: 'ip' as const, proxies: ['192.0.2.20', '192.0.2.23'], sources: ['192.0.2.22', '192.0.2.21'] }
       ]
-      expect(await tables.set(trunks, DIDS)).toEqual({ dispatcher: true, registrant: true })
-      expect(await tables.set(trunks, DIDS)).toEqual({ dispatcher: false, registrant: false })
+      expect(await tables.set(trunks, DIDS)).toMatchObject({ dispatcher: true, registrant: true })
+      expect(await tables.set(trunks, DIDS)).toEqual({ dispatcher: false, registrant: false, forget: [] })
       expect((await pool.query('SELECT setid, destination, state, probe_mode FROM dispatcher ORDER BY setid, priority DESC, id')).rows).toEqual([
         { setid: 1, destination: 'sip:sbc1.operator.example:5060', state: 0, probe_mode: 1 },
         { setid: 1, destination: 'sip:sbc2.operator.example', state: 0, probe_mode: 1 },
@@ -307,7 +315,7 @@ if (process.env.TEST_DATABASE_URL) {
         { id: 'backup', countries: '' }
       ])
       // Removing a trunk takes its sources too.
-      expect(await tables.set([trunks[0]!], DIDS)).toEqual({ dispatcher: true, registrant: false })
+      expect(await tables.set([trunks[0]!], DIDS)).toMatchObject({ dispatcher: true, registrant: false })
       expect((await pool.query('SELECT setid FROM dispatcher ORDER BY setid')).rows.map(r => r.setid)).toEqual([1, 1, 1 + SOURCES_SET])
       await tables.set([], [])
       expect((await pool.query('SELECT count(*)::int AS n FROM dispatcher')).rows[0].n).toBe(0)
@@ -423,6 +431,25 @@ if (process.env.TEST_DATABASE_URL) {
       expect(await outbound('102')).toMatchObject({ setid: 1, presented: '+33199000100' })
       expect(await outbound('1150')).toMatchObject({ presented: '+33199000100' })
       expect(await outbound('102', '+33199000101')).toMatchObject({ internal: '101' })
+      // A number of the range given to someone else, as the Gateway hands it (the range cut around it): it rings them,
+      // from outside and inside, and they alone present it.
+      const [team, desk] = DIDS as [DidRange, DidRange]
+      const own: DidRange = { id: 'work:+33199000113', trunkId: 'operator', first: '+33199000113', last: '+33199000113', target: '205' }
+      const cut = [{ ...team, last: '+33199000112' }, { ...team, id: 'd3', first: '+33199000114' }, own, desk]
+      const backup = { ...OPERATOR, id: 'backup', auth: 'ip' as const, defaultNumber: '+33199000200' }
+      // The numbers are the tenant's before and after: OpenSIPS forgets nothing of whose they are.
+      expect((await tables.set([OPERATOR, backup], cut)).forget).toEqual([])
+      expect([await inbound('+33199000112', ''), await inbound('+33199000113', ''), await inbound('+33199000114', '')]).toEqual([{ target: '112' }, { target: '205' }, { target: '114' }])
+      expect(await outbound('102', '+33199000113')).toMatchObject({ internal: '205' })
+      for (const emergency of [false, true])
+        expect([await outbound('205', '+33639980001', emergency), await outbound('113', '+33639980001', emergency), await outbound('114', '+33639980001', emergency)]).toMatchObject([{ presented: '+33199000113' }, { presented: '+33199000100' }, { presented: '+33199000114' }])
+      // The number an administrator gave them stays the one they present, on its trunk, whatever the order.
+      const given = (trunkId: string, first: string): DidRange => ({ id: 'given', trunkId, first, last: first, target: '205' })
+      await tables.set([OPERATOR, backup], [...cut, given('operator', '+33199000500')])
+      expect(await outbound('205')).toMatchObject({ setid: 1, presented: '+33199000500' })
+      await tables.set([OPERATOR, backup], [...cut, given('backup', '+33199000500')])
+      expect(await outbound('205')).toMatchObject({ setid: 2, presented: '+33199000500' })
+      await tables.set([OPERATOR, backup], DIDS)
       expect(await outbound('102', '+33199000113')).toMatchObject({ internal: '113' })
       expect(await outbound('102', '+33199000120')).toMatchObject({ internal: null })
       expect(await outbound('102', '+331990001131')).toMatchObject({ internal: null })
@@ -531,7 +558,7 @@ if (process.env.TEST_DATABASE_URL) {
     describe('with trunks of two organisations (ADR 0036)', () => {
       const a = new TrunkTables({ pool, ready, tenantId: 'spec-A' })
       const b = new TrunkTables({ pool, ready, tenantId: 'spec-B' })
-      const UNCHANGED = { dispatcher: false, registrant: false }
+      const UNCHANGED = { dispatcher: false, registrant: false, forget: [] }
       const setsOf = async (t: TrunkTables) => (await t.sets()).map(s => [s.id, s.setid])
       afterEach(async () => {
         await a.set([], [])
@@ -541,7 +568,7 @@ if (process.env.TEST_DATABASE_URL) {
 
       it('gives each its own sets, with the same trunk and range names, and changes and removes one alone', async () => {
         await a.set([OPERATOR], DIDS)
-        expect(await b.set([OPERATOR_B], DIDS_B)).toEqual({ dispatcher: true, registrant: true })
+        expect(await b.set([OPERATOR_B], DIDS_B)).toMatchObject({ dispatcher: true, registrant: true })
         expect([await setsOf(a), await setsOf(b)]).toEqual([[['operator', 1]], [['operator', 2]]])
         expect((await pool.query('SELECT DISTINCT setid, attrs FROM dispatcher ORDER BY setid')).rows).toEqual([
           { setid: 1, attrs: 'tenant=spec-A' },
@@ -562,7 +589,7 @@ if (process.env.TEST_DATABASE_URL) {
         await a.set([OPERATOR, backup], DIDS)
         expect(await setsOf(a)).toEqual([['operator', 1], ['backup', 3]])
         // Another default trunk: the sets hold as they are, OpenSIPS reloads nothing.
-        expect(await a.set([backup, OPERATOR], DIDS)).toEqual(UNCHANGED)
+        expect(await a.set([backup, OPERATOR], DIDS)).toMatchObject({ dispatcher: false, registrant: false })
         expect(await setsOf(a)).toEqual([['backup', 3], ['operator', 1]])
       })
 
@@ -589,7 +616,11 @@ if (process.env.TEST_DATABASE_URL) {
         await expect(b.set([OPERATOR_B, backup], [...DIDS_B, taken])).rejects.toMatchObject({ code: 'NUMBER_OTHER_TENANT', trunkId: 'backup' })
         await expect(b.set([OPERATOR_B, { ...backup, defaultNumber: OPERATOR.defaultNumber }], DIDS_B)).rejects.toMatchObject({ code: 'NUMBER_OTHER_TENANT', trunkId: 'backup' })
         await expect(b.set([OPERATOR_B, { ...backup, username: OPERATOR.username }], DIDS_B)).rejects.toMatchObject({ code: 'REGISTRATION_OTHER_TENANT', trunkId: 'backup' })
-        expect(await b.set([OPERATOR_B], DIDS_B)).toEqual({ dispatcher: true, registrant: true })
+        // Every range at fault, by its first number, for the Gateway to go without those it may.
+        const second = { ...taken, id: 'y', first: '+33199000112', last: '+33199000112' }
+        const refusal = await b.set([OPERATOR_B, backup], [...DIDS_B, taken, second]).catch((err: { numbers?: string[] }) => err.numbers)
+        expect([...(refusal as string[])].sort()).toEqual(['+33199000101', '+33199000112'])
+        expect(await b.set([OPERATOR_B], DIDS_B)).toMatchObject({ dispatcher: true, registrant: true })
       })
 
       it('replaces the servers written before they named their organisation, those of no other', async () => {
@@ -597,7 +628,7 @@ if (process.env.TEST_DATABASE_URL) {
         await b.set([OPERATOR_B], DIDS_B)
         await pool.query("UPDATE dispatcher SET attrs = '', setid = CASE WHEN setid = 1 THEN 1 ELSE 1001 END WHERE attrs = 'tenant=spec-A'")
         expect(await b.set([OPERATOR_B], DIDS_B)).toEqual(UNCHANGED)
-        expect(await a.set([OPERATOR], DIDS)).toEqual({ dispatcher: true, registrant: false })
+        expect(await a.set([OPERATOR], DIDS)).toMatchObject({ dispatcher: true, registrant: false })
         expect((await pool.query('SELECT count(*)::int AS n FROM dispatcher')).rows[0].n).toBe(6)
         expect((await pool.query("SELECT 1 FROM dispatcher WHERE attrs = '' OR setid = 1001")).rowCount).toBe(0)
       })

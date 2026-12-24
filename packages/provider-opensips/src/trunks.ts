@@ -331,12 +331,42 @@ export interface TrunkTablesOptions {
 /** The tenant's rows of `dispatcher`, those written before `attrs` said whose they are included. */
 const OF_TENANT = `(attrs = 'tenant=' || $1::text OR (coalesce(attrs, '') = '' AND setid IN (SELECT setid + o.n FROM trunks CROSS JOIN (VALUES (0), (${SOURCES_SET_BEFORE})) AS o(n) WHERE tenant_id = $1)))`
 
-/** The first of the ranges $2 to $3 (of the trunks $4) with a number another tenant has: among its direct numbers, or presented by its trunks. */
-const NUMBER_TAKEN = `SELECT w.first, w.last, w.trunk FROM unnest($2::text[], $3::text[], $4::text[]) AS w(first, last, trunk)
+/** The ranges $2 to $3 (of the trunks $4) with a number another tenant has: among its direct numbers, or presented by its trunks. */
+const NUMBER_TAKEN = `SELECT DISTINCT w.first, w.last, w.trunk FROM unnest($2::text[], $3::text[], $4::text[]) AS w(first, last, trunk)
   JOIN (SELECT tenant_id, first_number, last_number FROM dids UNION ALL SELECT tenant_id, default_number, default_number FROM trunks) o
-    ON o.tenant_id <> $1 AND length(o.first_number) = length(w.first) AND o.first_number <= w.last AND o.last_number >= w.first LIMIT 1`
+    ON o.tenant_id <> $1 AND length(o.first_number) = length(w.first) AND o.first_number <= w.last AND o.last_number >= w.first`
 
 const sameRows = (a: unknown[][], b: unknown[][]) => JSON.stringify(a) === JSON.stringify(b)
+
+/** Past these numbers, what OpenSIPS keeps of the owners of all the numbers is forgotten in one go. */
+const MAX_FORGOTTEN = 20
+
+/**
+ * What OpenSIPS keeps of whose the numbers are (route[trunk_in], `did_org:` and `lastdid_org:`) and must forget: that
+ * of the numbers that came to the tenant or left it, never that of the others, which a database down needs.
+ */
+const ownersToForget = (now: Pick<Projection, 'trunks' | 'dids'>, wanted: Pick<Projection, 'trunks' | 'dids'>): string[] => {
+  if (!sameRows(now.trunks, wanted.trunks)) return ['*did_org:*']
+  // Counted, not only marked: a number of its own can be inside a range.
+  const edges = [now.dids, wanted.dids].flatMap((rows, side) =>
+    rows.flatMap(([, , first, last]) => [
+      { at: Number(first), side, step: 1 },
+      { at: Number(last) + 1, side, step: -1 }
+    ])
+  )
+  edges.sort((a, b) => a.at - b.at)
+  const ranges = [0, 0]
+  const globs: string[] = []
+  for (const [i, { at, side, step }] of edges.entries()) {
+    ranges[side]! += step
+    if (!ranges[0] === !ranges[1]) continue
+    for (let n = at; n < (edges[i + 1]?.at ?? at); n++) {
+      if (globs.length === MAX_FORGOTTEN) return ['*did_org:*']
+      globs.push(`*did_org:*+${n}`)
+    }
+  }
+  return globs
+}
 
 /** Writes the tenant's projection; says which of OpenSIPS's tables changed (the provider reloads only those). */
 export class TrunkTables {
@@ -409,8 +439,9 @@ export class TrunkTables {
   /** Refuses (409) a number or a registration that another tenant has: the operator gives it to one customer only. */
   private async checkOthers(q: Queryable, trunks: readonly Trunk[], dids: readonly DidRange[], registrations: readonly { trunkId: string; aor: string }[]) {
     const ranges = [...dids, ...trunks.map(t => ({ trunkId: t.id, first: t.defaultNumber, last: t.defaultNumber }))]
-    const number = ((await q.query(NUMBER_TAKEN, [this.tenantId, ranges.map(r => r.first), ranges.map(r => r.last), ranges.map(r => r.trunkId)])) as { rows?: { first: string; last: string; trunk: string }[] } | undefined)?.rows?.[0]
-    if (number) throw Object.assign(new Error(`${number.first}${number.last === number.first ? '' : ` to ${number.last}`}: another organisation has some of these numbers`), { statusCode: 409, code: 'NUMBER_OTHER_TENANT', trunkId: number.trunk })
+    const taken = ((await q.query(NUMBER_TAKEN, [this.tenantId, ranges.map(r => r.first), ranges.map(r => r.last), ranges.map(r => r.trunkId)])) as { rows?: { first: string; last: string; trunk: string }[] } | undefined)?.rows ?? []
+    const number = taken[0]
+    if (number) throw Object.assign(new Error(`${number.first}${number.last === number.first ? '' : ` to ${number.last}`}: another organisation has some of these numbers`), { statusCode: 409, code: 'NUMBER_OTHER_TENANT', trunkId: number.trunk, numbers: taken.map(r => r.first) })
     const registration = ((await q.query("SELECT w.trunk FROM unnest($2::text[], $3::text[]) AS w(trunk, aor) JOIN trunks o ON o.tenant_id <> $1 AND o.reg_aor <> '' AND lower(o.reg_aor) = lower(w.aor) LIMIT 1", [this.tenantId, registrations.map(r => r.trunkId), registrations.map(r => r.aor)])) as { rows?: { trunk: string }[] } | undefined)?.rows?.[0]
     if (registration) throw Object.assign(new Error('Another organisation registers with this user name at this operator'), { statusCode: 409, code: 'REGISTRATION_OTHER_TENANT', trunkId: registration.trunk })
   }
@@ -418,9 +449,10 @@ export class TrunkTables {
   /**
    * Exactly these trunks and direct numbers for the tenant, in one transaction. Nothing is written when the database
    * holds them already: OpenSIPS is asked to reload nothing (a registration is not sent again for nothing). Refused
-   * (409) when another tenant of the database has one of the numbers or registrations.
+   * (409) when another tenant of the database has one of the numbers or registrations. `forget`: what of the script's
+   * cache is to be removed (patterns of its keys).
    */
-  async set(trunks: (Trunk & { password?: string })[], dids: DidRange[], sites: EmergencySite[] = []): Promise<{ dispatcher: boolean; registrant: boolean }> {
+  async set(trunks: (Trunk & { password?: string })[], dids: DidRange[], sites: EmergencySite[] = []): Promise<{ dispatcher: boolean; registrant: boolean; forget: string[] }> {
     const wantedSites = projectSites(sites, trunks)
     await this.opts.ready?.()
     const client = this.opts.pool.connect ? await this.opts.pool.connect() : undefined
@@ -441,7 +473,8 @@ export class TrunkTables {
       const now = await this.current(q)
       const changed = {
         dispatcher: !sameRows(now.dispatcher, wanted.dispatcher),
-        registrant: !sameRows(now.registrant, wanted.registrant)
+        registrant: !sameRows(now.registrant, wanted.registrant),
+        forget: ownersToForget(now, wanted)
       }
       const nowSites = await this.currentSites(q)
       if (!changed.dispatcher && !changed.registrant && sameRows(now.trunks, wanted.trunks) && sameRows(now.dids, wanted.dids) && sameRows(nowSites.sites, wantedSites.sites) && sameRows(nowSites.users, wantedSites.users)) {
@@ -459,7 +492,12 @@ export class TrunkTables {
           'INSERT INTO trunks (tenant_id, id, setid, position, domain, number_format, assert_identity, auth_username, auth_password, auth_realm, codec_flags, default_number, reg_aor, allowed, countries, fallback) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)',
           [this.tenantId, ...r]
         )
-      for (const r of wanted.dids) await q.query('INSERT INTO dids (tenant_id, id, trunk_id, first_number, last_number, target, suffix_digits, fallback) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)', [this.tenantId, ...r])
+      // In one statement: as many as the members of the organisation, while every other one waits for the lock.
+      const column = (i: number) => wanted.dids.map(r => r[i])
+      await q.query(
+        'INSERT INTO dids (tenant_id, id, trunk_id, first_number, last_number, target, suffix_digits, fallback) SELECT $1, * FROM unnest($2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::int[], $8::text[])',
+        [this.tenantId, ...[0, 1, 2, 3, 4, 5, 6].map(column)]
+      )
       for (const r of wantedSites.sites) await q.query('INSERT INTO emergency_sites (tenant_id, id, trunk_id, number) VALUES ($1, $2, $3, $4)', [this.tenantId, ...r])
       for (const r of wantedSites.users) await q.query('INSERT INTO emergency_site_users (tenant_id, user_id, site_id) VALUES ($1, $2, $3)', [this.tenantId, ...r])
       for (const r of wanted.dispatcher) await q.query('INSERT INTO dispatcher (setid, destination, socket, state, probe_mode, weight, priority, attrs, description) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)', r)

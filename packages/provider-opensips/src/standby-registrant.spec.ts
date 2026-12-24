@@ -17,7 +17,7 @@ const standby = async (regError?: { code: number; message: string }) => {
   cleanups.push(sips.close)
   sips.state.regError = regError
   sips.state.dispatcher.PARTITIONS[0]!.SETS.push({ id: 1, Destinations: [{ URI: 'sip:192.0.2.20:5060', state: 'Active' }] })
-  const trunks = { set: async () => ({ dispatcher: true, registrant: true }), sets: async () => sets } as unknown as TrunkTables
+  const trunks = { set: async () => ({ dispatcher: true, registrant: true, forget: [] }), sets: async () => sets } as unknown as TrunkTables
   const p = new OpensipsProvider({ websocketUrl: 'wss://sip.example.test', domain: 'sip.example.test', sipSecretFor: async () => 's', events: { miUrl: sips.url, timeoutMs: 300 }, trunks, logger: quiet })
   cleanups.push(() => p.close())
   await new Promise<void>((resolve, reject) => {

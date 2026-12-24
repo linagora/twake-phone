@@ -313,7 +313,8 @@ describe('OpensipsProvider call rules', () => {
     const trunk = { id: 'operator', auth: 'register' as const, domain: 'operator.example', proxies: ['192.0.2.20'], username: '0033199000100', password: 'not-a-real-one', codecs: ['PCMA' as const], numberFormat: 'e164' as const, defaultNumber: '+33199000100' }
     const dids = [{ id: 'd1', trunkId: 'operator', first: '+33199000101', last: '+33199000101', target: '101' }]
     const writes: unknown[] = []
-    let changed = { dispatcher: true, registrant: true }
+    const number = '*did_org:*+33199000101'
+    let changed = { dispatcher: true, registrant: true, forget: ['*did_org:*'] }
     const trunks = { set: async (t: unknown, d: unknown) => (writes.push([t, d]), changed) } as unknown as TrunkTables
     const sips = await fakeOpensips()
     cleanups.push(sips.close)
@@ -327,27 +328,31 @@ describe('OpensipsProvider call rules', () => {
     expect(writes).toEqual([[[trunk], dids]])
     expect(reloads()).toEqual(['ds_reload', 'reg_reload', 'dp_reload'])
     // The direct numbers only: nothing to reload (OpenSIPS reads them call by call).
-    changed = { dispatcher: false, registrant: false }
+    changed = { dispatcher: false, registrant: false, forget: [number] }
     await p.setTrunks([trunk], [])
     expect(reloads()).toHaveLength(3)
-    // Whose numbers they were is forgotten each time, reload or not, and with it the copy for when the database is down.
-    expect(sips.requests.filter(r => r.method === 'cache_remove_chunk').map(r => r.params)).toEqual([{ glob: '*did_org:*' }, { glob: '*did_org:*' }])
+    // Whose the numbers that changed hands were is forgotten, reload or not, and with it the copy for when the database is down.
+    const forgotten = () => sips.requests.filter(r => r.method === 'cache_remove_chunk').map(r => (r.params as unknown as { glob: string }).glob)
+    expect(forgotten()).toEqual(['*did_org:*', number])
     // Another server: the dispatcher only, never a registration again for nothing.
-    changed = { dispatcher: true, registrant: false }
+    changed = { dispatcher: true, registrant: false, forget: [] }
     await p.setTrunks([{ ...trunk, proxies: ['192.0.2.21'] }], [])
     expect(reloads()).toEqual(['ds_reload', 'reg_reload', 'dp_reload', 'ds_reload'])
     // OpenSIPS not answering: written, not applied: the change fails (502), and is reloaded at the next one, even one
     // that changes nothing OpenSIPS reloads.
     sips.state.down = true
+    changed = { dispatcher: true, registrant: false, forget: [number] }
     await expect(p.setTrunks([trunk], [])).rejects.toMatchObject({ statusCode: 502, code: 'TRUNK_RELOAD_FAILED' })
     expect(warnings).toEqual([expect.stringMatching(/^OpenSIPS: trunks written, ds_reload \(.*\) failed: not applied until it reloads them or restarts$/)])
     sips.state.down = false
-    changed = { dispatcher: false, registrant: false }
+    changed = { dispatcher: false, registrant: false, forget: [] }
     await p.setTrunks([trunk], [])
     expect(reloads()).toEqual(['ds_reload', 'reg_reload', 'dp_reload', 'ds_reload', 'ds_reload'])
     await p.setTrunks([trunk], [])
     expect(reloads()).toHaveLength(5)
-    changed = { dispatcher: true, registrant: false }
+    // What it was not made to forget then is asked at the next change too, once.
+    expect(forgotten()).toEqual(['*did_org:*', number, number])
+    changed = { dispatcher: true, registrant: false, forget: [] }
     // Without the MI: written, read at OpenSIPS's next start.
     const bare = new OpensipsProvider({ websocketUrl: 'wss://sip.example.test', domain: 'sip.example.test', sipSecretFor: async () => 's', trunks, logger: { info: () => undefined, warn: m => void warnings.push(m) } })
     await bare.setTrunks([trunk], [])
