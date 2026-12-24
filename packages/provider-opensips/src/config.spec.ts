@@ -41,6 +41,10 @@ const render = (env: Record<string, string> = {}) => {
 }
 
 describe.skipIf(!hasEnvsubst)('docker/opensips', () => {
+  it('looks a name up as written, as the Gateway does when it checks the addresses of a trunk', () => {
+    expect(render().cfg).toMatch(/^dns_use_search_list=no$/m)
+  })
+
   it("gives Wazo's lines a socket of their own, on another address than the mailboxes', and nothing at all when they are off (step 11c-1, ADR 0027)", () => {
     const key = 'twake-wazo-line-test-key-0123456789abcdef'
     const off = renderWhole()

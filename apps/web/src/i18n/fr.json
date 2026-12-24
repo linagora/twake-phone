@@ -455,6 +455,7 @@
   "admin.trunk.err.idTaken": "Un trunk a déjà cet identifiant : modifiez-le depuis la liste.",
   "admin.trunk.err.name": "Le nom tient sur une ligne, 64 caractères au plus.",
   "admin.trunk.err.domain": "Le domaine doit être un nom de domaine ou une adresse IPv4.",
+  "admin.trunk.err.address": "Cette adresse n'est pas publique, ou son nom n'a aucune adresse dans le DNS : cette plateforme n'accepte que des adresses publiques.",
   "admin.trunk.err.proxies": "4 serveurs au plus, chacun un nom de domaine ou une adresse IPv4, avec un port de 1 à 65535 si besoin, sans doublon.",
   "admin.trunk.err.sources": "16 adresses IPv4 au plus, sans doublon.",
   "admin.trunk.err.username": "L'identifiant : lettres, chiffres et . _ + -, 64 au plus.",

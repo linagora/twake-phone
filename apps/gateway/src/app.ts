@@ -26,6 +26,7 @@ import type { ProviderRegistry } from './registry.js'
 import { securityHeadersFor, type SecurityOptions } from './security.js'
 import { Supervision, isSupervisor, supervisorPolicyFromEnv, type SupervisorPolicy } from './supervision.js'
 import { LiveIntegrations, publicIntegration, sealOperator, sealVoicemail, type Integrations, type OvhConfig, type WazoConfig } from './tenant-integrations.js'
+import type { TrunkAddresses } from './trunk-addresses.js'
 import { TrunkWatch } from './trunk-health.js'
 import { OPERATOR_KEPT_MS, OperatorRoundError, OperatorSync, askKey, erasedNumbersOf, type OperatorRemoval, type OperatorRestoreRefusal } from './operator.js'
 import { e164Of } from './e164.js'
@@ -225,6 +226,8 @@ export interface BuildOptions {
   directorySync?: DirectorySync
   /** Who administers the platform. Default: from ADMIN_ROLE and ADMIN_USERS. */
   admin?: AdminPolicy
+  /** Refuses the addresses a trunk may not have (checkPublicAddresses, several organisations). Absent: all are taken. */
+  trunkAddresses?: (trunk: TrunkAddresses) => Promise<void>
   security?: SecurityOptions
   auth?: Authenticator
   /** AUTH_MODE=oidc: serves the route where the SSO announces the sessions it ends (back-channel logout). */
@@ -2372,6 +2375,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
           const current = records.find(t => t.id === id)
           if (!current && records.length >= MAX_TRUNKS) throw Object.assign(new Error(`At most ${MAX_TRUNKS} trunks`), { statusCode: 409, code: 'TRUNK_LIMIT' })
           const parsed = parseTrunk(req.body, current)
+          await options.trunkAddresses?.(parsed.config)
           // The default trunk stays so unless another one is made the default: a change that does not say `default`
           // keeps the mark; `default: false` on the default trunk is refused, it would hand the number of everyone
           // without a direct number (and their emergency calls) to another trunk without a word.

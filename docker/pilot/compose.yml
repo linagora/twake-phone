@@ -249,6 +249,7 @@ services:
       WEBHOOK_PORTS:
       # The platform's public addresses a webhook must never reach, even inside the networks above (its entry point,
       # services that trust this host's address); the addresses of this host's own interfaces are always refused.
+      # With MULTI_TENANT=1 a trunk cannot name them either: also those of OpenSIPS, rtpengine and Wazo.
       WEBHOOK_DENY_NETWORKS:
       # OVHcloud, the operator of the trunks (step 10b, ADR 0021): the keys of an application and its consumer key,
       # and the billing account whose lines carry the trunks (all four, or none: no operator). OVH_ENDPOINT: ovh-eu by

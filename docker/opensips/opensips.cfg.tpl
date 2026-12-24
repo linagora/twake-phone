@@ -48,6 +48,10 @@ tcp_connection_lifetime=3605
 # room's grant change what they read: never made twice (a reservation made for nothing is withdrawn, route[outbound_loaded]).
 db_max_async_connections=${DB_MAX_ASYNC_CONNECTIONS}
 
+# Names are looked up as written, as the Gateway does when it checks the addresses of a trunk: with the search list of
+# resolv.conf, a public name it accepted could be a service of the cluster here (`redis.app` read as `redis.app.svc...`).
+dns_use_search_list=no
+
 auto_aliases=no
 # The SIP domain is "us" on our ports only: on a local stack it is also the browsers' address (127.0.0.1), and a
 # port-less alias would make a browser's fixed Contact (127.0.0.1:<any port>) look like ours (strict routing).

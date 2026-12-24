@@ -578,6 +578,7 @@ export const trunkRefusal = (err: unknown) =>
   refusalOf<TrunkField>(err, (field, code, detail) => {
     if (code === 'FALLBACK_TARGET') return { field: 'fallbackTarget', problem: p('admin.err.targetUnknown') }
     if (/^password: required again/.test(detail)) return { field: 'password', problem: p('admin.trunk.err.passwordAgain') }
+    if (code === 'TRUNK_ADDRESS') return { field: field as TrunkField, problem: p('admin.trunk.err.address') }
     if (field === 'countries') return { field: 'countries', problem: p('admin.trunk.err.countries') }
     if (field === 'operator.lines') return { field: 'operatorLines', problem: p('admin.trunk.err.operatorLines') }
     if (field === 'operator.fallback.number') return { field: 'operatorNumber', problem: p('admin.trunk.err.operatorNumber') }

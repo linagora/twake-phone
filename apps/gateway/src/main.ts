@@ -12,6 +12,7 @@ import { storedOpensipsFactory, type StoredOpensipsConfig } from './providers.js
 import { WebPush, parsePushServices, parseVapidSubject } from './push.js'
 import { ProviderRegistry } from './registry.js'
 import { PgStore } from './store/pg.js'
+import { checkPublicAddresses, type TrunkAddresses } from './trunk-addresses.js'
 import { trunkFromEnv, trunkRecord } from './trunks.js'
 import { defaultIntegrations, seedIntegrationsFromEnv } from './tenant-integrations.js'
 import { absenceMsOf, holderRecordKeepMsOf, retentionDaysOf, voicemailMismatch } from './voicemail.js'
@@ -232,6 +233,7 @@ const app = await buildApp(registry, {
   ...(hstsMaxAge !== undefined ? { security: { hstsMaxAge, hstsIncludeSubDomains: env.HSTS_INCLUDE_SUBDOMAINS === '1' } } : {}),
   auth: authenticatorFromEnv(env, oidc),
   ...(oidc ? { oidc } : {}),
+  ...(env.MULTI_TENANT === '1' ? { trunkAddresses: (trunk: TrunkAddresses) => checkPublicAddresses(trunk, webhookDeny) } : {}),
   ...(push ? { push } : {}),
   ...(key ? { secretsKey: key } : {}),
   webhooks: { policy: { allowHttp: webhookHttp, ...(webhookPorts ? { ports: webhookPorts } : {}) }, open: webhookOpen, deny: webhookDeny },
