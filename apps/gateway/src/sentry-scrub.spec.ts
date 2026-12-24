@@ -13,6 +13,7 @@ const sent: string[] = []
 beforeAll(() => {
   const client = Sentry.init({
     dsn: 'http://key@127.0.0.1:9/1',
+    release: 'test',
     transport: options =>
       Sentry.createTransport(options, async ({ body }) => {
         sent.push(typeof body === 'string' ? body : Buffer.from(body).toString())
@@ -29,8 +30,10 @@ afterAll(() => Sentry.close())
 // Without what is random or measured (ids, dates, memory), which could hold the digits looked for.
 const payload = async () => {
   await Sentry.flush(2000)
-  expect(sent).toHaveLength(1)
-  const event = JSON.parse(sent[0]!.split('\n')[2]!) as Sentry.ErrorEvent
+  // With a release, which the SDK also reads from GITHUB_SHA, the first error comes with a session of its own.
+  const events = sent.map(envelope => envelope.split('\n')).filter(([, item]) => (JSON.parse(item!) as { type: string }).type === 'event')
+  expect(events).toHaveLength(1)
+  const event = JSON.parse(events[0]![2]!) as Sentry.ErrorEvent
   const { trace: _trace, device: _device, app: _app, ...contexts } = event.contexts!
   return JSON.stringify({ ...event, event_id: undefined, timestamp: undefined, contexts })
 }
