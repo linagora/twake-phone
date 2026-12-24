@@ -2437,7 +2437,8 @@ route[trunk_in] {
 	# Whose call this is (ADR 0036): the organisation that has the number called among its direct numbers, provided one of
 	# its own trunks declares the address the call comes from (`attrs` of `dispatcher`, tenant=<id>). Never the address
 	# alone: two organisations may have the same operator. While the database does not answer, as last read. The second
-	# number is for a first that nobody has: an owner whose trunks do not declare the address ends the search.
+	# number is for a first that nobody has: an owner whose trunks do not declare the address ends the search. The number
+	# of a suspended organisation (no row in sip_domains) is still its own: 480, never a 404.
 	$var(tt_found) = 0;
 	$var(tt_unread) = 0;
 	$var(tt_i) = 0;
@@ -2450,7 +2451,7 @@ route[trunk_in] {
 	if ($var(ru_user) != "" && $var(n1) != "" && $var(n2) != "" && $var(n1) != $var(n2)) {
 		$var(tt_key) = "did_org:" + $var(ru_user) + ">" + $var(n2);
 		if (!cache_fetch("local", "$var(tt_key)", $var(tt_login))) {
-			if (sql_query_one("SELECT CASE WHEN EXISTS (SELECT 1 FROM sip_domains sd JOIN trunks b ON b.tenant_id = sd.tenant_id JOIN dids d ON d.tenant_id = sd.tenant_id WHERE b.reg_aor <> '' AND b.auth_username = '$var(ru_user)' AND length(d.first_number) = length('$var(n2)') AND '$var(n2)' BETWEEN d.first_number AND d.last_number) THEN '1' ELSE '0' END", "$var(tt_login)"))
+			if (sql_query_one("SELECT CASE WHEN EXISTS (SELECT 1 FROM trunks b JOIN dids d ON d.tenant_id = b.tenant_id WHERE b.reg_aor <> '' AND b.auth_username = '$var(ru_user)' AND length(d.first_number) = length('$var(n2)') AND '$var(n2)' BETWEEN d.first_number AND d.last_number) THEN '1' ELSE '0' END", "$var(tt_login)"))
 				cache_store("local", "$var(tt_key)", "$var(tt_login)", 60);
 			else {
 				$var(tt_unread) = 1;
@@ -2468,10 +2469,15 @@ route[trunk_in] {
 			$var(tt_org) = "";
 			if (!cache_fetch("local", "$var(tt_key)", $var(tt_org))) {
 				$var(tt_org) = "";
-				if (sql_query_one("SELECT d.tenant_id, sd.domain FROM dids d JOIN sip_domains sd ON sd.tenant_id = d.tenant_id WHERE length(d.first_number) = length('$var(tt_num)') AND '$var(tt_num)' BETWEEN d.first_number AND d.last_number ORDER BY d.suffix_digits, sd.domain LIMIT 1", "$var(tt_id);$var(tt_dom)")) {
+				if (sql_query_one("SELECT d.tenant_id, coalesce(sd.domain, '-') FROM dids d LEFT JOIN sip_domains sd ON sd.tenant_id = d.tenant_id WHERE length(d.first_number) = length('$var(tt_num)') AND '$var(tt_num)' BETWEEN d.first_number AND d.last_number ORDER BY d.suffix_digits, sd.domain LIMIT 1", "$var(tt_id);$var(tt_dom)")) {
 					$var(tt_org) = $var(tt_id) + "|" + $var(tt_dom);
-					cache_store("local", "$var(tt_key)", "$var(tt_org)", 60);
-					cache_store("local", "last$var(tt_key)", "$var(tt_org)", 0);
+					if ($var(tt_dom) == "-") {
+						cache_store("local", "$var(tt_key)", "$var(tt_org)", 10);
+						cache_remove("local", "last$var(tt_key)");
+					} else {
+						cache_store("local", "$var(tt_key)", "$var(tt_org)", 60);
+						cache_store("local", "last$var(tt_key)", "$var(tt_org)", 0);
+					}
 				} else if ($rc == -2) {
 					cache_store("local", "$var(tt_key)", "|", 10);
 					cache_remove("local", "last$var(tt_key)");
@@ -2487,10 +2493,19 @@ route[trunk_in] {
 			if ($var(tt_id) =~ "^[A-Za-z0-9._:-]{1,128}$") {
 				$var(tt_i) = 2;
 				if (ds_is_in_list("$si", 0, -1, "default", 0, "tenant=$var(tt_id)")) {
-					if (route(tenant, $var(tt_dom)))
+					if ($var(tt_dom) != "-" && route(tenant, $var(tt_dom)))
 						$var(tt_found) = 1;
-					else
+					else {
+						# No domain (route[tenant] keeps "-" for one that is gone): the organisation is suspended.
+						if ($var(tt_dom) != "-" && !cache_fetch("local", "dom:$var(tt_dom)", $var(tt_dom)))
+							$var(tt_dom) = "";
+						if ($var(tt_dom) == "-") {
+							xlog("L_NOTICE", "trunk: call $ci from $si:$sp refused, the organisation that has the number is suspended\n");
+							send_reply(480, "Temporarily Unavailable");
+							exit;
+						}
 						$var(tt_unread) = 1;
+					}
 				}
 			}
 		}

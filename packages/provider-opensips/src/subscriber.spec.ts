@@ -178,6 +178,53 @@ if (process.env.TEST_DATABASE_URL) {
       }
     })
 
+    it("ends the registrations of a tenant's trunks with its domain, keeps them ended while it has none, and starts them again with it", async () => {
+      await pool.query('DROP SCHEMA IF EXISTS spec_suspend CASCADE; CREATE SCHEMA spec_suspend')
+      const own = new pg.Pool({ connectionString: process.env.TEST_DATABASE_URL, max: 2, options: '-c search_path=spec_suspend' })
+      try {
+        const orgs = ['a', 'b'].map((name, i) => {
+          const provisioner = new SubscriberProvisioner({ pool: own, realm: `${name}.sip.example.test` })
+          const tenantId = `spec-${name}`
+          const trunk = { id: 'main', auth: 'register' as const, domain: 'operator.example', username: `${name}-line`, password: 'not-a-real-one', codecs: ['PCMA' as const], numberFormat: 'e164' as const, defaultNumber: `+3319900010${i}` }
+          return { provisioner, tenantId, trunk, tables: provisioner.trunkTables({ tenantId, socket: 'udp:192.0.2.1:5070' }) }
+        })
+        const a = orgs[0]!
+        await a.provisioner.ensureSchema()
+        for (const o of orgs) {
+          await o.provisioner.claimDomain(o.tenantId)
+          await o.tables.set([o.trunk], [])
+        }
+        const states = async () => (await own.query('SELECT username, state FROM registrant ORDER BY username')).rows.map(r => `${r.username} ${r.state}`)
+        expect(await states()).toEqual(['a-line 0', 'b-line 0'])
+
+        const asked: unknown[] = []
+        await expect(a.provisioner.releaseDomain(a.tenantId, async () => { throw new Error('no reply') })).rejects.toThrow('no reply')
+        expect((await own.query('SELECT domain FROM sip_domains')).rows).toEqual([{ domain: 'b.sip.example.test' }])
+        expect(await states()).toEqual(['a-line 0', 'b-line 0'])
+        // A late write does not hide the registration from the next release.
+        await a.tables.set([{ ...a.trunk, registerExpires: 300 }], [])
+        await a.tables.set([a.trunk], [])
+        expect(await states()).toEqual(['a-line 0', 'b-line 0'])
+        const disable = async (r: unknown) => void asked.push(r)
+        await a.provisioner.releaseDomain(a.tenantId, disable)
+        await a.provisioner.releaseDomain(a.tenantId, disable)
+        expect(asked).toEqual([{ aor: 'sip:a-line@operator.example', contact: 'sip:a-line@192.0.2.1:5070', registrar: 'sip:operator.example' }])
+        expect(await states()).toEqual(['a-line 1', 'b-line 0'])
+
+        // Nor does one from a Gateway that had not finished start it again.
+        expect(await a.tables.set([a.trunk], [])).toMatchObject({ registrant: false })
+        await a.tables.set([{ ...a.trunk, registerExpires: 300 }], [])
+        expect(await states()).toEqual(['a-line 1', 'b-line 0'])
+
+        await a.provisioner.claimDomain(a.tenantId)
+        expect(await a.tables.set([{ ...a.trunk, registerExpires: 300 }], [])).toMatchObject({ registrant: true, dispatcher: false })
+        expect(await states()).toEqual(['a-line 0', 'b-line 0'])
+      } finally {
+        await own.end()
+        await pool.query('DROP SCHEMA spec_suspend CASCADE')
+      }
+    })
+
     it('removes only the accounts it wrote whose holder no longer holds the extension, within a bound, never on an empty mapping', async () => {
       // A subscriber table from before the holder column, with an account written by hand; in a schema of its own:
       // the other specs use the same database at the same time.

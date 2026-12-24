@@ -1047,7 +1047,7 @@ describe.skipIf(!hasEnvsubst)('docker/opensips', () => {
     const tenant = section('route[tenant]', 'route[trunk_in]')
     expect(tenant.indexOf('if (!cache_fetch("local", "$var(t_key)", $var(t_id))) {')).toBeLessThan(tenant.indexOf('sql_query_one('))
     const trunkIn = section('route[trunk_in]', 'route[trunk_in_loaded]')
-    expect(trunkIn).toMatch(/if \(!cache_fetch\("local", "\$var\(tt_key\)", \$var\(tt_org\)\)\) \{\n[^\n]*\n\s*if \(sql_query_one\("SELECT d\.tenant_id, sd\.domain FROM dids d/)
+    expect(trunkIn).toMatch(/if \(!cache_fetch\("local", "\$var\(tt_key\)", \$var\(tt_org\)\)\) \{\n[^\n]*\n\s*if \(sql_query_one\("SELECT d\.tenant_id, coalesce\(sd\.domain, '-'\) FROM dids d/)
     expect(cfg.match(/async\(sql_query/g)).toHaveLength(10)
     const timer = cfg.slice(cfg.indexOf('\ntimer_route[default_trunk, 15] {'), cfg.indexOf('\nroute[emergency_failed] {'))
     // Every organisation with its default trunk, then the direct numbers and the sites of each.

@@ -1,4 +1,5 @@
 import '../test/own-database.mjs'
+import { createSocket } from 'node:dgram'
 import { describe, expect, it } from 'vitest'
 import { SubscriberProvisioner } from '@twake/provider-opensips'
 import type { MediaProvider, TelephonyProvider } from '@twake/telephony-provider-sdk'
@@ -39,13 +40,20 @@ const setup = async (mainDomain = 'sip.example.test', store: Store = new MemoryS
   registry.onStop = tenantId => void stopped.push(tenantId)
   registry.startAll()
   const warnings: string[] = []
-  const log = { warn: (_: object, msg: string) => void warnings.push(msg), error: (_: object, msg: string) => void warnings.push(msg) }
+  const errors: [object, string][] = []
+  const log = {
+    warn: (_: object, msg: string) => void warnings.push(msg),
+    error: (about: object, msg: string) => {
+      warnings.push(msg)
+      errors.push([about, msg])
+    }
+  }
   const phones = new OrganisationPhones({ store, registry, settingsFor: opensipsSettingsFor(main, 'sip.example.test'), log })
   let minute = 0
   const seats = (organizationId: string, phoneSeats: number, at = `2026-12-24T10:${String(minute++).padStart(2, '0')}:00.000Z`) => phones.apply('b2b.organization.updated', { organizationId, phoneSeats, timestamp: at })
   const ran = (what: RegExp) => queries.filter(([text]) => what.test(text)).map(([, params]) => params)
   const providerOf = async (tenantId: string) => (await store.listProviders()).find(p => p.tenantId === tenantId)
-  return { store, registry, phones, seats, ran, providerOf, stopped, warnings, queries }
+  return { store, registry, phones, seats, ran, providerOf, stopped, warnings, errors, queries }
 }
 
 describe('opensipsSettingsFor', () => {
@@ -126,6 +134,53 @@ describe('OrganisationPhones', () => {
     await mediaOf(registry, 'acme').getSession(user, browser)
     expect(ran(/INSERT INTO sip_domains/).filter(([domain]) => domain === 'acme.sip.example.test')).toHaveLength(2)
     expect(ran(/INSERT INTO subscriber/)).toHaveLength(2)
+    await registry.closeAll()
+  })
+
+  it("ends the registration of a suspended organisation's trunk at the SIP server, and fails the event while that server does not", async () => {
+    const line = { id: 7, aor: 'sip:line@operator.example', contact: 'sip:line@192.0.2.1:5070', registrar: 'sip:operator.example' }
+    const mi = createSocket('udp4')
+    const asked: unknown[] = []
+    let error: object | undefined = { code: 500, message: 'Internal error' }
+    mi.on('message', (raw, from) => {
+      const { id, method, params } = JSON.parse(raw.toString())
+      asked.push({ method, params })
+      mi.send(JSON.stringify({ jsonrpc: '2.0', id, ...(error ? { error } : { result: 'OK' }) }), from.port, from.address)
+    })
+    await new Promise<void>(resolve => mi.bind(0, '127.0.0.1', resolve))
+    const updates: unknown[] = []
+    const pool = {
+      query: async (text: string, params?: unknown[]) => {
+        if (/UPDATE registrant/.test(text)) updates.push(params)
+        return { rows: /FROM registrant/.test(text) ? [line] : [] }
+      }
+    }
+    const factory = storedOpensipsFactory({ store: new MemoryStore(), env: { OPENSIPS_DB_URL: 'postgres://x' }, provisionerFor: opts => new SubscriberProvisioner({ pool, realm: opts.realm }) })
+    const config = { ...withoutEvents, domain: 'acme.sip.example.test', events: { miUrl: `udp:127.0.0.1:${mi.address().port}` } }
+    const registry = new ProviderRegistry([{ tenantId: 'acme', type: 'opensips', config, suspended: true }], [factory])
+    try {
+      await expect(registry.release('acme')).rejects.toThrow('Internal error')
+      expect(updates.flat(2)).toEqual([])
+      error = undefined
+      await registry.release('acme')
+      const { id: _, ...params } = line
+      expect(asked).toEqual([{ method: 'reg_disable', params }, { method: 'reg_disable', params }])
+      expect(updates.flat(2)).toEqual([7])
+      // An MI address the provider cannot use (IPv6): failing here would bring the event back for ever.
+      const without = new ProviderRegistry([{ tenantId: 'acme', type: 'opensips', config: { ...config, events: { miUrl: 'udp:[::1]:8080' } }, suspended: true }], [factory])
+      await expect(without.release('acme')).resolves.toBeUndefined()
+      expect(asked).toHaveLength(2)
+    } finally {
+      mi.close()
+    }
+  })
+
+  it('says which organisation holds the events that follow, and why, when its suspension fails', async () => {
+    const { registry, seats, errors } = await setup()
+    await seats('acme', 5)
+    registry.release = () => Promise.reject(new Error('no reply'))
+    await expect(seats('acme', 0)).rejects.toThrow('no reply')
+    expect(errors).toEqual([[{ err: new Error('no reply'), tenantId: 'acme' }, expect.stringMatching(/not released.*events after it wait/)]])
     await registry.closeAll()
   })
 

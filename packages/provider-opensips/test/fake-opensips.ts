@@ -23,7 +23,7 @@ export const fakeOpensips = async () => {
     /** What MI ds_list and reg_list answer (step 7): the servers of the trunks, their registrations. */
     dispatcher: { PARTITIONS: [{ name: 'default', SETS: [] as unknown[] }] },
     registrations: { Records: [] as unknown[] },
-    /** An MI error for reg_reload and reg_list: -32601 is a standby without uac_registrant (REGISTRANT_ENABLED=0). */
+    /** An MI error for reg_reload, reg_list and reg_disable: -32601 is a standby without uac_registrant (REGISTRANT_ENABLED=0). */
     regError: undefined as { code: number; message: string } | undefined,
     unknownEvents: new Set<string>(),
     /** An MI error for cache_remove (the cache of the tenant's domain, step 6b). */
@@ -77,14 +77,14 @@ export const fakeOpensips = async () => {
       state.dialogContexts.delete(id)
       return reply({ result: 'OK' })
     }
-    if (state.regError && (req.method === 'reg_reload' || req.method === 'reg_list')) return reply({ error: state.regError })
+    if (state.regError && ['reg_reload', 'reg_list', 'reg_disable'].includes(req.method)) return reply({ error: state.regError })
     if (req.method === 'ds_list') return reply({ result: state.dispatcher })
     if (req.method === 'reg_list') return reply({ result: state.registrations })
     // As OpenSIPS 3.6 answers it: a list of lists of variables (shvAs 'VARs': the shape of other versions).
     if (req.method === 'shv_get' && state.shv) return reply({ result: state.shvAs === 'VARs' ? { VARs: state.shv } : [state.shv] })
     // The trunks (step 6): OpenSIPS reads its tables again.
     if (req.method === 'cache_remove' || req.method === 'cache_remove_chunk') return reply(state.cacheError ? { error: state.cacheError } : { result: 'OK' })
-    if (['ds_reload', 'reg_reload', 'dp_reload', 'fraud_reload'].includes(req.method)) return reply({ result: 'OK' })
+    if (['ds_reload', 'reg_reload', 'reg_disable', 'dp_reload', 'fraud_reload'].includes(req.method)) return reply({ result: 'OK' })
     if (req.method === 'ul_rm') {
       // Removes the AOR from the location table, as OpenSIPS does (OK even when it is not there).
       const [, aor] = req.params as [string, string]

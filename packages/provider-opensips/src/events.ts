@@ -472,6 +472,52 @@ export class OpensipsEvents {
   }
 }
 
+/** Whether OpenSIPS can be asked at `url`: OpensipsEvents goes without the MI when it cannot. */
+export const isMiUrl = (url: string): boolean => {
+  try {
+    return isIP(parseUdpUrl(url, 'OpenSIPS MI URL').host) !== 6
+  } catch {
+    return false
+  }
+}
+
+/** A registration at an operator, by the three fields uac_registrant finds it with. */
+export interface TrunkRegistration {
+  aor: string
+  contact: string
+  registrar: string
+}
+
+/**
+ * Has OpenSIPS end a registration at its operator (MI `reg_disable`: un-REGISTER, not registered again), for a tenant
+ * whose provider is closed. One it does not have, or a standby without uac_registrant (ADR 0037), has nothing to end.
+ */
+export const disableRegistration = async (miUrl: string, { aor, contact, registrar }: TrunkRegistration, timeoutMs = 2_000): Promise<void> => {
+  const { host, port } = parseUdpUrl(miUrl, 'OpenSIPS MI URL')
+  const id = randomBytes(12).toString('hex')
+  const socket = dgram.createSocket('udp4')
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    const { error } = await new Promise<Rpc>((resolve, reject) => {
+      timer = setTimeout(() => reject(new Error(`OpenSIPS MI reg_disable: no reply within ${timeoutMs} ms`)), timeoutMs)
+      socket.on('error', reject)
+      socket.on('message', raw => {
+        try {
+          const reply = JSON.parse(raw.toString('utf8')) as Rpc | null
+          if (reply?.id === id) resolve(reply)
+        } catch {
+          // Not a reply of the MI.
+        }
+      })
+      socket.send(JSON.stringify({ jsonrpc: '2.0', id, method: 'reg_disable', params: { aor, contact, registrar } }), port, host, err => err && reject(err))
+    })
+    if (error && error.code !== -32601 && error.code !== 404) throw new Error(`OpenSIPS MI reg_disable: ${error.message ?? 'error'}`)
+  } finally {
+    clearTimeout(timer)
+    socket.close()
+  }
+}
+
 /** A registered contact and, when OpenSIPS says, when it expires (ms since the epoch). */
 export interface RegisteredContact {
   uri: string

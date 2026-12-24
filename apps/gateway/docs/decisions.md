@@ -171,12 +171,14 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Khaled Ferjani.
 - Why: these events already feed the names, and the Workplace is where the person sets their picture. The 404 lets the app show the initials.
 - Scope: `apps/gateway` (`member-events.ts`, `member-names.ts`, `app.ts`). A member already known gets both at their next event: an install that has members needs the platform to publish them again.
+
 ## 2026-12-24, [Architecture] The Gateway signs the credentials of the platform's TURN relay
 
 - Decision: with `TURN_URLS` and `TURN_SECRET`, the answer of `GET /me/media-session` carries the relay with a credential for the person, signed with the secret the relay shares (coturn's `use-auth-secret`), and `iceServersTtlSec`. The two settings are read at each start and apply to every organisation. `TURN_TTL_SEC` is an hour by default, from 300 to 86400.
 - Decided by: the brief of the calls POC on dev (main session, 2026-12-24, asked by Khaled Ferjani) for credentials that end, signed by the Gateway. The settings in the environment for all organisations and the hour: default choice made while implementing, not yet confirmed by Khaled Ferjani.
 - Why: one relay serves every organisation (ADR 0036), so its secret is the platform's and not a field of a stored provider. A credential that ends is of no use to someone who copies it later.
 - Scope: `apps/gateway` (`providers.ts`, `main.ts`), `packages/provider-opensips`, `packages/softphone`, `packages/telephony-types`, `docs/CONFIGURATION.md`. The `iceServers` of a stored provider are still given, before the relay. A call under way keeps its relay after its credential ended: measured with coturn 4.7, a credential of 45 s and a call of 12 minutes.
+
 ## 2026-12-24, [Architecture] No row level security
 
 - Decision: the Gateway does not use the row level security of PostgreSQL. The store's code keeps the organisations apart: in a method that works for one organisation, each statement names it, or uses a key unique in the deployment that the method has just read under it. `isolation.spec.ts` calls each of these methods for one organisation, with and without another one beside it, and expects the same result, the same rows, and the rows of the other one as they were. A method that reaches a table with a `tenant_id` and has no call there fails `store.spec.ts`. This differs from ADR 067 of twake-adr, which asks for row level security.
@@ -396,9 +398,20 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: the events said later about the organisation are still followed.
 - Scope: `apps/gateway` (`organisation-phones.ts`).
+
 ## 2026-12-24, [Architecture] The Gateway keeps the theme of a member beside their language
 
 - Decision: the theme of the common settings (`light`, `dark` or `auto`) is read from the same message as the language, kept in the same record, and given in `/me`. It goes when the person has none any more, or one Phone does not know.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: the person chooses it once, for all the Twake apps.
 - Scope: `apps/gateway` (`user-language.ts`, `GET /me`), `packages/telephony-client`. Known limit: as for the language, it is known after the next change of the person's settings.
+
+## 2026-12-24, [Architecture] The trunks of a suspended organisation are not registered, and its numbers answer 480
+
+- Decision: when an organisation is suspended, OpenSIPS removes the registration of each of its trunks at the operator (`reg_disable`). If OpenSIPS does not answer, the event fails and comes back. The registrations stay disabled in the database, whatever writes the trunks meanwhile. When the seats come back, the Gateway writes them enabled and OpenSIPS registers them again.
+- A call from the operator to a number of a suspended organisation gets 480. A number nobody has still gets 404.
+- The operator's servers stay in `dispatcher` during the suspension, and OpenSIPS still sends them its OPTIONS.
+- A call under way goes on until somebody hangs up.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: 404 tells the operator that the number does not exist, and 503 can make it try elsewhere. The servers are kept because OpenSIPS recognises the operator by them, and answers 480 to that operator only.
+- Scope: `packages/provider-opensips` (`subscriber.ts`, `trunks.ts`, `events.ts`), `route[trunk_in]` of `docker/opensips/opensips.cfg.tpl`, `apps/gateway` (`providers.ts`). An OpenSIPS on standby has no registration to remove, and its answer is accepted. Without `events.miUrl`, the registrations are only disabled in the database: OpenSIPS stops them at its next reload or restart.
