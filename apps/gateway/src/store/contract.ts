@@ -958,12 +958,16 @@ export const storeContract = (name: string, make: () => Promise<Store>, replica:
         'B +33199000110',
         'B +33199000300'
       ])
-      // The numbers a tenant no longer has lose their decision, in its tenant only.
-      await s.keepNumberDecisions('A', [{ first: '+33199000105', last: '+33199000114' }, { first: '+33199000150', last: '+33199000150' }])
-      expect((await s.listNumberDecisions('A')).map(d => `${d.first} ${d.last} ${d.state}`)).toEqual(['+33199000105 +33199000109 confirmed', '+33199000110 +33199000114 refused', '+33199000150 +33199000150 confirmed'])
+      // The numbers a tenant no longer has lose their confirmation, in its tenant only, and never their refusal.
+      await s.upsertTrunk({ tenantId: 'A', id: 'main', config: { auth: 'ip', domain: 'operator.example', codecs: ['PCMA'], numberFormat: 'e164', defaultNumber: '+33199000150', numbers: [{ first: '+33199000105', last: '+33199000109' }] } })
+      await s.upsertDid({ tenantId: 'A', id: 'desk', trunkId: 'main', first: '+33199000110', last: '+33199000114', target: '101' })
+      await s.upsertTrunk({ tenantId: 'B', id: 'main', config: { auth: 'ip', domain: 'operator.example', codecs: ['PCMA'], numberFormat: 'e164', defaultNumber: '+33199000199' } })
+      await s.forgetUndeclaredNumbers('A')
+      expect((await s.listNumberDecisions('A')).map(d => `${d.first} ${d.last} ${d.state}`)).toEqual(['+33199000105 +33199000109 confirmed', '+33199000110 +33199000119 refused', '+33199000150 +33199000150 confirmed'])
       expect(await s.listNumberDecisions('B')).toHaveLength(4)
-      await s.keepNumberDecisions('A', [])
-      expect(await s.listNumberDecisions('A')).toEqual([])
+      await s.deleteTrunk('A', 'main')
+      await s.forgetUndeclaredNumbers('A')
+      expect(await s.listNumberDecisions('A')).toEqual([{ tenantId: 'A', first: '+33199000110', last: '+33199000119', state: 'refused', reason: 'not_yours', decidedAt: later, decidedBy: 'someone' }])
       // And another tenant can then be confirmed for them.
       expect(await s.decideNumbers({ tenantId: 'B', first: '+33199000150', last: '+33199000150', state: 'confirmed', ...by })).toEqual({})
       // Two tenants confirmed for some of the numbers: the first by its id is the one named, whoever came last. A time
@@ -971,7 +975,7 @@ export const storeContract = (name: string, make: () => Promise<Store>, replica:
       expect(await s.decideNumbers({ tenantId: 'a', first: '+33199000151', last: '+33199000151', state: 'confirmed', decidedAt: '2026-12-24T12:00:00+01:00', decidedBy: 'platform' })).toEqual({})
       expect(await s.decideNumbers({ tenantId: 'C', first: '+33199000150', last: '+33199000151', state: 'confirmed', ...by })).toEqual({ takenBy: 'B' })
       expect(await s.listNumberDecisions('a')).toEqual([{ tenantId: 'a', first: '+33199000151', last: '+33199000151', state: 'confirmed', decidedAt: '2026-12-24T11:00:00.000Z', decidedBy: 'platform' }])
-      expect((await s.listAllNumberDecisions()).map(d => d.tenantId).filter((t, i, all) => all.indexOf(t) === i)).toEqual(['B', 'a'])
+      expect((await s.listAllNumberDecisions()).map(d => d.tenantId).filter((t, i, all) => all.indexOf(t) === i)).toEqual(['A', 'B', 'a'])
       await expect(s.decideNumbers({ tenantId: 'C', first: '+33199000199', last: '+33199000190', state: 'confirmed', ...by })).rejects.toThrow()
       expect(await s.listNumberDecisions('C')).toEqual([])
       await s.close()

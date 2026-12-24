@@ -66,6 +66,13 @@ export const decided = <T extends NumberBlock>(decisions: readonly T[], decision
 }
 
 /**
+ * The decisions of an organisation once it declares only `declared`: the confirmations of its other numbers go, so that
+ * another one can be confirmed for them. A refusal stays: removing a number and adding it again never erases it.
+ */
+export const stillDecided = (decisions: readonly NumberDecisionRecord[], declared: readonly NumberBlock[]): NumberDecisionRecord[] =>
+  decisions.flatMap((d): NumberDecisionRecord[] => (d.state === 'refused' ? [d] : within([d], declared)))
+
+/**
  * The numbers an organisation asks for, trunk by trunk: its blocks, and the direct numbers and the number its trunks
  * present, which reach the SIP server whether a block has them or not.
  */

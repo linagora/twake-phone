@@ -5,7 +5,7 @@ import pg from 'pg'
 import { EMPTY_OUTBOUND, outboundVersion, staleOutbound } from '../outbound.js'
 import { ALERT_DEDUP_MS, EVERY_TENANT, RecordingUnderWay, type TenantOrEvery, alertKey, clampLimit, type RecordingRecord, type AlertQuery, type AlertRecord, type StoredAlert, type ConferenceDecision, type VisioPerson, type VisioRecord, type VisioStatus, type ConferenceRecord, type DidRecord, type SiteRecord, type OutboundHand, type OutboundRecord, type OutboundRules, type HistoryEntry, type HistoryNearQuery, type HistoryPage, type HistoryQuery, type OperatorCdrOutcome, type OperatorCdrRecord, type OperatorCdrStats, type MappingSource, type ErasedCallsKept, type ProviderRecord, type IntegrationKind, type TenantIntegration, type PushSaveResult, type PushSubscriptionRecord, type ReplicaStore, type TicketIdentity, type TrunkRecord, type MappingChange, type UserMapping, type UserPresenceRecord, type VapidKeysRecord, type ClaimedDelivery, type WebhookAttemptResult, type WebhookClaimCaps, type WebhookClaimTime, allocateClaims, claimOrder, type WebhookDeliveryQuery, type WebhookLease, type WebhookSendQuota, type WebhookDeliveryRecord, type WebhookHealth, type WebhookQueueOptions, type WebhookStateChange, type WebhookStateEvent, type WebhookSubscriptionRecord, WEBHOOK_STATE_ROLE , type FencedLease, type NewTranscript, type TranscriptChange, type TranscriptLane, holderIn, holderOut, type TranscriptMatch, type TranscriptNotice, type TranscriptRecord, type CallFlowRecord } from './types.js'
 import type { OperatorCdr, Recording, SupervisionLogEntry, WebhookEventType } from '@twake/telephony-types'
-import { claimsInUse, confirmedInUse, decided, within, type NumberBlock, type NumberDecisionRecord, type RefusalReason } from '../number-claims.js'
+import { claimsInUse, claimsOf, confirmedInUse, decided, stillDecided, type NumberDecisionRecord, type RefusalReason } from '../number-claims.js'
 
 const MIGRATIONS = fileURLToPath(new URL('../../migrations/', import.meta.url))
 
@@ -1312,10 +1312,15 @@ export class PgStore implements ReplicaStore {
     })
   }
 
-  async keepNumberDecisions(tenantId: string, kept: readonly NumberBlock[]) {
+  // The trunks are read once the turn is had: a number is confirmed after its trunk is written, so a trunk another
+  // Gateway wrote meanwhile keeps its confirmation.
+  async forgetUndeclaredNumbers(tenantId: string) {
     await this.inTransaction(tenantId, async client => {
       await client.query(NUMBER_DECISIONS_TURN)
-      await this.changeNumberDecisions(client, tenantId, mine => within(mine, kept))
+      const trunks = await client.query<{ id: string; config: TrunkRecord['config'] }>('SELECT id, config FROM trunk_configs WHERE tenant_id = $1', [tenantId])
+      const dids = await client.query<{ trunkId: string; first: string; last: string }>('SELECT trunk_id AS "trunkId", first_number AS first, last_number AS last FROM direct_numbers WHERE tenant_id = $1', [tenantId])
+      const declared = claimsOf(trunks.rows.map(t => ({ id: t.id, defaultNumber: t.config.defaultNumber, numbers: t.config.numbers })), dids.rows)
+      await this.changeNumberDecisions(client, tenantId, mine => stillDecided(mine, declared))
     })
   }
 

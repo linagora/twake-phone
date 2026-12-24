@@ -1530,6 +1530,9 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       }
     }
   }
+  /** Never fails what it follows: the confirmations left go at the next change of the trunks, or the next hand-over. */
+  const forgetUndeclaredNumbers = (tenantId: string) =>
+    store.forgetUndeclaredNumbers(tenantId).catch((err: unknown) => app.log.error({ err, tenantId }, 'numbers no longer declared keep their confirmation for now'))
   /** The tenants whose trunks wait to be handed over, or to be tried again: a change heard meanwhile goes with them. */
   const trunksDue = new Set<string>()
   const restoreTrunks = async (tenantId: string, provider: TelephonyProvider) => {
@@ -1540,6 +1543,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         await inTurn(tenantId, async () => {
           trunksDue.delete(tenantId)
           await handTrunks(tenantId, provider.setTrunks!.bind(provider), await trunksFor(tenantId), () => true)
+          await forgetUndeclaredNumbers(tenantId)
         })
         trunksHanded.add(tenantId)
         return
@@ -2422,6 +2426,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         const work = await readWorkNumbers(store, tenantId, { trunks, dids })
         await handTrunks(tenantId, apply, { trunks: after, dids, work, sites: kept }, id => !!refusedBefore?.has(id) && same(id)).catch(undo)
         await keep().catch(undo)
+        await forgetUndeclaredNumbers(tenantId)
       }
       // A number rings an extension someone holds, or a ring group of the tenant: nothing else; so does a fallback. A
       // direct number may also aim at the access number of Meet's rooms (step 8), never a fallback.
@@ -2790,6 +2795,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         store,
         reader: trunkAdministrator,
         platform: req => platformOrganization(req, admin),
+        inTurn,
         // What the decision lets through, or keeps back, is handed at once.
         decided: tenantId => {
           const provider = providerOf(tenantId)

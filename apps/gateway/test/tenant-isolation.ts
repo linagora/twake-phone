@@ -38,7 +38,7 @@ export const rowsOf = (tenantId: string, key: Key) => {
     visio: { tenantId, oldRoom: uid, meetRoom: `meet-${uid}`, ownerUserId: user, slug: mark, state: 'running' as const, createdAt: AT },
     people: [{ key: 'p', number: remote, kind: 'number' as const }],
     push: { tenantId, userId: user, endpoint: `https://push.example.org/${uid}`, p256dh: mark, auth: mark, createdAt: AT },
-    trunk: { tenantId, id: `trunk-${key}`, config: { name: mark } as never, passwordEnc: mark },
+    trunk: { tenantId, id: `trunk-${key}`, config: { name: mark, defaultNumber: `+3319900020${n}` } as never, passwordEnc: mark },
     didRange: { tenantId, id: `did-${key}`, trunkId: `trunk-${key}`, first: did, last: did, target: `10${n}` },
     site: { tenantId, id: `site-${key}`, name: mark, address: mark, trunkId: `trunk-${key}`, number: did, members: [user] },
     flow: { tenantId, number: `60${n}`, name: mark, kind: 'menu' as const, members: [], choices: { 1: mark } },
@@ -242,7 +242,10 @@ export const FOR_ONE: Calls = {
   setWebhookState: ({ s, r, of }) => s.setWebhookState({ ...stateChange(of, 'available'), tenantId: A }, missed(r, `new-${of.user}`)),
   listWebhookStates: ({ s }) => s.listWebhookStates(A, 'presence:'),
   listNumberDecisions: ({ s }) => s.listNumberDecisions(A),
-  keepNumberDecisions: ({ s, of }) => s.keepNumberDecisions(A, [{ first: of.did, last: of.did }])
+  forgetUndeclaredNumbers: async ({ s, of }) => {
+    await s.deleteDid(A, of.didRange.id)
+    await s.forgetUndeclaredNumbers(A)
+  }
 }
 
 /** Methods that find a row by a key unique in the deployment: the caller checks the organisation of the row. */

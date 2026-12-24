@@ -128,6 +128,90 @@ describe('trunks and the numbers the platform confirmed', () => {
     await app.close()
   })
 
+  it('lets another organisation be confirmed for the numbers one no longer declares, and keeps the refusals', async () => {
+    const store = await inUse()
+    const { app, owner, decide, refused, last } = await start(store)
+    await vi.waitFor(() => expect(last('B')).toBeDefined())
+    const write = async (tenant: string, method: 'PUT' | 'DELETE', path: string, payload?: object) => (await app.inject({ method, url: `/api/v1/admin/${path}`, headers: owner(tenant), ...(payload ? { payload } : {}) })).statusCode
+    const trunk = (defaultNumber: string, numbers?: object[]) => ({ auth: 'ip', domain: 'operator.example', sources: ['192.0.2.40'], codecs: ['PCMA'], defaultNumber, ...(numbers ? { numbers } : {}) })
+    const decisions = async (tenant: string) => (await store.listNumberDecisions(tenant)).map(d => `${d.first} ${d.last} ${d.state}`)
+
+    // A write that fails takes no confirmation.
+    const kept = store.deleteTrunk.bind(store)
+    store.deleteTrunk = async () => {
+      throw new Error('the database is away')
+    }
+    expect(await write('A', 'DELETE', 'trunks/operator')).toBe(500)
+    expect(await decisions('A')).toEqual([`${n(100)} ${n(199)} confirmed`, `${n(300)} ${n(309)} confirmed`])
+    store.deleteTrunk = kept
+
+    // A block shortened, then a range of direct numbers removed.
+    expect(await write('A', 'PUT', 'trunks/operator', trunk(n(100), [{ first: n(100), last: n(149) }]))).toBe(200)
+    expect(await decisions('A')).toEqual([`${n(100)} ${n(149)} confirmed`, `${n(300)} ${n(309)} confirmed`])
+    expect((await decide('B', { first: n(305), state: 'confirmed' })).statusCode).toBe(409)
+    expect(await write('A', 'DELETE', 'dids/desk')).toBe(204)
+    expect(await decisions('A')).toEqual([`${n(100)} ${n(149)} confirmed`])
+    expect((await decide('B', { first: n(305), state: 'confirmed' })).statusCode).toBe(200)
+    await vi.waitFor(() => expect(last('B')!.trunks).toEqual(['operator', 'second']))
+
+    // The trunk removed: its numbers can be confirmed for B, except that what was refused to A stays refused to A.
+    expect((await decide('A', { first: n(120), state: 'refused', reason: 'not_yours' })).statusCode).toBe(200)
+    expect(await write('A', 'DELETE', 'trunks/operator')).toBe(204)
+    expect(await decisions('A')).toEqual([`${n(120)} ${n(120)} refused`])
+    expect(await write('B', 'PUT', 'trunks/third', trunk(n(100)))).toBe(201)
+    expect(await refused('B')).toEqual(['third NUMBERS_WAITING'])
+    expect((await decide('B', { first: n(100), state: 'confirmed' })).statusCode).toBe(200)
+    await vi.waitFor(() => expect(last('B')!.trunks).toEqual(['operator', 'second', 'third']))
+    expect(await write('A', 'PUT', 'trunks/again', trunk(n(120)))).toBe(201)
+    expect(await write('A', 'PUT', 'trunks/other', trunk(n(130)))).toBe(201)
+    expect(await refused('A')).toEqual(['again NUMBERS_REFUSED', 'other NUMBERS_WAITING'])
+    await app.close()
+  })
+
+  it('frees at the next start the numbers it could not free after the change', async () => {
+    const store = await inUse()
+    const { app, owner, errors, last } = await start(store)
+    await vi.waitFor(() => expect(last('A')).toBeDefined())
+    const forget = store.forgetUndeclaredNumbers.bind(store)
+    store.forgetUndeclaredNumbers = async () => {
+      throw new Error('the database is away')
+    }
+    expect((await app.inject({ method: 'DELETE', url: '/api/v1/admin/trunks/operator', headers: owner('A') })).statusCode).toBe(204)
+    expect(await store.listNumberDecisions('A')).toHaveLength(2)
+    expect(errors.map(e => e[1])).toContain('numbers no longer declared keep their confirmation for now')
+    await app.close()
+
+    store.forgetUndeclaredNumbers = forget
+    const again = await start(store)
+    await vi.waitFor(async () => expect(await store.listNumberDecisions('A')).toEqual([]))
+    expect((await again.decide('B', { first: n(305), state: 'confirmed' })).statusCode).toBe(200)
+    await again.app.close()
+  })
+
+  it('confirms nothing for a trunk that is being removed', async () => {
+    const store = await inUse()
+    const { app, owner, decide, last } = await start(store)
+    await vi.waitFor(() => expect(last('A')).toBeDefined())
+    const remove = store.deleteTrunk.bind(store)
+    let release = () => {}
+    const removing = new Promise<void>(started => {
+      store.deleteTrunk = async (tenantId, id) => {
+        started()
+        await new Promise<void>(resolve => (release = resolve))
+        return remove(tenantId, id)
+      }
+    })
+    const gone = app.inject({ method: 'DELETE', url: '/api/v1/admin/trunks/operator', headers: owner('A') }).then(r => r.statusCode)
+    await removing
+    const decision = decide('A', { first: n(100), last: n(199), state: 'confirmed' }).then(r => r.statusCode)
+    await new Promise(resolve => setTimeout(resolve, 20))
+    release()
+    expect(await gone).toBe(204)
+    expect(await decision).toBe(409)
+    expect(await store.listNumberDecisions('A')).toEqual([])
+    await app.close()
+  })
+
   it('holds nothing back on a platform of one organisation', async () => {
     const store = await inUse()
     const { app, last } = await start(store, false)
