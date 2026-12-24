@@ -19,6 +19,8 @@ export interface Identity {
   roles?: string[]
   /** The person's role in `tenantId`, as the identity provider asserts it (owner, admin…). */
   orgRole?: string
+  /** The SSO session the token belongs to, when the identity provider names it: it may end before what it opened. */
+  session?: { id: string; expiresAt: Date }
 }
 
 /** The roles claim as providers write it: an array, or one space- or comma-separated string. */
@@ -212,7 +214,8 @@ export class OidcAuthenticator implements Authenticator {
       tenantId: person.organizationId,
       ...(person.name ? { displayName: person.name } : {}),
       email: person.email,
-      ...(person.organizationRole ? { orgRole: person.organizationRole } : {})
+      ...(person.organizationRole ? { orgRole: person.organizationRole } : {}),
+      session: { id: person.sessionId, expiresAt: person.expiresAt }
     }
   }
 }
@@ -238,7 +241,7 @@ export const oidcFromEnv = async (env: NodeJS.ProcessEnv, store: Pick<ReplicaSto
  * Single-use, short-lived tickets for the WebSocket: browsers cannot set headers on a WebSocket, and a
  * long-lived token in a URL ends up in logs and history. The client asks for a ticket over an authenticated
  * request, then opens the socket with it. Kept in `store`, so that the socket may reach any Gateway of the deployment
- * (a store of its own by default); only who it stands for is kept, the tenant and the user.
+ * (a store of its own by default); only who it stands for is kept: the tenant, the user and their SSO session.
  */
 export class TicketStore {
   constructor(
@@ -249,7 +252,7 @@ export class TicketStore {
 
   async issue(identity: Identity): Promise<string> {
     const ticket = randomBytes(24).toString('base64url')
-    await this.store.putTicket(ticket, { tenantId: identity.tenantId, userId: identity.userId }, this.ttlMs)
+    await this.store.putTicket(ticket, { tenantId: identity.tenantId, userId: identity.userId, ...(identity.session ? { session: identity.session } : {}) }, this.ttlMs)
     return ticket
   }
 

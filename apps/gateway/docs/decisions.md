@@ -129,3 +129,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Khaled Ferjani, 2026-12-24. The same checks, `active`, the error in the log and the trunk left out alone were asked for by Quentin Valmori.
 - Why: the administrators configure their trunk in the admin panel, and the free numbers for the members come from it. Neither has to wait for the SIP server.
 - Scope: `apps/gateway` (`app.ts`). A provider that cannot have trunks still answers 501. Known limits: what only the provider checks is checked when it starts, not in the form, and the app shows the state of a trunk left out as unknown; a number is unique within an organisation only: two organisations can save the same one, with or without a provider; a trunk saved through a Gateway that does not have the provider yet reaches it at its next start; a direct number cannot lead to a ring group yet, since groups belong to the provider; the platform's service gets an empty list, not a 404, for an organisation that does not exist.
+
+## 2026-12-24, [Architecture] An event stream lasts as long as its SSO session
+
+- Decision: with `AUTH_MODE=oidc`, a WebSocket ticket keeps the SSO session it was asked in. `/ws` refuses a session that ended, and checks an open stream every 30 s: it closes with 1008 once the session is ended at the SSO or the token it was opened with expires. The app then asks for a new ticket. A database that does not answer closes nothing, the next check decides. This replaces the limit on open streams and tickets in "The tokens of the Twake SSO are checked by the shared library".
+- Decided by: default choice made while implementing, not yet confirmed by Khaled Ferjani.
+- Why: a sign-out ends access to the API at once, and the calls and presences of the event stream follow the same rule. A check on each replica needs no message between them.
+- Scope: `apps/gateway` (`app.ts`, `auth.ts`, `store/`, migration 030). An open stream may last 30 s after the sign-out. The SIP secret of the extension still does not change.

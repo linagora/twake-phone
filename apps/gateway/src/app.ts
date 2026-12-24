@@ -236,6 +236,8 @@ export interface BuildOptions {
   /** AUTH_MODE=oidc: serves the route where the SSO announces the sessions it ends (back-channel logout). */
   oidc?: Oidc
   tickets?: TicketStore
+  /** How often an open event stream checks that its SSO session lasts. Default: every 30 s. */
+  sessionCheckMs?: number
   /**
    * Web Push (ADR 0015): a person's browsers are told of a call while no window of the app is open, when the
    * provider can hold a call for them (capability `push`). Absent: the endpoints say it is not available.
@@ -3778,8 +3780,9 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       // old room; the person's own call and the old room end only when no one else is left in it (a person who could not be
       // called again, or who was added meanwhile, is never left alone): otherwise it says who stays. Replayable.
       v1.post<{ Params: { id: string } }>('/conferences/:id/visio/leave', async (req, reply) => {
+        const asker = await whoIs(req)
         const old = await store.getConference(req.params.id)
-        if (!old) return reply.code(204).send()
+        if (!old || old.tenantId !== asker.tenantId) return reply.code(204).send()
         const { user, bridge, record } = await owned(req, req.params.id)
         const visio = await store.getVisio(record.meetingId)
         if (!visio) return reply.code(404).send({ statusCode: 404, code: 'VISIO_NONE', error: 'Not Found', message: 'This conference is not going to video' })
@@ -3887,13 +3890,20 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       v1.get<{ Querystring: { ticket?: string } }>('/ws', { websocket: true }, async (socket, req) => {
         const ticketed = req.query.ticket ? await tickets.consume(req.query.ticket) : null
         const identity = ticketed ?? (await auth.authenticate(req).catch(() => null))
-        if (!identity) return socket.close(1008, 'Unauthenticated')
+        const { session } = identity ?? {}
+        const ended = async () => !!session && (session.expiresAt.getTime() <= Date.now() || (await store.isSessionRevoked(session.id)))
+        if (!identity || (await ended())) return socket.close(1008, 'Unauthenticated')
         const user = await resolve(identity)
+        if (socket.readyState !== socket.OPEN) return
         const send = (event: TelephonyEvent) => socket.send(JSON.stringify(event))
         const unsubscribe = bus.subscribe(user.tenantId, user.id, send)
         const unsubscribeTenant = bus.subscribeTenant(user.tenantId, send)
+        // A database that does not answer proves nothing: the stream stays, the next check decides.
+        const check = () => void ended().then(over => over && socket.close(1008, 'Session ended'), () => undefined)
+        const sessionTimer = session && setInterval(check, options.sessionCheckMs ?? 30_000)
         metrics?.socketOpened()
         socket.on('close', () => {
+          clearInterval(sessionTimer)
           metrics?.socketClosed()
           unsubscribe()
           unsubscribeTenant()

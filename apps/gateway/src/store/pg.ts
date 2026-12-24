@@ -3,7 +3,7 @@ import { readdir, readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import pg from 'pg'
 import { EMPTY_OUTBOUND, outboundVersion, staleOutbound } from '../outbound.js'
-import { ALERT_DEDUP_MS, RecordingUnderWay, alertKey, clampLimit, type RecordingRecord, type AlertQuery, type AlertRecord, type StoredAlert, type ConferenceDecision, type VisioPerson, type VisioRecord, type VisioStatus, type ConferenceRecord, type DidRecord, type SiteRecord, type OutboundHand, type OutboundRecord, type OutboundRules, type HistoryEntry, type HistoryNearQuery, type HistoryPage, type HistoryQuery, type OperatorCdrOutcome, type OperatorCdrRecord, type OperatorCdrStats, type MappingSource, type ErasedCallsKept, type ProviderRecord, type IntegrationKind, type TenantIntegration, type PushSaveResult, type PushSubscriptionRecord, type ReplicaStore, type TrunkRecord, type MappingChange, type UserMapping, type UserPresenceRecord, type VapidKeysRecord, type ClaimedDelivery, type WebhookAttemptResult, type WebhookClaimCaps, type WebhookClaimTime, allocateClaims, claimOrder, type WebhookDeliveryQuery, type WebhookLease, type WebhookSendQuota, type WebhookDeliveryRecord, type WebhookHealth, type WebhookQueueOptions, type WebhookStateChange, type WebhookStateEvent, type WebhookSubscriptionRecord, WEBHOOK_STATE_ROLE , type FencedLease, type NewTranscript, type TranscriptChange, type TranscriptLane, holderIn, holderOut, type TranscriptMatch, type TranscriptNotice, type TranscriptRecord, type CallFlowRecord } from './types.js'
+import { ALERT_DEDUP_MS, RecordingUnderWay, alertKey, clampLimit, type RecordingRecord, type AlertQuery, type AlertRecord, type StoredAlert, type ConferenceDecision, type VisioPerson, type VisioRecord, type VisioStatus, type ConferenceRecord, type DidRecord, type SiteRecord, type OutboundHand, type OutboundRecord, type OutboundRules, type HistoryEntry, type HistoryNearQuery, type HistoryPage, type HistoryQuery, type OperatorCdrOutcome, type OperatorCdrRecord, type OperatorCdrStats, type MappingSource, type ErasedCallsKept, type ProviderRecord, type IntegrationKind, type TenantIntegration, type PushSaveResult, type PushSubscriptionRecord, type ReplicaStore, type TicketIdentity, type TrunkRecord, type MappingChange, type UserMapping, type UserPresenceRecord, type VapidKeysRecord, type ClaimedDelivery, type WebhookAttemptResult, type WebhookClaimCaps, type WebhookClaimTime, allocateClaims, claimOrder, type WebhookDeliveryQuery, type WebhookLease, type WebhookSendQuota, type WebhookDeliveryRecord, type WebhookHealth, type WebhookQueueOptions, type WebhookStateChange, type WebhookStateEvent, type WebhookSubscriptionRecord, WEBHOOK_STATE_ROLE , type FencedLease, type NewTranscript, type TranscriptChange, type TranscriptLane, holderIn, holderOut, type TranscriptMatch, type TranscriptNotice, type TranscriptRecord, type CallFlowRecord } from './types.js'
 import type { OperatorCdr, Recording, SupervisionLogEntry, WebhookEventType } from '@twake/telephony-types'
 
 const MIGRATIONS = fileURLToPath(new URL('../../migrations/', import.meta.url))
@@ -1759,21 +1759,23 @@ export class PgStore implements ReplicaStore {
     return ran ?? false
   }
 
-  async putTicket(ticket: string, identity: { tenantId: string; userId: string }, ttlMs: number) {
+  async putTicket(ticket: string, identity: TicketIdentity, ttlMs: number) {
     await this.pool.query('DELETE FROM ws_tickets WHERE expires_at < clock_timestamp()')
     await this.pool.query(
-      "INSERT INTO ws_tickets (ticket, tenant_id, user_id, expires_at) VALUES ($1, $2, $3, clock_timestamp() + $4::int * interval '1 millisecond') ON CONFLICT (ticket) DO UPDATE SET tenant_id = EXCLUDED.tenant_id, user_id = EXCLUDED.user_id, expires_at = EXCLUDED.expires_at",
-      [ticket, identity.tenantId, identity.userId, ttlMs]
+      "INSERT INTO ws_tickets (ticket, tenant_id, user_id, session_id, session_expires_at, expires_at) VALUES ($1, $2, $3, $4, $5, clock_timestamp() + $6::int * interval '1 millisecond') ON CONFLICT (ticket) DO UPDATE SET tenant_id = EXCLUDED.tenant_id, user_id = EXCLUDED.user_id, session_id = EXCLUDED.session_id, session_expires_at = EXCLUDED.session_expires_at, expires_at = EXCLUDED.expires_at",
+      [ticket, identity.tenantId, identity.userId, identity.session?.id ?? null, identity.session?.expiresAt ?? null, ttlMs]
     )
   }
 
-  async takeTicket(ticket: string) {
-    const { rows } = await this.pool.query<{ tenant_id: string; user_id: string; valid: boolean }>(
-      'DELETE FROM ws_tickets WHERE ticket = $1 RETURNING tenant_id, user_id, expires_at >= clock_timestamp() AS valid',
+  async takeTicket(ticket: string): Promise<TicketIdentity | null> {
+    const { rows } = await this.pool.query<{ tenant_id: string; user_id: string; session_id: string | null; session_expires_at: Date | null; valid: boolean }>(
+      'DELETE FROM ws_tickets WHERE ticket = $1 RETURNING tenant_id, user_id, session_id, session_expires_at, expires_at >= clock_timestamp() AS valid',
       [ticket]
     )
     const hit = rows[0]
-    return hit?.valid ? { tenantId: hit.tenant_id, userId: hit.user_id } : null
+    if (!hit?.valid) return null
+    const session = hit.session_id !== null && hit.session_expires_at ? { id: hit.session_id, expiresAt: hit.session_expires_at } : undefined
+    return { tenantId: hit.tenant_id, userId: hit.user_id, ...(session ? { session } : {}) }
   }
 
   async revokeSession(sessionId: string, expiresAt: Date) {
