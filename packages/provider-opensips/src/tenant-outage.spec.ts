@@ -350,11 +350,17 @@ const hex = (s: string) => Buffer.from(s).toString('hex')
 const database = (state: State): Db => query => {
   if (!state.up) return -1
   const quoted = [...query.matchAll(/'([^']*)'/g)].map(m => m[1]!)
-  if (/FROM sip_domains sd LEFT JOIN LATERAL/.test(query))
-    return Object.entries(state.domains).map(([domain, tenant]) => {
-      const t = state.trunks[tenant]
-      return [tenant, domain, t ? [t.setid, 'trunk.example.test', 'e164', 1, t.number, hex('login'), hex(t.password), '', ''].join('|') : '0']
-    })
+  if (/FROM sip_domains sd LEFT JOIN LATERAL/.test(query)) {
+    const last = /o\.tenant_id <= '([^']*)'/.exec(query)?.[1] ?? ''
+    const place = (tenant: string) => `${tenant <= last ? 1 : 0}${tenant}`
+    return Object.entries(state.domains)
+      .sort(([, a], [, b]) => (place(a) < place(b) ? -1 : 1))
+      .slice(0, 5001)
+      .map(([domain, tenant]) => {
+        const t = state.trunks[tenant]
+        return [tenant, domain, t ? [t.setid, 'trunk.example.test', 'e164', 1, t.number, hex('login'), hex(t.password), '', ''].join('|') : '0']
+      })
+  }
   if (/sip_domains/.test(query)) {
     const domain = quoted.find(q => q in state.domains)
     return domain ? [[state.domains[domain]!, 1]] : []
@@ -564,53 +570,77 @@ describe('the default trunk of each organisation, as last read (ADR 0036)', () =
     expect(emergencyOf(world, 'spec-20')).toMatchObject({ code: 1, setid: 20 })
   })
 
+  const nameOf = (i: number) => `spec-${String(i).padStart(4, '0')}`
+  const namesOf = (first: number, last: number) => Array.from({ length: last - first + 1 }, (_, i) => nameOf(first + i))
   const manyOrgs = (count: number): State => {
     const state: State = { up: true, domains: {}, trunks: {} }
     for (let i = 1; i <= count; i++) {
-      state.domains[`o${i}.example.test`] = `spec-${i}`
-      state.trunks[`spec-${i}`] = { ...trunkOfB(), setid: i }
+      state.domains[`o${i}.example.test`] = nameOf(i)
+      state.trunks[nameOf(i)] = { ...trunkOfB(), setid: i }
     }
     return state
   }
-
-  it('reads the numbers of as many organisations as it can before the next run, which goes on with the others', () => {
-    const answer = database(manyOrgs(12))
+  /** Each query about numbers takes a second: five organisations a run. `read`: whose numbers, in order. */
+  const slowWorld = (state: State) => {
+    const answer = database(state)
     const read: string[] = []
     const world: World = newWorld(query => {
       if (/FROM subscriber s CROSS JOIN LATERAL/.test(query)) read.push(/tenant_id = '([^']*)'/.exec(query)![1]!)
       if (!/FROM sip_domains sd LEFT JOIN/.test(query)) world.now += 1
       return answer(query)
     })
+    return { world, read }
+  }
+
+  it('reads the numbers of as many organisations as it can before the next run, which goes on with the others, then the first', () => {
+    const { world, read } = slowWorld(manyOrgs(12))
     readDefaultTrunks(world)
     expect(world.now).toBe(10)
-    expect(read).toEqual(['spec-1', 'spec-2', 'spec-3', 'spec-4', 'spec-5'])
+    expect(read).toEqual(namesOf(1, 5))
     readDefaultTrunks(world)
     readDefaultTrunks(world)
-    expect(read).toEqual(Array.from({ length: 12 }, (_, i) => `spec-${i + 1}`))
-    readDefaultTrunks(world)
-    expect(read.slice(12)).toEqual(['spec-1', 'spec-2', 'spec-3', 'spec-4', 'spec-5'])
+    expect(read).toEqual([...namesOf(1, 12), ...namesOf(1, 3)])
   })
 
-  it('goes on after the organisations whose reads failed', () => {
+  it('goes on at the same place when organisations come and go between two runs', () => {
+    const state = manyOrgs(12)
+    const { world, read } = slowWorld(state)
+    readDefaultTrunks(world)
+    for (const i of [1, 2, 5]) delete state.domains[`o${i}.example.test`]
+    state.domains['new.example.test'] = 'spec-0000'
+    state.trunks['spec-0000'] = trunkOfB()
+    readDefaultTrunks(world)
+    expect(read.slice(5)).toEqual(namesOf(6, 10))
+  })
+
+  it('goes on after the organisations whose reads failed, and comes back to them in the same run', () => {
     const state = manyOrgs(5)
-    for (const i of [1, 2]) state.trunks[`spec-${i}`]!.direct = -1
+    for (const i of [1, 2]) state.trunks[nameOf(i)]!.direct = -1
     const answer = database(state)
-    const world = newWorld(query => (/FROM emergency_sites/.test(query) && /'spec-[12]'/.test(query) ? -1 : answer(query)))
+    let failing = true
+    const world = newWorld(query => (failing && /FROM emergency_sites/.test(query) && /'spec-000[12]'/.test(query) ? -1 : answer(query)))
     readDefaultTrunks(world)
-    expect(emergencyOf(world, 'spec-5').presented).toBe('+33200000000')
+    expect(emergencyOf(world, nameOf(5)).presented).toBe('+33200000000')
+    failing = false
+    for (const i of [1, 2]) state.trunks[nameOf(i)]!.direct = [['101', '+33200000101']]
     readDefaultTrunks(world)
-    expect(emergencyOf(world, 'spec-5').presented).toBe('+33200000101')
+    for (const i of [1, 5]) expect(emergencyOf(world, nameOf(i)).presented).toBe('+33200000101')
   })
 
-  it('says when there are more organisations than it reads', () => {
+  it('says when there are more organisations than a run reads, and reads the last ones in the next', () => {
     const state = manyOrgs(5000)
     for (const trunk of Object.keys(state.trunks)) delete state.trunks[trunk]
     const world = newWorld(database(state))
     readDefaultTrunks(world)
     expect(world.logs).toEqual([])
     state.domains['one-more.example.test'] = 'spec-more'
+    state.trunks['spec-more'] = trunkOfB()
+    world.shv.set('dt_last', '')
     readDefaultTrunks(world)
     expect(world.logs).toEqual([expect.stringContaining('more than 5000 organisations')])
+    expect(emergencyOf(world, 'spec-more').setid).toBeNull()
+    readDefaultTrunks(world)
+    expect(emergencyOf(world, 'spec-more').setid).toBe(8)
   })
 
   it('has the trunk of every organisation before it reads the numbers of the first', () => {
