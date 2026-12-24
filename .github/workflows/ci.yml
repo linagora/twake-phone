@@ -273,6 +273,12 @@ jobs:
           PILOT_URL: https://twakephone.test
           PILOT_RESOLVE: 127.0.0.1
           PILOT_INSECURE: '1'
+      - name: Le WebSocket SIP ne s'ouvre que depuis l'app
+        run: |
+          open() { curl -sk --http1.1 --max-time 3 -o /dev/null -w '%{http_code}' -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Protocol: sip' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' "$@" https://twakephone.test/sip || true; }
+          app=$(open -H 'Origin: https://twakephone.test'); other=$(open -H 'Origin: https://twakephone.test.example'); none=$(open)
+          echo "From the app: $app, from another site: $other, without an Origin: $none"
+          test "$app $other $none" = '101 403 403'
       # Le Call-ID qu'un panneau de conférence envoie (X-Twake-Call) ne reste dans aucun journal de Caddy : celui des
       # accès, et celui des erreurs, où va une requête que la passerelle ne reçoit pas (502 pendant qu'elle redémarre).
       - name: Caddy ne journalise pas X-Twake-Call, même en 502
