@@ -254,6 +254,31 @@ describe('Softphone', () => {
         vi.useRealTimers()
       }
     })
+
+    it('asks before a call answered after their end, when the page slept through the timer', async () => {
+      vi.useFakeTimers()
+      try {
+        const getSession = vi.fn().mockResolvedValueOnce(session('first')).mockResolvedValue(session('second'))
+        const { ua, incoming } = await setup({ getSession })
+        vi.setSystemTime(Date.now() + 601_000)
+        const ringing = new FakeSession('incoming')
+        ua().emit('newRTCSession', { originator: 'remote', session: ringing })
+        await incoming[0]!.answer()
+        expect(ringing.answer).toHaveBeenCalledWith(relay('second'))
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('answers at once with the ones in hand while they hold', async () => {
+      const getSession = vi.fn().mockResolvedValue(session('first'))
+      const { ua, incoming } = await setup({ getSession })
+      const ringing = new FakeSession('incoming')
+      ua().emit('newRTCSession', { originator: 'remote', session: ringing })
+      await incoming[0]!.answer()
+      expect(ringing.answer).toHaveBeenCalledWith(relay('first'))
+      expect(getSession).toHaveBeenCalledTimes(1)
+    })
   })
 
   it('places a call to the SIP domain and follows it from dialing to connected to ended', async () => {

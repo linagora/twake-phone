@@ -340,11 +340,13 @@ class WebCall implements SoftCall {
     private readonly audio: HTMLAudioElement,
     private readonly changed: (call: WebCall) => void,
     private readonly dtmf: (call: WebCall, tone: string) => void,
-    private readonly iceServers: RTCIceServer[],
     /** Our SIP domain: where a transfer's target lives. */
     private readonly domain: string,
-    /** Opens the microphone when a call needs it (the chosen one when it is there); `blocked` says the browser refused to play. */
-    private readonly hooks: { microphone(): Promise<MediaStream | undefined>; blocked(): void },
+    /**
+     * Opens the microphone when a call needs it (the chosen one when it is there); `iceServers` gives the ones to
+     * answer with, asked when the person answers and not when the call rings; `blocked` says the browser refused to play.
+     */
+    private readonly hooks: { microphone(): Promise<MediaStream | undefined>; iceServers(): Promise<RTCIceServer[]>; blocked(): void },
     links: CallLinks = {}
   ) {
     if (links.replacedCallId) this.replacedCallId = links.replacedCallId
@@ -560,7 +562,7 @@ class WebCall implements SoftCall {
 
   async answer() {
     if (this.direction !== 'inbound') throw new CallError('not-inbound', 'Only inbound calls can be answered')
-    const microphone = await this.hooks.microphone()
+    const [microphone, iceServers] = await Promise.all([this.hooks.microphone(), this.hooks.iceServers()])
     if (this.state === 'ended') {
       microphone?.getTracks().forEach(track => track.stop())
       throw new CallError('call-ended', 'Call ended')
@@ -569,7 +571,7 @@ class WebCall implements SoftCall {
     // then JsSIP's own state (which it applies to the tracks it adds afterwards, and reports as muted).
     if (this.startMuted) microphone?.getAudioTracks().forEach(track => (track.enabled = false))
     this.adopt(microphone)
-    this.session.answer(mediaOptions(this.iceServers, microphone))
+    this.session.answer(mediaOptions(iceServers, microphone))
     if (this.startMuted) this.session.mute({ audio: true })
   }
 
@@ -1114,12 +1116,11 @@ export class Softphone {
     if (current?.room) throw new CallError('room-call', 'No other call during a call of a room')
     if (current && current.state !== 'connected' && current.state !== 'held') throw new CallError('call-in-progress', 'A call is already in progress')
     if (current && current.state === 'connected') await current.hold()
-    // The timer did not run in time (a page asleep): this call would start with credentials the relay refuses.
-    if (this.iceDeadline !== undefined && Date.now() >= this.iceDeadline) await this.renewIceServers()
+    const iceServers = await this.freshIceServers()
     const microphone = await this.acquireMicrophone()
     this.pendingConsultationOf = current?.id
     try {
-      const session = this.ua.call(`sip:${target}@${this.domain}`, mediaOptions(this.session.iceServers ?? [], microphone))
+      const session = this.ua.call(`sip:${target}@${this.domain}`, mediaOptions(iceServers, microphone))
       // JsSIP emits newRTCSession for outgoing calls too (synchronously, inside call()): the wrapper already exists.
       const call = this.calls.get(session.id) ?? this.wrap(session, 'outbound', { consultationOf: current?.id })
       call.adopt(microphone)
@@ -1216,6 +1217,15 @@ export class Softphone {
     this.iceTimer = setTimeout(() => void this.renewIceServers(), ttlMs / 2)
   }
 
+  /**
+   * The ICE servers to start or answer a call with. When the timer did not run in time (a page asleep), the
+   * credentials in hand are past their end and the relay refuses them: new ones are asked first.
+   */
+  private async freshIceServers() {
+    if (this.iceDeadline !== undefined && Date.now() >= this.iceDeadline) await this.renewIceServers()
+    return this.session?.iceServers ?? []
+  }
+
   private async renewIceServers() {
     if (this.stopped || !this.session) return
     try {
@@ -1285,7 +1295,6 @@ export class Softphone {
   private wrap(session: RTCSession, direction: 'inbound' | 'outbound', links: CallLinks = {}) {
     const existing = this.calls.get(session.id)
     if (existing) return existing
-    const iceServers = this.session?.iceServers ?? []
     const call = new WebCall(
       session.id,
       direction,
@@ -1304,9 +1313,8 @@ export class Softphone {
         }
       },
       (c, tone) => this.options.onDtmf?.(c, tone),
-      iceServers,
       this.domain,
-      { microphone: () => this.acquireMicrophone(), blocked: () => this.setBlocked(true) },
+      { microphone: () => this.acquireMicrophone(), iceServers: () => this.freshIceServers(), blocked: () => this.setBlocked(true) },
       links
     )
     this.calls.set(session.id, call)
@@ -1320,9 +1328,11 @@ export class Softphone {
       // Who asked for the call goes along with it (RFC 3892): the target sees the transfer for what it is.
       const referredBy = request.getHeader?.('Referred-By')
       // JsSIP has already said 202: the new call is placed once our microphone is open.
-      void this.acquireMicrophone().then(
-        microphone => (e.accept as AcceptReferred)((s: RTCSession) => this.calls.get(s.id)?.adopt(microphone), { ...mediaOptions(iceServers, microphone), ...(referredBy ? { extraHeaders: [`Referred-By: ${referredBy}`] } : {}) }),
-        () => (e.accept as AcceptReferred)(() => undefined, { ...mediaOptions(iceServers), ...(referredBy ? { extraHeaders: [`Referred-By: ${referredBy}`] } : {}) })
+      void this.freshIceServers().then(iceServers =>
+        this.acquireMicrophone().then(
+          microphone => (e.accept as AcceptReferred)((s: RTCSession) => this.calls.get(s.id)?.adopt(microphone), { ...mediaOptions(iceServers, microphone), ...(referredBy ? { extraHeaders: [`Referred-By: ${referredBy}`] } : {}) }),
+          () => (e.accept as AcceptReferred)(() => undefined, { ...mediaOptions(iceServers), ...(referredBy ? { extraHeaders: [`Referred-By: ${referredBy}`] } : {}) })
+        )
       )
     })
     // The far end of an attended transfer replaces the person who consulted us (INVITE with Replaces).
