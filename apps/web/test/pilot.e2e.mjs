@@ -115,7 +115,8 @@ try {
     }
   })
   await step('Alice signs out', async () => {
-    await alice.page.getByRole('button', { name: 'Se déconnecter' }).click()
+    await alice.page.getByRole('button', { name: 'Compte' }).click()
+    await alice.page.getByRole('menuitem', { name: 'Se déconnecter' }).click()
     await alice.page.locator('#username').waitFor({ timeout: 20_000 })
   })
 } catch (err) {

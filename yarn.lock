@@ -762,6 +762,11 @@
   dependencies:
     amqplib "^0.10.7"
 
+"@linagora/twake-bar@^1.4.1":
+  version "1.4.1"
+  resolved "https://registry.yarnpkg.com/@linagora/twake-bar/-/twake-bar-1.4.1.tgz#3b66b66b3ce04ad7471e478c6bacd2cd02bccea1"
+  integrity sha512-rl9ktn46PiJs5zA0IdrRjSZqZzPTAbBKUDWV2IaHw8GpqdwJcm7pD0X+dkbZ2CW9DuX05yQcwavNLTw0IZ/vAg==
+
 "@linagora/twake-css@^1.4.0":
   version "1.4.0"
   resolved "https://registry.yarnpkg.com/@linagora/twake-css/-/twake-css-1.4.0.tgz#5a760392b4db48a3b9124c104db54d31f30081d1"
@@ -819,6 +824,11 @@
   integrity sha512-rwHoY7Alsid79ffnV8DfCjJKCcJQr73mqL4KStYK7pbQK4rSNQAHZE9j54cOLdvNWwXqO7lTQ/qLpgp0KipM2Q==
   dependencies:
     openid-client "^6.5.3"
+
+"@linagora/twake-sdk@^1.4.0":
+  version "1.4.0"
+  resolved "https://registry.yarnpkg.com/@linagora/twake-sdk/-/twake-sdk-1.4.0.tgz#8a3aa2ec2355ee04e3022e8a4d11b5980d99cdf7"
+  integrity sha512-YNzlGhFQE2xAtL0fFJgoLvap+CekgFXFC50+Jj9HpOUnp+4SIbzYr5FoKsOzdPDQhfiwaZ6JTFazRg1Y/YESvQ==
 
 "@lukeed/ms@^2.0.2":
   version "2.0.2"

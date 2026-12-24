@@ -846,7 +846,8 @@ try {
     await page.locator('#did-target-error').getByText('neither an assigned extension nor a ring group').waitFor()
   })
   await step('signing out ends the session at the identity provider: back on the app, it asks who signs in', async () => {
-    await page.getByRole('button', { name: 'Sign out' }).click()
+    await page.getByRole('button', { name: 'Account' }).click()
+    await page.getByRole('menuitem', { name: 'Log out' }).click()
     await page.waitForURL(`${oidc.issuer}/session/end**`)
     await page.getByRole('button', { name: /yes, sign me out/i }).click()
     await page.locator('input[name=login]').waitFor()
