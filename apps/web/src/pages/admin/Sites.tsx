@@ -1,8 +1,9 @@
-import { Alert, Button, List, ListItem, Stack, Typography } from '@linagora/twake-mui'
+import { Alert, Button, List, Stack, Typography } from '@linagora/twake-mui'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import type { AdminUser, EmergencySite, Trunk } from '@twake/telephony-client'
 import { CheckGroup, ConfirmDelete, NoteLine, ProblemSummary, Section, SelectField, TextField, useFocusLater, useProblem, type Note } from '../../admin/ui.js'
 import { SITE_FIELDS, checkSite, emptySite, refusalStatus, siteForm, siteRefusal, type Problems, type SiteField, type SiteForm } from '../../admin/validate.js'
+import { EntityRow, Fact, Facts } from '../../ds/EntityRow/EntityRow.js'
 import { formatNumber } from '../../format.js'
 import { useGateway } from '../../gateway.js'
 import { useT } from '../../i18n/useT.js'
@@ -163,61 +164,28 @@ export const Sites = () => {
         {sites === null ? null : sites.length ? (
           <List aria-label={t('admin.site.list')}>
             {sites.map(site => (
-              <ListItem key={site.id} divider>
-                <div className="u-flex-grow-1">
-                  <Typography variant="h6" component="h3">
-                    {site.name}
-                  </Typography>
-                  <Typography component="dl" className="u-m-0">
-                    <Stack direction="row" spacing={1} useFlexGap>
-                      <Typography component="dt" color="textSecondary">
-                        {t('admin.site.id')}
-                      </Typography>
-                      <Typography component="dd" className="u-m-0">
-                        {site.id}
-                      </Typography>
-                    </Stack>
-                    <Stack direction="row" spacing={1} useFlexGap>
-                      <Typography component="dt" color="textSecondary">
-                        {t('admin.site.address')}
-                      </Typography>
-                      <Typography component="dd" className="u-m-0">
-                        {site.address}
-                      </Typography>
-                    </Stack>
-                    <Stack direction="row" spacing={1} useFlexGap>
-                      <Typography component="dt" color="textSecondary">
-                        {t('admin.site.trunkId')}
-                      </Typography>
-                      <Typography component="dd" className="u-m-0">
-                        {trunkName(site.trunkId)}
-                      </Typography>
-                    </Stack>
-                    <Stack direction="row" spacing={1} useFlexGap>
-                      <Typography component="dt" color="textSecondary">
-                        {t('admin.site.number')}
-                      </Typography>
-                      <Typography component="dd" className="u-m-0">
-                        {formatNumber(site.number)}
-                      </Typography>
-                    </Stack>
-                    <Stack direction="row" spacing={1} useFlexGap>
-                      <Typography component="dt" color="textSecondary">
-                        {t('admin.site.members')}
-                      </Typography>
-                      <Typography component="dd" className="u-m-0">
-                        {t(plural.select(site.members.length) === 'one' ? 'admin.site.membersOne' : 'admin.site.membersMany', { count: site.members.length })}
-                      </Typography>
-                    </Stack>
-                  </Typography>
-                </div>
-                <Stack direction="row" spacing={1} useFlexGap className="u-flex-wrap">
-                  <Button variant="outlined" onClick={() => edit(site)} disabled={busy} aria-label={t('admin.site.edit', { id: site.id })}>
-                    {t('admin.edit')}
-                  </Button>
-                  <ConfirmDelete label={t('admin.site.delete', { id: site.id })} question={t('admin.site.deleteConfirm', { id: site.id })} onConfirm={() => void remove(site)} disabled={busy} />
-                </Stack>
-              </ListItem>
+              <EntityRow
+                key={site.id}
+                title={site.name}
+                actions={
+                  <>
+                    <Button variant="outlined" onClick={() => edit(site)} disabled={busy} aria-label={t('admin.site.edit', { id: site.id })}>
+                      {t('admin.edit')}
+                    </Button>
+                    <ConfirmDelete label={t('admin.site.delete', { id: site.id })} question={t('admin.site.deleteConfirm', { id: site.id })} onConfirm={() => void remove(site)} disabled={busy} />
+                  </>
+                }
+              >
+                <Facts>
+                  <Fact term={t('admin.site.id')}>{site.id}</Fact>
+                  <Fact term={t('admin.site.address')}>{site.address}</Fact>
+                  <Fact term={t('admin.site.trunkId')}>{trunkName(site.trunkId)}</Fact>
+                  <Fact term={t('admin.site.number')}>{formatNumber(site.number)}</Fact>
+                  <Fact term={t('admin.site.members')} empty={!site.members.length}>
+                    {t(plural.select(site.members.length) === 'one' ? 'admin.site.membersOne' : 'admin.site.membersMany', { count: site.members.length })}
+                  </Fact>
+                </Facts>
+              </EntityRow>
             ))}
           </List>
         ) : (
