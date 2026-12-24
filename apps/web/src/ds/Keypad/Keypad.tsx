@@ -8,6 +8,9 @@ export const Keypad = styled('div')({
   gap: '12px 24px'
 })
 
+/** For a call window, which a laptop shows whole. */
+export const SmallKeypad = styled(Keypad)({ gridTemplateColumns: 'repeat(3, 56px)', gap: '8px 32px' })
+
 export const Key = styled(Button)(({ theme }) => ({
   '&&': {
     width: '100%',
