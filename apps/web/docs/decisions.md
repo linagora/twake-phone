@@ -146,3 +146,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: rezk2ll (platform team), 2026-12-24, for the search in the dialer. The details: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: one field is enough to call someone, and Twake Contacts beside it has its own search. Enter alone could call the wrong person while the results change.
 - Scope: `apps/web` (`pages/Dialer.tsx`, `components/PeopleResults.tsx`, `ds/ResultList`). On a phone, the field opens the keyboard with letters; the keys on screen stay for digits.
+
+## 2026-12-24, [UI] A call is transferred to someone found by name
+
+- Decision: where the platform has the search, the transfer form takes a name or a number, as the dialer does. A click on someone found writes their extension in the field with their name under it, and transfers nothing: "Transfer now" and "Consult first" stay the two ways to go on. Enter while people are listed goes to the first one. The picture of the call gets smaller while the form is open, and an error scrolls into sight.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: a transfer cannot be taken back, so choosing the person and transferring the call are two gestures.
+- Scope: `apps/web` (`components/CallPanel.tsx`, `components/PeopleResults.tsx`). Adding a participant to a conference still takes a number.

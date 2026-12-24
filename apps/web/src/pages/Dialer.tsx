@@ -214,7 +214,7 @@ export const Dialer = () => {
           onChange={e => typed(e.target.value)}
         />
         {searching ? (
-          <PeopleResults {...search} disabled={placing} onCall={callPerson} />
+          <PeopleResults {...search} disabled={placing} onPick={callPerson} />
         ) : (
           <>
             <Keypad role="group" aria-label={t('dialer.title')}>
