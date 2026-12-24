@@ -211,3 +211,17 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: rezk2ll (platform team), 2026-12-24, for the colleagues in the search. The way names match: default choice made while implementing, not yet confirmed by Khaled Ferjani.
 - Why: Common Contacts looks in the contacts of the person and in those of their mail domain, where a colleague may not be. Colleagues come first because they have an extension to call.
 - Scope: `apps/gateway` (`people-search.ts`, `app.ts`). A member without an email, or whose email another member has, is not found by name.
+
+## 2026-12-24, [Architecture] The isolation check runs on PostgreSQL only
+
+- Decision: `isolation.spec.ts` checks `PgStore`, and only when `TEST_DATABASE_URL` names a database, as CI does. `MemoryStore` has no such check: what it shares with `PgStore` is the contract of `store.spec.ts`, which runs on both. This corrects "No row level security", which reads as if the organisations were checked apart whatever the store. The two database roles stay, as "The store no longer names the organisation in each transaction" says.
+- Decided by: Crash-- (CTO), 2026-12-24, in review, for the correction and for the two roles.
+- Why: an entry says what its test covers, and this one covers one of the two stores.
+- Scope: this file. No code changes. Not done: the same check on `MemoryStore`.
+
+## 2026-12-24, [Architecture] The signed TURN credentials are a default choice, not yet confirmed
+
+- Decision: nothing new. This corrects the "Decided by" of "The Gateway signs the credentials of the platform's TURN relay", which named a brief: no person decided it.
+- Decided by: default choice made while implementing, not yet confirmed by Khaled Ferjani. This holds for the whole choice: credentials that end, signed by the Gateway, the life of an hour, and the settings in the environment for every organisation.
+- Why: a brief is not a person, and an entry that names one reads as confirmed when it is not.
+- Scope: this file, and the entry "A media session carries a TURN credential made for it" of `packages/provider-opensips/docs/decisions.md`, corrected there the same way. What the relay itself must be set with is in `docs/CONFIGURATION.md`.
