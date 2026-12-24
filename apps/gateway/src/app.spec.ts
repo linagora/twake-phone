@@ -233,6 +233,16 @@ describe('history, tenants and tickets', () => {
     await app.close()
   })
 
+  it('gives the email and the picture of a colleague of the history', async () => {
+    const { app, store, as, entry } = await setup()
+    await store.upsertMapping({ tenantId: 'A', userId: 'jean', extension: '102', displayName: 'Jean Dupont' })
+    await store.putOperatorState('A', 'member:jean', { displayName: 'Jean Dupont', email: 'jean@acme.test', workspaceUrl: 'jean.workplace.test' })
+    await store.addHistory(entry({}))
+    const res = await app.inject({ url: '/api/v1/calls/history', headers: as('alice') })
+    expect(res.json().items[0]).toMatchObject({ remoteName: 'Jean Dupont', remoteEmail: 'jean@acme.test', remoteAvatarUrl: 'https://jean.workplace.test/public/avatar?fallback=404' })
+    await app.close()
+  })
+
   it('cannot be pointed at someone else through the query string', async () => {
     const { app, store, as, entry } = await setup()
     await store.addHistory(entry({ callId: 'bobs', userId: 'bob' }))

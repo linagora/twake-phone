@@ -496,7 +496,12 @@ services:
         condition: service_healthy
     environment:
       SIP_DOMAIN: ${SIP_DOMAIN:-127.0.0.1}
+      # The host announced to the phones, SIP_DOMAIN when empty: for a domain without a DNS record.
+      SIP_ADVERTISE: ${SIP_ADVERTISE:-}
       LISTEN_IP: ${LISTEN_IP:-127.0.0.1}
+      # WS where WSS is unless told otherwise; UDP on the loopback, for the user agents of the tests.
+      WS_LISTEN_IP: ${WS_LISTEN_IP:-}
+      UDP_LISTEN_IP: ${UDP_LISTEN_IP:-127.0.0.1}
       # The MI (no authentication) stays on the loopback whatever LISTEN_IP is: the Gateway runs on this host.
       MI_LISTEN_IP: ${MI_LISTEN_IP:-127.0.0.1}
       OPENSIPS_DB_URL: postgres://twake:twake@127.0.0.1:54320/twake
