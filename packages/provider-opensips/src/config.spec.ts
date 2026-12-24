@@ -962,13 +962,14 @@ describe.skipIf(!hasEnvsubst)('docker/opensips', () => {
     // call's fallback when the trunk of the call cannot be read, with its caller's own number or site). The last two make the
     // direct number's and the trunk's reads again, synchronously, when OpenSIPS dropped them (route[read_again]).
     // One more withdraws what twake_outbound() reserved for a call it refuses after all (review 8b, n°5). ADR 0036: the
-    // organisation of a request's domain and that of a trunk's server, each read through the cache (only when it has
-    // not got it), and the organisation the default trunk of the timer is read for.
-    expect(cfg.match(/sql_query/g)).toHaveLength(22)
+    // organisation of a request's domain, that of a direct number called and whether the Request-URI is the user a trunk
+    // registers, each read through the cache (only when it has not got it), and the organisation the default trunk of the
+    // timer is read for.
+    expect(cfg.match(/sql_query/g)).toHaveLength(23)
     const tenant = section('route[tenant]', 'route[trunk_in]')
     expect(tenant.indexOf('if (!cache_fetch("local", "$var(t_key)", $var(t_id))) {')).toBeLessThan(tenant.indexOf('sql_query_one('))
     const trunkIn = section('route[trunk_in]', 'route[trunk_in_loaded]')
-    expect(trunkIn.indexOf('if (!cache_fetch("local", "$var(tt_key)", $var(tt_dom))) {')).toBeLessThan(trunkIn.indexOf('sql_query_one("SELECT sd.domain FROM dispatcher'))
+    expect(trunkIn).toMatch(/if \(!cache_fetch\("local", "\$var\(tt_key\)", \$var\(tt_org\)\)\) \{\n[^\n]*\n\s*if \(sql_query_one\("SELECT d\.tenant_id, sd\.domain FROM dids d/)
     expect(cfg.match(/async\(sql_query/g)).toHaveLength(10)
     const timer = cfg.slice(cfg.indexOf('\ntimer_route[default_trunk, 15] {'), cfg.indexOf('\nroute[emergency_failed] {'))
     // The organisation the default trunk is read for, then its trunk, direct numbers and sites.
@@ -1603,6 +1604,10 @@ describe.skipIf(!hasEnvsubst)('docker/opensips', () => {
     expect(judged).toBeGreaterThan(inDialog.indexOf('if (!match_dialog()) {'))
     expect(judged).toBeLessThan(inDialog.indexOf('route(relay);'))
     expect(inDialog.slice(judged)).toMatch(/^[^]*?if \(!is_method\("ACK"\)\)\n\t\t\t\t\tsend_reply\(403, "Forbidden"\);\n\t\t\t\texit;/)
+    // The address of another organisation's trunk is a stranger too, once the dialog said whose call it is (ADR 0036).
+    const others = inDialog.indexOf('&& !ds_is_in_list("$si", 0, -1, "default", 0, "tenant=$avp(tenant)"))\n\t\t\t$var(stranger) = 1;')
+    expect(others).toBeGreaterThan(inDialog.indexOf('$avp(tenant) = $dlg_val(tenant);'))
+    expect(others).toBeLessThan(judged)
     // A CANCEL from such an address: only that of an INVITE of the operator still ringing (its transaction).
     const cancel = main.indexOf('if (is_method("CANCEL") && t_check_trans()) {', known)
     expect(cancel).toBeGreaterThan(known)

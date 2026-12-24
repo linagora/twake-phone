@@ -1685,11 +1685,11 @@ try {
       }
       // The table locked longer than RULES_QUERY_TIMEOUT_MS (1000 ms by default): the read fails past its time, late,
       // and is not made again (second review 8b, n°9: the database is slow, not full; read again, it would answer once
-      // the lock goes, 600 ms later). The call is refused as one whose number is not read (404).
+      // the lock goes, 600 ms later). The call is refused as one whose number is not read (503).
       const late = await lockedWhile('dids', () => A.call('+33199000301'), 1600)
       const lateFinal = await late.final
       if (lateFinal.status === 200) await A.request(late, 'BYE')
-      expect('a call from the operator whose read failed late: not read again, refused', lateFinal.status === 404, lateFinal.first)
+      expect('a call from the operator whose read failed late: not read again, refused', lateFinal.status === 503, lateFinal.first)
       // Four calls to the public network, of three people: what twake_outbound() reserved for one refused goes with it.
       const callers = [p301, p301, p303, p115]
       const placed = await lockedWhile('outbound_settings', () => Promise.all(callers.map((p, i) => p.dial(`019900009${i}`))))
