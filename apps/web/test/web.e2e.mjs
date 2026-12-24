@@ -935,6 +935,25 @@ try {
     if (/bob@|"email":"[^"]/i.test(sent())) throw new Error(`the feedback names the person: ${sent()}`)
     await page.locator('#sentry-feedback textarea').waitFor({ state: 'detached' })
   })
+  await step('a tab older than the build served offers a reload, which brings the new one', async () => {
+    const version = await page.request.get(`${appOrigin}/version.json`)
+    expectEqual(version.headers()['cache-control'], 'no-store', 'version.json cache')
+    if (!(await version.json()).build) throw new Error('no build in version.json')
+    const check = () => page.evaluate(() => window.dispatchEvent(new Event('twake:check-version')))
+    const dialog = page.getByTestId('new-version-dialog')
+    const same = page.waitForResponse(/version\.json/)
+    await check()
+    await same
+    expectEqual(await dialog.count(), 0, 'dialog for the build that runs')
+    await page.route(/version\.json/, route => route.fulfill({ json: { build: 'newer' } }))
+    await check()
+    await dialog.waitFor()
+    await shot(page, 'new-version')
+    const reloaded = page.waitForEvent('load')
+    await page.getByTestId('new-version-reload').click()
+    await reloaded
+    await page.unroute(/version\.json/)
+  })
   await step('the built app ran under its Content Security Policy without a violation', async () => {
     // For a host that sends no header, the build writes a CSP in the page; the app's server sends its own alone.
     const built = readFileSync(new URL('../dist/index.html', import.meta.url), 'utf8')

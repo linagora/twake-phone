@@ -195,3 +195,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: the other Twake apps offer feedback that way. The text of an error, a click or a console line can hold a name or a number.
 - Scope: `apps/web` (`sentry.ts`, `feedback.tsx`, `components/TopBar.tsx`, `server/policy.mjs`)
+
+## 2026-12-24, [UX] A tab older than the build served offers a reload
+
+- Decision: the app shows the dialog of the Twake apps, `@linagora/twake-react-new-version`, when `/version.json` names another build than its own. It shows nothing during a call, and the page of the calls in the top bar of another app never shows it.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: people keep Twake Phone open for days to receive calls. A reload ends a call.
+- Scope: `apps/web` (`components/NewVersion.tsx`, `rsbuild.config.ts`, `server/serve.mjs`)

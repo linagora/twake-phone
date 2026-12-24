@@ -1,4 +1,5 @@
-import { defineConfig, type MetaOptions } from '@rsbuild/core'
+import { randomUUID } from 'node:crypto'
+import { defineConfig, type MetaOptions, type RsbuildPlugin } from '@rsbuild/core'
 import { pluginReact } from '@rsbuild/plugin-react'
 
 /**
@@ -30,14 +31,23 @@ const CSP = [
 
 const meta = (env: string): MetaOptions => (env === 'production' ? { 'Content-Security-Policy': { 'http-equiv': 'Content-Security-Policy', content: CSP } } : {})
 
+const BUILD_ID = randomUUID()
+
+/** /version.json names the build served, for the tabs that run an older one. */
+const servedVersion: RsbuildPlugin = {
+  name: 'served-version',
+  setup: api =>
+    api.processAssets({ stage: 'additional' }, ({ compilation, sources }) => compilation.emitAsset('version.json', new sources.RawSource(JSON.stringify({ build: BUILD_ID }))))
+}
+
 export default defineConfig(({ env }) => ({
-  plugins: [pluginReact()],
+  plugins: [pluginReact(), servedVersion],
   html: {
     title: 'TwakePhone',
     template: './index.html',
     meta: meta(env)
   },
-  source: { entry: { index: './src/main.tsx' } },
+  source: { entry: { index: './src/main.tsx' }, define: { 'import.meta.env.BUILD_ID': JSON.stringify(BUILD_ID) } },
   // Runtime configuration (gateway URL, OIDC) is public/config.json, copied to dist with the rest of public/.
   server: { port: 4173, historyApiFallback: true },
   dev: { writeToDisk: false }
