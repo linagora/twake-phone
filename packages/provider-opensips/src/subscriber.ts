@@ -424,6 +424,19 @@ export class SubscriberProvisioner implements SecretProvisioner {
     await this.pool.query('DELETE FROM sip_domains WHERE tenant_id = $1 AND domain <> $2', [tenantId, domain])
   }
 
+  /**
+   * Takes this provisioner's domain back from the tenant: OpenSIPS no longer serves it (within the 30 s it keeps a
+   * domain read; a call under way goes on, its requests follow their route) and its accounts go, written again at each
+   * person's next session once the domain is claimed again. Nothing changes when another tenant has the domain.
+   */
+  async releaseDomain(tenantId: string) {
+    await this.pool.query(
+      `WITH released AS (DELETE FROM sip_domains WHERE domain = $1 AND tenant_id = $2)
+       DELETE FROM subscriber WHERE domain = $1 AND NOT EXISTS (SELECT 1 FROM sip_domains WHERE domain = $1 AND tenant_id <> $2)`,
+      [this.domain, tenantId]
+    )
+  }
+
   /** Forgets an extension: its registrations die at their next refresh. */
   async removeSipSecret(extension: string) {
     await this.pool.query('DELETE FROM subscriber WHERE username = $1 AND domain = $2', [extension, this.domain])
