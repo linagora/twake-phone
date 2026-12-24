@@ -22,7 +22,8 @@ const CSP = [
   "connect-src 'self' https: wss: http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:*",
   // The service worker of the notifications (public/sw.js, step 5): ours only.
   "worker-src 'self'",
-  "frame-src 'none'",
+  // The page of Twake Contacts is runtime configuration too; the server's header narrows it to the origin of CONTACTS_URL.
+  "frame-src https: http://localhost:* http://127.0.0.1:*",
   "object-src 'none'",
   "base-uri 'self'",
   "form-action 'self'"

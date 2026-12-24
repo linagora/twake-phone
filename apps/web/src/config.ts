@@ -11,6 +11,8 @@ export interface AppConfig {
     /** Resource indicator (RFC 8707): makes the identity provider issue an access token for the Gateway. */
     resource?: string
   }
+  /** The page of Twake Contacts shown on the home page; without it, the directory of the Gateway is. */
+  contactsUrl?: string
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null
@@ -18,11 +20,12 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 /** Validates what config.json says: a missing field is a deployment error, named as such. */
 export const parseConfig = (raw: unknown): AppConfig => {
   if (!isRecord(raw)) throw new Error('config.json: not an object')
-  const { gatewayUrl, oidc } = raw
+  const { gatewayUrl, oidc, contactsUrl } = raw
   if (typeof gatewayUrl !== 'string' || !/^https?:\/\//.test(gatewayUrl)) throw new Error('config.json: gatewayUrl must be an http(s) URL')
   if (!isRecord(oidc)) throw new Error('config.json: oidc is required')
   if (typeof oidc.authority !== 'string' || !/^https?:\/\//.test(oidc.authority)) throw new Error('config.json: oidc.authority must be an http(s) URL')
   if (typeof oidc.clientId !== 'string' || !oidc.clientId) throw new Error('config.json: oidc.clientId is required')
+  if (contactsUrl !== undefined && (typeof contactsUrl !== 'string' || !/^https?:\/\//.test(contactsUrl))) throw new Error('config.json: contactsUrl must be an http(s) URL')
   return {
     gatewayUrl: gatewayUrl.replace(/\/+$/, ''),
     oidc: {
@@ -31,7 +34,8 @@ export const parseConfig = (raw: unknown): AppConfig => {
       ...(typeof oidc.scope === 'string' ? { scope: oidc.scope } : {}),
       ...(typeof oidc.prompt === 'string' ? { prompt: oidc.prompt } : {}),
       ...(typeof oidc.resource === 'string' ? { resource: oidc.resource } : {})
-    }
+    },
+    ...(contactsUrl ? { contactsUrl } : {})
   }
 }
 

@@ -45,7 +45,7 @@ const Gate = ({ config }: { config: AppConfig }) => {
             <ParentCalls />
             <Routes>
               <Route element={<Layout />}>
-                <Route index element={<Phone />} />
+                <Route index element={<Phone contactsUrl={config.contactsUrl} />} />
                 <Route path="recents" element={<Recents />} />
                 <Route path="voicemail" element={<VoicemailPage />} />
                 <Route path="supervision" element={<SupervisionPage />} />

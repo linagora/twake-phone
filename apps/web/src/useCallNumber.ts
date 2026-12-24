@@ -28,12 +28,13 @@ export const useCallNumber = (onError: (text: string | null) => void = () => und
   const navigate = useNavigate()
   // A double click on a row is one call: the softphone lists the call only once the INVITE is out.
   const placing = useRef(false)
+  const fill = (number: string) => navigate(`/?number=${encodeURIComponent(number)}`)
   const call = async (number: string) => {
     const target = canCallNumber(number, me?.extension) ? toDialTarget(number) : null
     if (!target || placing.current) return
     onError(null)
     if (phone.state !== 'registered' || phone.calls.length) {
-      void navigate(`/?number=${encodeURIComponent(number)}`)
+      void fill(number)
       return
     }
     placing.current = true
@@ -45,5 +46,5 @@ export const useCallNumber = (onError: (text: string | null) => void = () => und
       placing.current = false
     }
   }
-  return { call, can: (number: string | undefined | null) => canCallNumber(number, me?.extension) }
+  return { call, fill, can: (number: string | undefined | null) => canCallNumber(number, me?.extension) }
 }
