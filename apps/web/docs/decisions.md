@@ -132,3 +132,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: rezk2ll (platform team), 2026-12-24, for the pictures of the contacts and the look of Twake Space and Tasks. The details: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: a person is found faster by a picture and a colour than by reading each line.
 - Scope: `apps/web` (`pages/Recents.tsx`, `pages/Voicemail.tsx`, `ds/CallIcons`, `ds/HoverActions`, `ds/RowAvatar`)
+
+## 2026-12-24, [App] The top bar of another Twake app frames a page of Twake Phone for the calls
+
+- Decision: Twake Phone serves a page, `/embed/call`, which the top bar of another Twake app frames. The page holds the registration and the audio and draws the call window. A call is answered by a click in that window, never by a message of the app around it. Leaving the app ends the call, and the bar warns before. For this version.
+- Decided by: Crash-- (CTO), 2026-12-24. The details (the names of the messages, what the page says and how often, which orders it takes): default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: the person's calls follow them in every Twake app, and the app around never gets the microphone, the SIP password nor a way to pick up a call.
+- Scope: `apps/web` (`barCalls.tsx`, `ds/CallWindow`, `server`). `BAR_ORIGINS` lists the origins of the bars: they may frame this page and the return of its sign-in, no other page, and the page talks to them only. The page says its calls, the height of its window and how far the person drags it; it takes the orders decline, mute, unmute and hang up. The prop of the bar and its warning are in twake-libs.
