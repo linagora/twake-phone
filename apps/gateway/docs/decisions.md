@@ -122,3 +122,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Khaled Ferjani, 2026-12-24, for the library. Keeping the SQL layer and the WebSocket is a default choice made while implementing, not yet confirmed.
 - Why: ADR 067 of twake-adr asks every Node backend for the same server, health routes and shutdown. The app reads the `code` of the 5xx the Gateway answers on purpose (`CLICK_TO_CALL_UNREACHABLE`), so they keep their body, which the library would replace. The store and the event stream work and are tested; moving them changes nothing for the person who calls.
 - Scope: `apps/gateway` (`app.ts`, `main.ts`, `shutdown.ts`). A probe on `/health` moves to `/health/live`. A shutdown that takes more than 25 s ends with exit code 1.
+
+## 2026-12-24, [Product] An organisation sets its trunk before it has telephony
+
+- Decision: for an organisation without a provider, `/admin/trunks*`, `/admin/dids*`, `/admin/sites*` and `/admin/numbers/free` work on the store alone, where they answered 404, with the same checks. The provider gets all of it when it starts, as at every start. Until it has it, `GET /admin/trunks/status` answers `active: false`, and a provider that keeps refusing is logged as an error.
+- Decided by: Khaled Ferjani, 2026-12-24. The same checks, `active` and the error in the log were asked for by Quentin Valmori.
+- Why: the administrators configure their trunk in the admin panel, and the free numbers for the members come from it. Neither has to wait for the SIP server.
+- Scope: `apps/gateway` (`app.ts`). A provider that cannot have trunks still answers 501. Known limits: what only the provider checks is checked when it starts, not in the form; a trunk saved through a Gateway that does not have the provider yet reaches it at its next start; a direct number cannot lead to a ring group yet, since groups belong to the provider; the platform's service gets an empty list, not a 404, for an organisation that does not exist.

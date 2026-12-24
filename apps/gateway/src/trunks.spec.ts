@@ -275,7 +275,7 @@ describe('trunkFromEnv', () => {
 const PLATFORM_TOKEN = 'the-token-of-the-platform-service-of-the-tests'
 
 describe('trunk routes', () => {
-  const setup = async (opts: { withTrunks?: boolean; key?: Buffer | null; store?: MemoryStore; refuse?: boolean; holds?: (extension: string, userId: string) => boolean; status?: () => Promise<unknown>; statusCacheMs?: number; logged?: unknown[][]; trunkAddresses?: BuildOptions['trunkAddresses'] } = {}) => {
+  const setup = async (opts: { withTrunks?: boolean; noProvider?: boolean; key?: Buffer | null; store?: MemoryStore; refuse?: boolean; holds?: (extension: string, userId: string) => boolean; status?: () => Promise<unknown>; statusCacheMs?: number; logged?: unknown[][]; trunkAddresses?: BuildOptions['trunkAddresses'] } = {}) => {
     process.env.AUTH_MODE = 'dev'
     const store = opts.store ?? new MemoryStore()
     // Who holds the extensions the direct numbers ring (tenant A), and its ring group 200.
@@ -307,7 +307,7 @@ describe('trunk routes', () => {
         : {})
     }
     const factory: ProviderFactory<unknown> = { type: 'recording', create: () => provider as unknown as TelephonyProvider }
-    const registry = new ProviderRegistry([{ tenantId: 'A', type: 'recording', config: {} }, { tenantId: 'B', type: 'recording', config: {} }], [factory])
+    const registry = new ProviderRegistry(opts.noProvider ? [] : ['A', 'B'].map(tenantId => ({ tenantId, type: 'recording', config: {} })), [factory])
     const key = opts.key === null ? undefined : (opts.key ?? randomBytes(32))
     const app = await buildApp(registry, {
       store,
@@ -321,7 +321,7 @@ describe('trunk routes', () => {
     })
     const logged = opts.logged
     if (logged) {
-      for (const level of ['warn', 'info'] as const) {
+      for (const level of ['error', 'warn', 'info'] as const) {
         const write = app.log[level].bind(app.log)
         app.log[level] = (...args: Parameters<typeof write>) => {
           logged.push([level, ...args])
@@ -366,9 +366,57 @@ describe('trunk routes', () => {
     expect((await store.listTrunks('B')).map(t => t.id)).toEqual(['operator'])
     expect(await store.listTrunks('A')).toEqual([])
     expect((await app.inject({ url: '/api/v1/admin/trunks', headers: platform() })).json()).toMatchObject({ code: 'ORGANIZATION_REQUIRED' })
-    expect((await app.inject({ url: '/api/v1/admin/trunks', headers: platform('nobody') })).statusCode).toBe(404)
     expect((await app.inject({ url: '/api/v1/admin/trunks', headers: platform('B', `${PLATFORM_TOKEN}x`) })).statusCode).toBe(401)
     expect((await app.inject({ url: '/api/v1/admin/sites', headers: platform('B') })).statusCode).toBe(401)
+  })
+
+  it('keeps the trunks and numbers of an organisation without a provider, and hands them to the one it gets', async () => {
+    const store = new MemoryStore()
+    const key = randomBytes(32)
+    const { app, admin } = await setup({ store, key, noProvider: true })
+    const call = (method: 'GET' | 'PUT' | 'DELETE', url: string, payload?: object) => app.inject({ method, url: `/api/v1/admin/${url}`, headers: admin, ...(payload ? { payload } : {}) })
+    expect((await call('GET', 'trunks')).json()).toEqual({ items: [] })
+    expect((await call('PUT', 'trunks/operator', { ...trunk, numbers: [{ first: '+33199000101', last: '+33199000102' }] })).statusCode).toBe(201)
+    expect((await call('PUT', 'trunks/spare', { ...trunk, defaultNumber: '+33199000200' })).statusCode).toBe(201)
+    expect((await call('DELETE', 'trunks/spare')).statusCode).toBe(204)
+    expect((await call('PUT', 'dids/alice', { trunkId: 'operator', first: '+33199000101', target: '101' })).statusCode).toBe(201)
+    expect((await call('PUT', 'dids/nobody', { trunkId: 'operator', first: '+33199000102', target: '999' })).json()).toMatchObject({ code: 'DID_TARGET' })
+    expect((await call('GET', 'trunks')).json().items).toMatchObject([{ id: 'operator', hasPassword: true }])
+    expect((await call('GET', 'trunks/status')).json()).toEqual({ available: false, active: false, items: [] })
+    expect((await call('GET', 'numbers/free')).json()).toEqual({ items: [{ number: '+33199000102', trunkId: 'operator' }], total: 1 })
+
+    // Two Gateways started on the same store: each hands the whole set over, once, and the store does not change.
+    for (const { handed } of await Promise.all([setup({ store, key }), setup({ store, key })]))
+      await vi.waitFor(() => expect(handed.filter(set => set.trunks.length)).toMatchObject([{ trunks: [{ id: 'operator', password: 'not-a-real-one' }], dids: [{ id: 'alice' }] }]))
+    expect(await store.listTrunks('A')).toHaveLength(1)
+    expect(await store.listDids('A')).toHaveLength(1)
+  })
+
+  it('checks a trunk without a provider as it does with one', async () => {
+    // The documentation addresses are refused too: only the internal one is given to the check.
+    const { app, as, admin, store } = await setup({ noProvider: true, trunkAddresses: async t => (t.proxies?.includes('10.0.0.1') ? checkPublicAddresses(t, parseNetworks('')) : undefined) })
+    const put = async (id: string, change: Record<string, unknown>, headers: Record<string, string> = admin) => (await app.inject({ method: 'PUT', url: `/api/v1/admin/trunks/${id}`, headers, payload: { ...trunk, domain: '203.0.113.20', proxies: ['203.0.113.20'], ...change } })).json()
+    expect(await put('operator', { proxies: ['10.0.0.1'] })).toMatchObject({ code: 'TRUNK_ADDRESS' })
+    expect(await put('operator', { numbers: [{ first: '+33199000101' }] })).toMatchObject({ id: 'operator' })
+    expect(await put('operator', { proxies: ['203.0.113.21'], password: undefined })).toMatchObject({ code: 'TRUNK_INVALID' })
+    expect(await put('spare', { numbers: [{ first: '+33199000101' }] })).toMatchObject({ code: 'NUMBERS_OVERLAP' })
+    expect((await app.inject({ url: '/api/v1/admin/trunks', headers: as('root', 'twakephone-admin', 'B') })).json()).toEqual({ items: [] })
+    expect(await store.listTrunks('A')).toHaveLength(1)
+  })
+
+  it('says that the trunks are not active, and logs an error, while the provider does not take them', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const logged: unknown[][] = []
+      const { app, admin } = await setup({ refuse: true, logged })
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(logged.filter(([level]) => level === 'error')).toEqual([])
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(logged.filter(([level]) => level === 'error').map(([, fields]) => (fields as { tenantId: string }).tenantId)).toEqual(['A', 'B'])
+      expect((await app.inject({ url: '/api/v1/admin/trunks/status', headers: admin })).json()).toEqual({ available: false, active: false, items: [] })
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('lists the numbers of the trunks that lead nowhere, and keeps the blocks a change does not say', async () => {

@@ -1423,6 +1423,8 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
   // The trunks and direct numbers the store keeps (step 6, ADR 0016): handed to the provider when it starts, in the
   // tenant's turn, retried until it holds (its database may be late). What it already has is not written again.
   const trunksFor = async (tenantId: string) => ({ trunks: providerTrunks(await store.listTrunks(tenantId), options.secretsKey), dids: (await store.listDids(tenantId)).map(publicDid), sites: (await store.listSites(tenantId)).map(publicSite) })
+  /** The tenants whose provider has their trunks: the others' are saved and carry no call (GET /admin/trunks/status). */
+  const trunksHanded = new Set<string>()
   const restoreTrunks = async (tenantId: string, provider: TelephonyProvider) => {
     if (!provider.setTrunks) return
     for (let attempt = 0; !closing; attempt++) {
@@ -1431,11 +1433,14 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
           const { trunks, dids, sites } = await trunksFor(tenantId)
           await provider.setTrunks!(trunks, dids, sites)
         })
+        trunksHanded.add(tenantId)
         return
       } catch (err) {
         if (closing) return
         const delay = RESTORE_RETRY_MS[Math.min(attempt, RESTORE_RETRY_MS.length - 1)]!
-        app.log.warn({ err, tenantId }, `trunks not handed to the provider, retrying in ${delay / 1000} s`)
+        // An error once, when the short waits are over: a late database is not one.
+        const level = attempt === RESTORE_RETRY_MS.length - 1 ? 'error' : 'warn'
+        app.log[level]({ err, tenantId }, `trunks not handed to the provider, retrying in ${delay / 1000} s`)
         await new Promise(resolve => setTimeout(resolve, delay).unref())
       }
     }
@@ -2217,8 +2222,12 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       // at a time per tenant. The provider is handed the whole new set first (it checks it, writes what its SIP server
       // reads and has it reload), then the store keeps it. When either fails, the provider is handed the set it had
       // before (what it may have written in part goes), and the request fails: the store and the SIP server never
-      // part. A password is never shown again.
-      const trunksOf = (provider: TelephonyProvider) => {
+      // part. A password is never shown again. An organisation without a provider yet has them in the store only: they
+      // are handed to its provider when it starts (restoreTrunks).
+      const providerOf = (tenantId: string) => (registry.serves(tenantId) ? registry.forTenant(tenantId) : undefined)
+      const trunksOf = (tenantId: string): NonNullable<TelephonyProvider['setTrunks']> => {
+        const provider = providerOf(tenantId)
+        if (!provider) return async () => {}
         if (!provider.setTrunks) throw Object.assign(new Error('Trunks are not available on this platform'), { statusCode: 501 })
         return provider.setTrunks.bind(provider)
       }
@@ -2249,29 +2258,31 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       }
       // A number rings an extension someone holds, or a ring group of the tenant: nothing else; so does a fallback. A
       // direct number may also aim at the access number of Meet's rooms (step 8), never a fallback.
-      const checkTarget = async (tenantId: string, provider: TelephonyProvider, field: string, target: string | undefined, code: string) => {
+      const checkTarget = async (tenantId: string, provider: TelephonyProvider | undefined, field: string, target: string | undefined, code: string) => {
         if (!target || (await store.getMappingByExtension(tenantId, target))) return
         if (code === 'DID_TARGET' && options.conference?.accessNumber && target === options.conference.accessNumber && options.conference.bridge(tenantId)) return
-        if (provider.listGroups && (await provider.listGroups()).some(g => g.number === target)) return
+        if (provider?.listGroups && (await provider.listGroups()).some(g => g.number === target)) return
         throw Object.assign(new Error(`${field}: ${target} is no extension nor ring group of this platform`), { statusCode: 400, code })
       }
       v1.get('/admin/trunks', async req => {
         const user = await trunkAdministrator(req)
-        trunksOf(registry.forTenant(user.tenantId))
+        trunksOf(user.tenantId)
         return { items: (await store.listTrunks(user.tenantId)).map(publicTrunk) }
       })
       // How each trunk is doing now (step 7): its registration and servers, as the SIP server says. `available`: false
       // when the provider cannot say (no control channel) or did not answer (logged): the screen says it does not know.
+      // `active`: false while no provider has the trunks: they are saved, and carry no call yet.
       v1.get('/admin/trunks/status', async req => {
         const user = await trunkAdministrator(req)
-        const provider = registry.forTenant(user.tenantId)
-        trunksOf(provider)
+        trunksOf(user.tenantId)
+        const provider = providerOf(user.tenantId)
+        if (!provider || !trunksHanded.has(user.tenantId)) return { available: false, active: false, items: [] }
         if (!provider.getTrunkStatus) return { available: false, items: [] }
         return trunkStatusOf(user.tenantId, provider)
       })
       v1.put<{ Params: { id: string } }>('/admin/trunks/:id', async (req, reply) => {
         const user = await trunkAdministrator(req)
-        const apply = trunksOf(registry.forTenant(user.tenantId))
+        const apply = trunksOf(user.tenantId)
         const id = req.params.id
         if (!TRUNK_ID.test(id)) throw Object.assign(new Error('id: lower case letters, digits and dashes, 32 at most'), { statusCode: 400, code: 'TRUNK_INVALID' })
         // Before the turn: a slow DNS would hold the organisation's other changes, or outlast the turn.
@@ -2292,7 +2303,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
           if (given === false && current && defaultTrunk(records)?.id === id)
             throw Object.assign(new Error('This is the default trunk: make another one the default instead'), { statusCode: 409, code: 'TRUNK_DEFAULT' })
           const dids = (await store.listDids(user.tenantId)).map(publicDid)
-          await checkTarget(user.tenantId, registry.forTenant(user.tenantId), 'fallbackTarget', parsed.config.fallbackTarget, 'FALLBACK_TARGET')
+          await checkTarget(user.tenantId, providerOf(user.tenantId), 'fallbackTarget', parsed.config.fallbackTarget, 'FALLBACK_TARGET')
           // Its fallback at the operator (step 10b): only with an operator, and never one of the organisation's own
           // direct numbers (the operator would forward a call to the number that could not be reached).
           const atOperator = parsed.config.operator?.fallback
@@ -2357,7 +2368,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         })
       v1.delete<{ Params: { id: string } }>('/admin/trunks/:id', async (req, reply) => {
         const user = await trunkAdministrator(req)
-        const apply = trunksOf(registry.forTenant(user.tenantId))
+        const apply = trunksOf(user.tenantId)
         const gone = await inTurn(user.tenantId, async () => {
           const records = await store.listTrunks(user.tenantId)
           const current = records.find(t => t.id === req.params.id)
@@ -2392,7 +2403,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       // 202 with what is owed still, done at the next rounds (n°1).
       v1.delete<{ Params: { id: string } }>('/admin/trunks/:id/operator/fallback', async (req, reply) => {
         const user = await trunkAdministrator(req)
-        const apply = trunksOf(registry.forTenant(user.tenantId))
+        const apply = trunksOf(user.tenantId)
         if (!operatorSync?.serves(user.tenantId)) throw Object.assign(new Error('No operator is configured for this organisation'), { statusCode: 409, code: 'OPERATOR_NONE' })
         const record = await inTurn(user.tenantId, async () => {
           const records = await store.listTrunks(user.tenantId)
@@ -2583,20 +2594,20 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       })
       v1.get('/admin/dids', async req => {
         const user = await trunkAdministrator(req)
-        trunksOf(registry.forTenant(user.tenantId))
+        trunksOf(user.tenantId)
         return { items: (await store.listDids(user.tenantId)).map(publicDid) }
       })
       v1.get<{ Querystring: { limit?: string } }>('/admin/numbers/free', async req => {
         const user = await trunkAdministrator(req)
-        trunksOf(registry.forTenant(user.tenantId))
+        trunksOf(user.tenantId)
         const limit = req.query.limit ? Number(req.query.limit) : 100
         if (!Number.isInteger(limit) || limit < 1 || limit > MAX_FREE_NUMBERS) throw bad(`limit: from 1 to ${MAX_FREE_NUMBERS}`)
         return freeNumbers(await store.listTrunks(user.tenantId), (await store.listDids(user.tenantId)).map(publicDid), limit)
       })
       v1.put<{ Params: { id: string } }>('/admin/dids/:id', async (req, reply) => {
         const user = await trunkAdministrator(req)
-        const provider = registry.forTenant(user.tenantId)
-        const apply = trunksOf(provider)
+        const provider = providerOf(user.tenantId)
+        const apply = trunksOf(user.tenantId)
         const { did, created } = await inTurn(user.tenantId, async () => {
           const records = await store.listTrunks(user.tenantId)
           const dids = (await store.listDids(user.tenantId)).map(publicDid)
@@ -2616,7 +2627,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       })
       v1.delete<{ Params: { id: string } }>('/admin/dids/:id', async (req, reply) => {
         const user = await trunkAdministrator(req)
-        const apply = trunksOf(registry.forTenant(user.tenantId))
+        const apply = trunksOf(user.tenantId)
         await inTurn(user.tenantId, async () => {
           const dids = (await store.listDids(user.tenantId)).map(publicDid)
           if (!dids.some(d => d.id === req.params.id)) throw notFound('direct number')
@@ -2630,12 +2641,12 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       // back when either fails). A person named by a site leaves the one she was in.
       v1.get('/admin/sites', async req => {
         const user = await administrator(req)
-        trunksOf(registry.forTenant(user.tenantId))
+        trunksOf(user.tenantId)
         return { items: (await store.listSites(user.tenantId)).map(publicSite) }
       })
       v1.put<{ Params: { id: string } }>('/admin/sites/:id', async (req, reply) => {
         const user = await administrator(req)
-        const apply = trunksOf(registry.forTenant(user.tenantId))
+        const apply = trunksOf(user.tenantId)
         const { site, created } = await inTurn(user.tenantId, async () => {
           const records = await store.listTrunks(user.tenantId)
           const dids = (await store.listDids(user.tenantId)).map(publicDid)
@@ -2649,7 +2660,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
             if (d.suffixDigits) return !!(await store.getMappingByExtension(user.tenantId, site.number.slice(-d.suffixDigits)))
             if (!d.target) return false
             if (await store.getMappingByExtension(user.tenantId, d.target)) return true
-            return !!(await registry.forTenant(user.tenantId).listGroups?.())?.some(g => g.number === d.target)
+            return !!(await providerOf(user.tenantId)?.listGroups?.())?.some(g => g.number === d.target)
           }
           let ringing = false
           for (const d of covering) if (await rings(d)) ringing = true
@@ -2667,7 +2678,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       })
       v1.delete<{ Params: { id: string } }>('/admin/sites/:id', async (req, reply) => {
         const user = await administrator(req)
-        const apply = trunksOf(registry.forTenant(user.tenantId))
+        const apply = trunksOf(user.tenantId)
         await inTurn(user.tenantId, async () => {
           const sites = (await store.listSites(user.tenantId)).map(publicSite)
           if (!sites.some(x => x.id === req.params.id)) throw notFound('site')
