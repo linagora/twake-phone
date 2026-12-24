@@ -1020,6 +1020,33 @@ export const storeContract = (name: string, make: () => Promise<Store>, replica:
       await s.close()
     })
 
+    it('counts the work number that rings a member among the numbers in use, though only a block of a trunk has it', async () => {
+      const s = await make()
+      const by = { decidedAt: '2026-12-25T08:00:00.000Z', decidedBy: 'migration' }
+      const block = [{ first: '+33199000100', last: '+33199000109' }]
+      const trunk = (tenantId: string, defaultNumber: string, numbers?: { first: string; last: string }[]) =>
+        s.upsertTrunk({ tenantId, id: 'main', config: { auth: 'ip', domain: 'operator.example', codecs: ['PCMA'], numberFormat: 'e164', defaultNumber, ...(numbers ? { numbers } : {}) } })
+      const member = async (tenantId: string, userId: string, extension: string, workPhone: string) => {
+        await s.upsertMapping({ tenantId, userId, extension })
+        await s.putOperatorState(tenantId, `member:${userId}`, { workPhone })
+      }
+      await trunk('A', '+33199000200', block)
+      await trunk('B', '+33199000300', block)
+      await trunk('C', '+33199000101')
+      await trunk('D', '+33199000103')
+      await member('A', 'alice', '101', '01 99 00 01 01')
+      await member('B', 'bob', '201', '+33199000102')
+      // No extension: it rings nobody.
+      await s.putOperatorState('A', 'member:dave', { workPhone: '+33199000103' })
+      await s.confirmNumbersInUse(by)
+      const ranges = async (tenantId: string) => (await s.listNumberDecisions(tenantId)).map(d => `${d.first} ${d.last}`)
+      expect(await ranges('C')).toEqual([])
+      expect(await ranges('D')).toEqual(['+33199000103 +33199000103'])
+      expect(await ranges('B')).toEqual(['+33199000102 +33199000102', '+33199000300 +33199000300'])
+      expect(await ranges('A')).toEqual(['+33199000100 +33199000101', '+33199000104 +33199000109', '+33199000200 +33199000200'])
+      await s.close()
+    })
+
     it('keeps the call flows of each tenant by number, replaces one, and removes it in its tenant only (step 11c-2)', async () => {
       const s = await make()
       const queue = { tenantId: 'A', number: '801', name: 'Support', kind: 'queue' as const, members: ['102', '103'], ringSec: 12, waitSec: 90, choices: {} }

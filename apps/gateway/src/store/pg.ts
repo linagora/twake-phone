@@ -2,6 +2,8 @@ import { randomBytes } from 'node:crypto'
 import { readdir, readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import pg from 'pg'
+import { MEMBER } from '../member-events.js'
+import { workNumbersInUse } from '../work-numbers.js'
 import { EMPTY_OUTBOUND, outboundVersion, staleOutbound } from '../outbound.js'
 import { ALERT_DEDUP_MS, EVERY_TENANT, RecordingUnderWay, type TenantOrEvery, alertKey, clampLimit, type RecordingRecord, type AlertQuery, type AlertRecord, type StoredAlert, type ConferenceDecision, type VisioPerson, type VisioRecord, type VisioStatus, type ConferenceRecord, type DidRecord, type SiteRecord, type OutboundHand, type OutboundRecord, type OutboundRules, type HistoryEntry, type HistoryNearQuery, type HistoryPage, type HistoryQuery, type OperatorCdrOutcome, type OperatorCdrRecord, type OperatorCdrStats, type MappingSource, type ErasedCallsKept, type ProviderRecord, type IntegrationKind, type TenantIntegration, type PushSaveResult, type PushSubscriptionRecord, type ReplicaStore, type TicketIdentity, type TrunkRecord, type MappingChange, type UserMapping, type UserPresenceRecord, type VapidKeysRecord, type ClaimedDelivery, type WebhookAttemptResult, type WebhookClaimCaps, type WebhookClaimTime, allocateClaims, claimOrder, type WebhookDeliveryQuery, type WebhookLease, type WebhookSendQuota, type WebhookDeliveryRecord, type WebhookHealth, type WebhookQueueOptions, type WebhookStateChange, type WebhookStateEvent, type WebhookSubscriptionRecord, WEBHOOK_STATE_ROLE , type FencedLease, type NewTranscript, type TranscriptChange, type TranscriptLane, holderIn, holderOut, type TranscriptMatch, type TranscriptNotice, type TranscriptRecord, type CallFlowRecord } from './types.js'
 import type { OperatorCdr, Recording, SupervisionLogEntry, WebhookEventType } from '@twake/telephony-types'
@@ -1331,10 +1333,19 @@ export class PgStore implements ReplicaStore {
       const mark = await client.query('INSERT INTO numbers_in_use (confirmed_at) VALUES ($1) ON CONFLICT DO NOTHING', [by.decidedAt])
       if (!mark.rowCount) return undefined
       const trunks = await client.query<{ tenant_id: string; id: string; config: TrunkRecord['config'] }>('SELECT tenant_id, id, config FROM trunk_configs ORDER BY created_at, tenant_id COLLATE "C", id')
-      const dids = await client.query<{ tenant_id: string; trunkId: string; first: string; last: string }>('SELECT tenant_id, trunk_id AS "trunkId", first_number AS first, last_number AS last FROM direct_numbers')
+      const { rows } = await client.query<{ tenantId: string; trunkId: string; first: string; last: string; target: string | null }>(
+        'SELECT tenant_id AS "tenantId", trunk_id AS "trunkId", first_number AS first, last_number AS last, target FROM direct_numbers ORDER BY first_number, id'
+      )
+      const dids = rows.map(d => ({ ...d, target: d.target ?? undefined }))
+      const mappings = await client.query<{ tenantId: string; userId: string; extension: string }>('SELECT tenant_id AS "tenantId", user_id AS "userId", extension FROM user_mappings')
+      const members = await client.query<{ tenantId: string; key: string; value: unknown }>(
+        `SELECT tenant_id AS "tenantId", key, value FROM operator_state WHERE left(key, length($1)) = $1 AND value->>'workPhone' IS NOT NULL`,
+        [MEMBER]
+      )
+      const work = workNumbersInUse({ trunks: trunks.rows.map(t => ({ tenantId: t.tenant_id, id: t.id, config: t.config })), dids, mappings: mappings.rows, members: members.rows })
       const claims = claimsInUse(
         trunks.rows.map(t => ({ tenantId: t.tenant_id, id: t.id, defaultNumber: t.config.defaultNumber, numbers: t.config.numbers })),
-        dids.rows.map(d => ({ tenantId: d.tenant_id, trunkId: d.trunkId, first: d.first, last: d.last }))
+        [...dids, ...work]
       )
       const before = await client.query<NumberDecisionRow>('SELECT * FROM number_decisions')
       const { decisions, changed, conflicts } = confirmedInUse(claims, before.rows.map(numberDecisionOf), by)

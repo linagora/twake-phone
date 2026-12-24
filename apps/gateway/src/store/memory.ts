@@ -2,6 +2,8 @@ import type { OperatorCdr, Recording, SupervisionLogEntry } from '@twake/telepho
 import { EVERY_TENANT, RecordingUnderWay, type TenantOrEvery, clampLimit, isDeclined, isMissed, type HistoryEntry, type HistoryNearQuery, type HistoryPage, type HistoryQuery, type OperatorCdrOutcome, type OperatorCdrRecord, type OperatorCdrStats, type ConferenceDecision, type VisioPerson, type VisioRecord, type VisioStatus, type ConferenceRecord, type AlertRecord, type AlertQuery, type DidRecord, type RecordingRecord, type SiteRecord, type OutboundHand, type OutboundRecord, type OutboundRules, ALERT_DEDUP_MS, alertKey, type ProviderRecord, type IntegrationKind, type TenantIntegration, type StoredAlert, type PushSaveResult, type PushSubscriptionRecord, type ReplicaStore, type TicketIdentity, type TrunkRecord, type MappingChange, type UserMapping, type UserPresenceRecord, type VapidKeysRecord, type ClaimedDelivery, type ErasedCall, type ErasedCallsKept, type WebhookAttemptResult, type WebhookClaimCaps, type WebhookClaimTime, allocateClaims, type WebhookDeliveryQuery, type WebhookLease, type WebhookSendQuota, type WebhookDeliveryRecord, type WebhookQueueOptions, type WebhookStateChange, type WebhookStateEvent, type WebhookSubscriptionRecord, WEBHOOK_STATE_ROLE, type FencedLease, type NewTranscript, type TranscriptChange, type TranscriptLane, type TranscriptMatch, type TranscriptNotice, type TranscriptRecord, type CallFlowRecord } from './types.js'
 import type { WebhookEventType } from '@twake/telephony-types'
 import { randomBytes } from 'node:crypto'
+import { MEMBER } from '../member-events.js'
+import { workNumbersInUse } from '../work-numbers.js'
 import { EMPTY_OUTBOUND, outboundVersion, staleOutbound } from '../outbound.js'
 import { e164Of } from '../e164.js'
 import { claimsInUse, claimsOf, confirmedInUse, decided, inOrder, meets, stillDecided, type NumberDecisionRecord } from '../number-claims.js'
@@ -765,7 +767,13 @@ export class MemoryStore implements ReplicaStore {
 
   async confirmNumbersInUse(by: Pick<NumberDecisionRecord, 'decidedAt' | 'decidedBy'>) {
     if (this.numbersInUseConfirmed) return undefined
-    const claims = claimsInUse(this.trunks.map(t => ({ tenantId: t.tenantId, id: t.id, defaultNumber: t.config.defaultNumber, numbers: t.config.numbers })), [...this.dids.values()])
+    const dids = [...this.dids.values()]
+    const members = [...this.operatorState].flatMap(([k, v]) => {
+      const [tenantId = '', name = ''] = k.split('\u0000')
+      return name.startsWith(MEMBER) ? [{ tenantId, key: name, value: JSON.parse(v) as unknown }] : []
+    })
+    const work = workNumbersInUse({ trunks: this.trunks, dids, mappings: [...this.mappings.values()], members })
+    const claims = claimsInUse(this.trunks.map(t => ({ tenantId: t.tenantId, id: t.id, defaultNumber: t.config.defaultNumber, numbers: t.config.numbers })), [...dids, ...work])
     const { decisions, conflicts } = confirmedInUse(claims, this.numberDecisions, { ...by, decidedAt: new Date(by.decidedAt).toISOString() })
     this.numberDecisions = decisions
     this.numbersInUseConfirmed = true

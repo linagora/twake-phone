@@ -1,7 +1,7 @@
 import type { DidRange } from '@twake/telephony-types'
 import { e164Of } from './e164.js'
 import { MEMBER, type MemberRecord } from './member-events.js'
-import type { Store, TrunkRecord } from './store/types.js'
+import type { Store, TrunkRecord, UserMapping } from './store/types.js'
 import { E164, inDids, publicDid } from './trunks.js'
 
 export interface WorkNumber {
@@ -18,10 +18,21 @@ export interface WorkNumber {
 export const readWorkNumbers = async (store: Store, tenantId: string, set?: { trunks: readonly TrunkRecord[]; dids: readonly DidRange[] }): Promise<WorkNumber[]> => {
   const trunks = set?.trunks ?? (await store.listTrunks(tenantId))
   const dids = set?.dids ?? (await store.listDids(tenantId)).map(publicDid)
-  const [mappings, records] = await Promise.all([store.listMappings(tenantId), store.listOperatorState(tenantId, MEMBER)])
+  const [mappings, members] = await Promise.all([store.listMappings(tenantId), store.listOperatorState(tenantId, MEMBER)])
+  return workNumbersOf({ trunks, dids, mappings, members })
+}
+
+interface WorkNumberSources {
+  trunks: readonly Pick<TrunkRecord, 'id' | 'config'>[]
+  dids: readonly Pick<DidRange, 'trunkId' | 'first' | 'last' | 'target'>[]
+  mappings: readonly Pick<UserMapping, 'userId' | 'extension'>[]
+  members: readonly { key: string; value: unknown }[]
+}
+
+const workNumbersOf = ({ trunks, dids, mappings, members }: WorkNumberSources): WorkNumber[] => {
   const extensions = new Map(mappings.map(m => [m.userId, m.extension]))
   const holders = new Map<string, string[]>()
-  for (const { key, value } of records) {
+  for (const { key, value } of members) {
     const member = value as MemberRecord
     const number = member.workPhone && !member.disabled ? e164Of(member.workPhone) : ''
     // Checked as the provider does: it refuses the whole trunk of a number it cannot take.
@@ -37,6 +48,15 @@ export const readWorkNumbers = async (store: Store, tenantId: string, set?: { tr
     return trunkId ? [{ number, extension, trunkId }] : []
   })
 }
+
+type OfTenants<T> = { [K in keyof T]: T[K] extends readonly (infer Row)[] ? readonly (Row & { tenantId: string })[] : never }
+
+/** The work numbers of every tenant given, each as a direct number of its trunk: what `claimsInUse` counts as in use. */
+export const workNumbersInUse = ({ trunks, dids, mappings, members }: OfTenants<WorkNumberSources>) =>
+  [...new Set(trunks.map(t => t.tenantId))].flatMap(tenantId => {
+    const own = <T extends { tenantId: string }>(rows: readonly T[]) => rows.filter(r => r.tenantId === tenantId)
+    return workNumbersOf({ trunks: own(trunks), dids: own(dids), mappings: own(mappings), members: own(members) }).map(({ number, trunkId }) => ({ tenantId, trunkId, first: number, last: number }))
+  })
 
 /**
  * The direct numbers with the work numbers among them. A range that covers one is cut around it: a number in two ranges
