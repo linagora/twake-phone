@@ -1,4 +1,5 @@
-import { Alert, Avatar, List, ListItem, ListItemAvatar, ListItemButton, ListItemText, ToggleButton, ToggleButtonGroup, Typography, useAlert } from '@linagora/twake-mui'
+import { History } from '@linagora/twake-icons'
+import { Alert, Avatar, Empty, List, ListItem, ListItemAvatar, ListItemButton, ListItemText, ToggleButton, ToggleButtonGroup, Typography, useAlert } from '@linagora/twake-mui'
 import { useEffect, useState } from 'react'
 import { formatNumber, type HistoryItem } from '@twake/telephony-client'
 import { useGateway } from '../gateway.js'
@@ -116,9 +117,7 @@ export const Recents = () => {
         </ToggleButtonGroup>
       ) : null}
       {shown.length === 0 ? (
-        <Typography component="p" color="textSecondary">
-          {t(items.length ? 'recents.noMissed' : 'recents.empty')}
-        </Typography>
+        <Empty icon={History} iconLook="tile" text={t(items.length ? 'recents.noMissed' : 'recents.empty')} />
       ) : (
         byDay(shown, iso => dayLabel(iso, now, lang, t)).map((group, g) => (
           <section key={group.label} aria-labelledby={`recents-day-${g}`}>

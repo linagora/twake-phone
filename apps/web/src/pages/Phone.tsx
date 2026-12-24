@@ -1,6 +1,7 @@
 import { Grid, Typography } from '@linagora/twake-mui'
 import { useT } from '../i18n/useT.js'
 import { ContactsFrame } from '../components/ContactsFrame.js'
+import { FillGrid } from '../ds/AppFrame/AppFrame.js'
 import { Dialer } from './Dialer.js'
 import { Directory } from './Directory.js'
 
@@ -15,14 +16,14 @@ export const Phone = ({ contactsUrl }: { contactsUrl?: string }) => {
       <Typography variant="h4" component="h1" className="u-visuallyhidden">
         {t('phone.title')}
       </Typography>
-      <Grid container spacing={4}>
+      <FillGrid container spacing={4}>
         <Grid size={{ xs: 12, md: 7 }} component="section" aria-labelledby={contactsUrl ? 'contacts-title' : 'directory-title'}>
           {contactsUrl ? <ContactsFrame url={contactsUrl} /> : <Directory />}
         </Grid>
         <Grid size={{ xs: 12, md: 5 }} component="section" aria-labelledby="dialer-title">
           <Dialer />
         </Grid>
-      </Grid>
+      </FillGrid>
     </>
   )
 }
