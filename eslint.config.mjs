@@ -61,7 +61,7 @@ export default defineConfig(
     }
   },
   {
-    files: ['apps/web/src/**/*.{ts,tsx}', 'packages/phone-link/src/**/*.{ts,tsx}'],
+    files: ['apps/web/src/**/*.{ts,tsx}'],
     extends: [reactHooks.configs.flat.recommended],
     // A missing dependency is a stale value: an error, not a warning.
     rules: { 'react-hooks/exhaustive-deps': 'error' }

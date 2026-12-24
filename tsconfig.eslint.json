@@ -15,7 +15,6 @@
     "packages/*/src/**/*.spec.ts",
     "packages/*/src/**/*.spec.tsx",
     "packages/*/test/**/*.ts",
-    "packages/phone-link/src/modules.d.ts",
     "apps/gateway/src/**/*.spec.ts",
     "apps/gateway/test/**/*.ts",
     "docker/**/*.spec.ts",
