@@ -1,10 +1,11 @@
-import { Alert, Button, Card, CardContent, FormControl, FormLabel, Stack, TextField, Typography } from '@linagora/twake-mui'
+import { Alert, Button, FormControl, FormLabel, Stack, TextField, Typography } from '@linagora/twake-mui'
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
-import type { MyPresence } from '@twake/telephony-client'
 import { chosenStatus, DEFAULT_DELAY_SEC, DELAY_SEC, delayValid, formFromRules, fromLocalInput, refusalKey, rulesFromForm, statusOptions, timedStatus, toLocalInput, type ChosenStatus, type ForwardingForm } from '../callRules.js'
 import { formatNumber } from '../format.js'
+import { SettingsSection } from '../ds/SettingsSection/SettingsSection.js'
 import { useGateway } from '../gateway.js'
 import { useT } from '../i18n/useT.js'
+import { useMyPresence } from '../presence.js'
 
 type Note = { kind: 'ok' | 'error'; text: string } | null
 
@@ -36,35 +37,24 @@ const Hint = ({ id, children }: { id: string; children: ReactNode }) => (
  */
 export const PresenceSettings = () => {
   const { t, lang } = useT()
-  const { client } = useGateway()
-  const [status, setStatus] = useState<ChosenStatus>('available')
-  const [until, setUntil] = useState('')
-  const [message, setMessage] = useState('')
-  const [current, setCurrent] = useState<MyPresence | null>(null)
-  const [hidden, setHidden] = useState(false)
+  const { presence, reading, choose } = useMyPresence()
+  const choice = presence?.choice
+  const [status, setStatus] = useState<ChosenStatus>(chosenStatus(choice))
+  const [until, setUntil] = useState(toLocalInput(choice?.until))
+  const [message, setMessage] = useState(choice?.message ?? '')
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<Note>(null)
-  const show = (p: MyPresence) => {
-    setCurrent(p)
-    setStatus(chosenStatus(p.choice))
-    setUntil(toLocalInput(p.choice?.until))
-    setMessage(p.choice?.message ?? '')
+  // The status changed elsewhere (the top bar, another tab), or was just read: the form follows. A call, which changes
+  // the presence and not the choice, leaves what is being typed.
+  const version = presence ? (choice?.since ?? 'none') : undefined
+  const [shown, setShown] = useState(version)
+  if (version !== shown) {
+    setShown(version)
+    setStatus(chosenStatus(choice))
+    setUntil(toLocalInput(choice?.until))
+    setMessage(choice?.message ?? '')
   }
-  useEffect(() => {
-    let cancelled = false
-    client
-      .getPresence()
-      .then(p => !cancelled && show(p))
-      .catch(err => {
-        if (cancelled) return
-        if (absent(err)) setHidden(true)
-        else setNote({ kind: 'error', text: t('settings.presenceLoadError') })
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [client, t])
-  if (hidden) return null
+  if (reading === 'loading' || reading === 'absent') return null
   const timed = timedStatus(status)
   const save = async (e: FormEvent) => {
     e.preventDefault()
@@ -73,7 +63,7 @@ export const PresenceSettings = () => {
     try {
       const end = timed ? fromLocalInput(until) : undefined
       const text = timed ? message.trim() : ''
-      show(await client.setPresence(status, { ...(end ? { until: end } : {}), ...(text ? { message: text } : {}) }))
+      await choose(status, { ...(end ? { until: end } : {}), ...(text ? { message: text } : {}) })
       setNote({ kind: 'ok', text: t('settings.presenceSaved') })
     } catch (err) {
       setNote({ kind: 'error', text: t(refusalKey(err) ?? 'settings.presenceSaveError') })
@@ -81,7 +71,6 @@ export const PresenceSettings = () => {
       setBusy(false)
     }
   }
-  const choice = current?.choice
   const summary =
     choice && choice.status !== 'available'
       ? choice.until
@@ -101,7 +90,7 @@ export const PresenceSettings = () => {
         className="u-mb-1"
         slotProps={{ select: { native: true }, inputLabel: { shrink: true } }}
       >
-        {statusOptions(chosenStatus(current?.choice)).map(s => (
+        {statusOptions(chosenStatus(choice)).map(s => (
           <option key={s} value={s}>
             {t(`presence.${s}`)}
           </option>
@@ -143,22 +132,17 @@ export const PresenceSettings = () => {
     </form>
   )
   return (
-    <Card component="section" variant="outlined" aria-labelledby="availability" className="u-mb-1">
-      <CardContent>
-        <Typography variant="h5" component="h2" id="availability" gutterBottom>
-          {t('settings.availability')}
-        </Typography>
-        {current ? (
-          <>
-            <Typography component="p" data-testid="my-presence" className="u-mb-1">
-              {t('settings.presenceNow', { summary })}
-            </Typography>
-            {form}
-          </>
-        ) : null}
-        <Outcome note={note} />
-      </CardContent>
-    </Card>
+    <SettingsSection id="availability" title={t('settings.availability')}>
+      {presence ? (
+        <>
+          <Typography component="p" data-testid="my-presence" className="u-mb-1">
+            {t('settings.presenceNow', { summary })}
+          </Typography>
+          {form}
+        </>
+      ) : null}
+      <Outcome note={reading === 'failed' ? { kind: 'error', text: t('settings.presenceLoadError') } : note} />
+    </SettingsSection>
   )
 }
 
@@ -229,24 +213,17 @@ export const ForwardingSettings = () => {
       disabled={busy}
       fullWidth
       className="u-mb-1"
-      slotProps={{ htmlInput: { inputMode: 'tel', autoComplete: 'off', maxLength: 64, 'aria-describedby': 'forward-hint' } }}
+      slotProps={{ htmlInput: { inputMode: 'tel', autoComplete: 'off', maxLength: 64, 'aria-describedby': 'forwarding-hint' } }}
     />
   )
   return (
-    <Card component="section" variant="outlined" aria-labelledby="forwarding" className="u-mb-1">
-      <CardContent>
-      <Typography variant="h5" component="h2" id="forwarding" gutterBottom>
-        {t('settings.forwarding')}
-      </Typography>
-      <Typography id="forward-hint" variant="body2" color="textSecondary" component="p" className="u-mb-1">
-        {t('settings.forwardingHint')}
-      </Typography>
+    <SettingsSection id="forwarding" title={t('settings.forwarding')} hint={t('settings.forwardingHint')}>
       {loaded ? (
         <form onSubmit={e => void save(e)}>
           {field('always', 'settings.forwardAlways')}
           {field('busy', 'settings.forwardBusy')}
           <FormControl component="fieldset" className="u-mb-1 u-w-100">
-            <FormLabel component="legend">{t('settings.forwardNoAnswerGroup')}</FormLabel>
+            <FormLabel component="legend" className="u-mb-1">{t('settings.forwardNoAnswerGroup')}</FormLabel>
             {field('noAnswer', 'settings.forwardNoAnswer')}
             <TextField
               id="forward-delay"
@@ -268,8 +245,7 @@ export const ForwardingSettings = () => {
         </form>
       ) : null}
       <Outcome note={note} />
-      </CardContent>
-    </Card>
+    </SettingsSection>
   )
 }
 
@@ -293,19 +269,14 @@ export const EmergencySiteSettings = () => {
   }, [client])
   if (state === null || (state !== 'error' && !state.enabled)) return null
   return (
-    <Card component="section" variant="outlined" aria-labelledby="emergency" className="u-mb-1">
-      <CardContent>
-        <Typography variant="h5" component="h2" id="emergency" gutterBottom>
-          {t('settings.emergency.title')}
-        </Typography>
-        {state === 'error' ? (
-          <Alert severity="error" role="alert">
-            {t('settings.emergency.error')}
-          </Alert>
-        ) : (
-          <Typography component="p">{state.site ? t('settings.emergency.site', { ...state.site, number: formatNumber(state.site.number) }) : t('settings.emergency.none')}</Typography>
-        )}
-      </CardContent>
-    </Card>
+    <SettingsSection id="emergency" title={t('settings.emergency.title')}>
+      {state === 'error' ? (
+        <Alert severity="error" role="alert">
+          {t('settings.emergency.error')}
+        </Alert>
+      ) : (
+        <Typography component="p">{state.site ? t('settings.emergency.site', { ...state.site, number: formatNumber(state.site.number) }) : t('settings.emergency.none')}</Typography>
+      )}
+    </SettingsSection>
   )
 }

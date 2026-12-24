@@ -1,9 +1,10 @@
 import { RING_TEST_MS } from '@twake/softphone'
-import { Alert, Button, Card, CardContent, Stack, TextField, Typography } from '@linagora/twake-mui'
+import { Alert, Avatar, Button, getInitials, nameToColor, Stack, TextField, Typography } from '@linagora/twake-mui'
 import { useEffect, useState } from 'react'
 import { useAuth } from '../auth/AuthProvider.js'
 import { displayNameFor } from '../auth/oidc.js'
 import type { AppConfig } from '../config.js'
+import { SettingsSection } from '../ds/SettingsSection/SettingsSection.js'
 import { useGateway } from '../gateway.js'
 import { LANGS, type Lang } from '../i18n/index.js'
 import { useT } from '../i18n/useT.js'
@@ -107,18 +108,14 @@ const AudioSettings = () => {
     )
   }
   return (
-    <Card component="section" variant="outlined" aria-labelledby="audio" className="u-mb-1">
-      <CardContent>
-      <Typography variant="h5" component="h2" id="audio" gutterBottom>
-        {t('settings.audio')}
-      </Typography>
+    <SettingsSection id="audio" title={t('settings.audio')}>
       {!devices.labelled ? (
-        <Typography component="p" className="u-mb-1">
-          {t('settings.allowMicrophoneHint')}{' '}
+        <Stack spacing={1} className="u-flex-items-start u-mb-1-half">
+          <Typography component="p">{t('settings.allowMicrophoneHint')}</Typography>
           <Button variant="outlined" onClick={() => void allow()}>
             {t('settings.allowMicrophone')}
           </Button>
-        </Typography>
+        </Stack>
       ) : null}
       {select('microphone', 'microphoneId', devices.inputs, 'microphone')}
       {canChooseOutput ? (
@@ -146,8 +143,7 @@ const AudioSettings = () => {
           {error}
         </Alert>
       ) : null}
-      </CardContent>
-    </Card>
+    </SettingsSection>
   )
 }
 
@@ -156,71 +152,65 @@ export const Settings = ({ config }: { config: AppConfig }) => {
   const { state } = useAuth()
   const { me, meError } = useGateway()
   const user = state.status === 'signed-in' ? state.user : null
+  const name = displayNameFor(me, user)
   return (
     <>
       <Typography variant="h4" component="h1" gutterBottom>
         {t('settings.title')}
       </Typography>
-      <Card component="section" variant="outlined" aria-labelledby="account" className="u-mb-1">
-        <CardContent>
-          <Typography variant="h5" component="h2" id="account" gutterBottom>
-            {t('settings.account')}
-          </Typography>
-          <Typography component="p">
-            <strong>{displayNameFor(me, user)}</strong>
-            <br />
-            {user?.email}
-            <br />
-            {me ? (me.extension ? t('auth.extension', { extension: me.extension }) : t('auth.noExtension')) : null}
-          </Typography>
-          {meError ? (
-            <Alert severity="error" role="alert" className="u-mt-1">
-              {meError}
-            </Alert>
-          ) : null}
-        </CardContent>
-      </Card>
+      <SettingsSection id="account" title={t('settings.account')}>
+        <Stack direction="row" spacing={2} className="u-flex-items-center">
+          <Avatar color={nameToColor(name)} aria-hidden="true">
+            {getInitials(name, user?.email ?? '')}
+          </Avatar>
+          <div className="u-ellipsis">
+            <Typography component="p" noWrap>
+              <strong>{name}</strong>
+            </Typography>
+            <Typography variant="body2" color="textSecondary" component="p" noWrap>
+              {[user?.email, me ? (me.extension ? t('auth.extension', { extension: me.extension }) : t('auth.noExtension')) : null].filter(Boolean).join(' · ')}
+            </Typography>
+          </div>
+        </Stack>
+        {meError ? (
+          <Alert severity="error" role="alert" className="u-mt-1">
+            {meError}
+          </Alert>
+        ) : null}
+      </SettingsSection>
       {me ? (
         <>
           <PresenceSettings />
           <ForwardingSettings />
-          <EmergencySiteSettings />
-          <NotificationSettings userId={me.id} />
         </>
       ) : null}
-      <Card component="section" variant="outlined" aria-labelledby="language" className="u-mb-1">
-        <CardContent>
-          <Typography variant="h5" component="h2" id="language" gutterBottom>
-            {t('settings.language')}
-          </Typography>
-          <TextField
-            select
-            id="lang"
-            label={t('settings.languageLabel')}
-            value={lang}
-            onChange={e => setLang(e.target.value as Lang)}
-            fullWidth
-            slotProps={{ select: { native: true }, inputLabel: { shrink: true } }}
-          >
-            {LANGS.map(l => (
-              <option key={l} value={l}>
-                {l === 'fr' ? 'Français' : 'English'}
-              </option>
-            ))}
-          </TextField>
-        </CardContent>
-      </Card>
       <AudioSettings />
-      <Card component="section" variant="outlined" aria-labelledby="gateway" className="u-mb-1">
-        <CardContent>
-          <Typography variant="h5" component="h2" id="gateway" gutterBottom>
-            {t('settings.gateway')}
-          </Typography>
-          <Typography component="p">
-            <code>{config.gatewayUrl}</code>
-          </Typography>
-        </CardContent>
-      </Card>
+      {me ? (
+        <>
+          <NotificationSettings userId={me.id} />
+          <EmergencySiteSettings />
+        </>
+      ) : null}
+      <SettingsSection id="language" title={t('settings.language')}>
+        <TextField
+          select
+          id="lang"
+          label={t('settings.languageLabel')}
+          value={lang}
+          onChange={e => setLang(e.target.value as Lang)}
+          fullWidth
+          slotProps={{ select: { native: true }, inputLabel: { shrink: true } }}
+        >
+          {LANGS.map(l => (
+            <option key={l} value={l}>
+              {l === 'fr' ? 'Français' : 'English'}
+            </option>
+          ))}
+        </TextField>
+      </SettingsSection>
+      <Typography variant="caption" color="textSecondary" component="p" className="u-mt-1">
+        {t('settings.gateway')} <code>{config.gatewayUrl}</code>
+      </Typography>
     </>
   )
 }

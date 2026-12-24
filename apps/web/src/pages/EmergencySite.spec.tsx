@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { TwakeMuiThemeProvider } from '@linagora/twake-mui'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -23,9 +24,11 @@ describe('the emergency site in the settings (step 6c)', () => {
     root = createRoot(host)
     await act(async () =>
       root.render(
-        <I18nProvider>
-          <EmergencySiteSettings />
-        </I18nProvider>
+        <TwakeMuiThemeProvider>
+          <I18nProvider>
+            <EmergencySiteSettings />
+          </I18nProvider>
+        </TwakeMuiThemeProvider>
       )
     )
     await flush()

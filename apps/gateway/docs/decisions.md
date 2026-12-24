@@ -164,3 +164,29 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Quentin Valmori, 2026-12-24, for the check of the role and for the start refused without `OPENSIPS_DB_URL` with two roles. The members of a role, the saved providers, and `OPENSIPS_DB_URL` required with one role too: default choice made while implementing, not yet confirmed by Khaled Ferjani.
 - Why: row level security does not hold such a role, and nothing else says so. The role of `DATABASE_URL` has no right on the SIP server's tables: the old default would fail when the Gateway writes there, not when it starts.
 - Scope: `apps/gateway` (`main.ts`, `providers.ts`, `store/pg.ts`), `docker/pilot`. An install with `OPENSIPS_WS_URL` alone sets `OPENSIPS_DB_URL` before its update. With one role, a provider saved with `env:DATABASE_URL` still works. The role is read at the start only: a right given later is seen at the next start.
+
+## 2026-12-24, [Architecture] The picture of a colleague is an address on their Twake Workplace
+
+- Decision: the Gateway keeps the `email` and `workspaceUrl` of the `b2b.member.*` events, and gives with a colleague's name their email and the address of their picture, `https://<workspaceUrl>/public/avatar?fallback=404`. It neither fetches nor keeps the picture. `POST /people/lookup` gives the colleague who has a number.
+- Decided by: default choice made while implementing, not yet confirmed by Khaled Ferjani.
+- Why: these events already feed the names, and the Workplace is where the person sets their picture. The 404 lets the app show the initials.
+- Scope: `apps/gateway` (`member-events.ts`, `member-names.ts`, `app.ts`). A member already known gets both at their next event: an install that has members needs the platform to publish them again.
+## 2026-12-24, [Architecture] The Gateway signs the credentials of the platform's TURN relay
+
+- Decision: with `TURN_URLS` and `TURN_SECRET`, the answer of `GET /me/media-session` carries the relay with a credential for the person, signed with the secret the relay shares (coturn's `use-auth-secret`), and `iceServersTtlSec`. The two settings are read at each start and apply to every organisation. `TURN_TTL_SEC` is an hour by default, from 300 to 86400.
+- Decided by: the brief of the calls POC on dev (main session, 2026-12-24, asked by Khaled Ferjani) for credentials that end, signed by the Gateway. The settings in the environment for all organisations and the hour: default choice made while implementing, not yet confirmed by Khaled Ferjani.
+- Why: one relay serves every organisation (ADR 0036), so its secret is the platform's and not a field of a stored provider. A credential that ends is of no use to someone who copies it later.
+- Scope: `apps/gateway` (`providers.ts`, `main.ts`), `packages/provider-opensips`, `packages/softphone`, `packages/telephony-types`, `docs/CONFIGURATION.md`. The `iceServers` of a stored provider are still given, before the relay. A call under way keeps its relay after its credential ended: measured with coturn 4.7, a credential of 45 s and a call of 12 minutes.
+## 2026-12-24, [Architecture] No row level security
+
+- Decision: the Gateway does not use the row level security of PostgreSQL. The store's code keeps the organisations apart: in a method that works for one organisation, each statement names it, or uses a key unique in the deployment that the method has just read under it. `isolation.spec.ts` calls each of these methods for one organisation, with and without another one beside it, and expects the same result, the same rows, and the rows of the other one as they were. A method that reaches a table with a `tenant_id` and has no call there fails `store.spec.ts`. This differs from ADR 067 of twake-adr, which asks for row level security.
+- Decided by: Crash-- (CTO), 2026-12-24
+- Why: row level security ties the Gateway to PostgreSQL.
+- Scope: `apps/gateway` (`store/`). The methods that find a row by a key unique in the deployment name no organisation: a route that uses one compares the organisation of the row with the person's. Open question for Crash--: whether `app.org_id` in each transaction and the second database role stay, since both were made for row level security.
+
+## 2026-12-24, [Architecture] The Gateway searches Common Contacts for the person signed in
+
+- Decision: `POST /people/search` asks the search of Common Contacts with the email of the person's token and a shared secret, and gives 20 contacts at most. A contact with the email of a colleague comes with their extension and picture. It is off without `CONTACTS_SEARCH_URL` and `CONTACTS_SEARCH_SECRET`, and needs `AUTH_MODE=oidc`. It completes the decision that people are searched in Twake Contacts.
+- Decided by: default choice made while implementing, not yet confirmed by Khaled Ferjani.
+- Why: the secret opens the contacts of anyone, so it stays on the server, and the email it searches with must not be the person's to choose. The other modes do not promise that.
+- Scope: `apps/gateway` (`contact-search.ts`, `app.ts`, `main.ts`). Common Contacts gives no phone number: a contact who is not a colleague cannot be called from the search.

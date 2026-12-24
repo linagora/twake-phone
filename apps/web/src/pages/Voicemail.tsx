@@ -1,11 +1,13 @@
 import { Sound, Trash } from '@linagora/twake-icons'
-import { Alert, Avatar, Button, Empty, IconButton, List, ListItem, ListItemAvatar, Slider, Stack, SvgIcon, Tooltip, Typography, getInitials } from '@linagora/twake-mui'
+import { Alert, Button, Empty, IconButton, List, ListItem, Slider, Stack, SvgIcon, Tooltip, Typography } from '@linagora/twake-mui'
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { formatNumber, type Voicemail } from '@twake/telephony-client'
 import type { TelephonyEvent } from '@twake/telephony-types'
 import { CallAction, CopyAction } from '../components/RowActions.js'
 import { Appear } from '../ds/Appear/Appear.js'
+import { PersonAvatar } from '../components/PersonAvatar.js'
 import { HoverActions } from '../ds/HoverActions/HoverActions.js'
+import { RowAvatar } from '../ds/RowAvatar/RowAvatar.js'
 import { useGateway } from '../gateway.js'
 import { useT } from '../i18n/useT.js'
 import { Reloader } from '../reload.js'
@@ -341,9 +343,9 @@ export const VoicemailPage = () => {
               const sounding = playing?.id === v.id && !paused
               return (
                 <ListItem key={v.id} divider alignItems="flex-start" className="u-flex-wrap" data-testid="voicemail" data-id={v.id} data-unread={v.unread ? '1' : '0'}>
-                  <ListItemAvatar>
-                    <Avatar aria-hidden="true">{v.fromName ? getInitials(v.fromName, '') : undefined}</Avatar>
-                  </ListItemAvatar>
+                  <RowAvatar>
+                    <PersonAvatar {...(v.fromName ? { name: v.fromName } : {})} {...(v.fromEmail ? { email: v.fromEmail } : {})} {...(v.fromAvatarUrl ? { avatarUrl: v.fromAvatarUrl } : {})} />
+                  </RowAvatar>
                   <div className="u-flex-grow-1">
                     <Stack direction="row" spacing={1} className="u-flex-items-center">
                       <IconButton

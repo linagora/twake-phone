@@ -1,5 +1,6 @@
 import type { CallFlowRoute, CallParties, CallWithOperator, MediaProvider, ProviderFactory, RoomCallGrant, RoomCallGrantToken, RoutedEvent, TelephonyProvider, VoicemailBox, VoicemailBoxesWrite } from '@twake/telephony-provider-sdk'
 import type { Call, Capabilities, DidRange, Endpoint, EmergencySite, ForwardingRules, MediaSession, OriginateRequest, OutboundAssignment, OutboundPolicy, OutboundProfile, Presence, ProviderStatus, RingGroup, Trunk, TrunkStatus, User } from '@twake/telephony-types'
+import { createHmac } from 'node:crypto'
 import type { CallGroups } from './call-groups.js'
 import type { CallRules } from './call-rules.js'
 import type { PushTargets } from './push-targets.js'
@@ -72,6 +73,23 @@ export interface IceServer {
   credential?: string
 }
 
+/** A TURN relay that takes credentials signed with a secret it shares with the Gateway (coturn's `use-auth-secret`). */
+export interface TurnRelay {
+  urls: string[]
+  secret: string
+  /** How long a credential opens a new allocation, in seconds. */
+  ttlSec: number
+}
+
+/**
+ * The credential such a relay takes from `name` until `expiresAt` (seconds since 1970): the user name carries its own
+ * end, and the password is its HMAC-SHA1 with the shared secret, in base64.
+ */
+export const turnCredential = (secret: string, name: string, expiresAt: number): { username: string; credential: string } => {
+  const username = `${expiresAt}:${name}`
+  return { username, credential: createHmac('sha1', secret).update(username).digest('base64') }
+}
+
 /**
  * Whether an event of OpenSIPS is the tenant's (ADR 0036): its `tenant_id` when it has one (our events, acc's CDRs), else
  * the domain of its `aor` (the registrations) or the tenant after the `@` of its `user` (fraud_detection's, named
@@ -98,6 +116,8 @@ export interface OpensipsConfig {
    */
   tenantId?: string
   iceServers?: IceServer[]
+  /** A relay added to `iceServers` in each session, with a credential of its own for the person. */
+  turn?: TurnRelay
   /** The per-user SIP secret, generated and kept by the Gateway, provisioned in `subscriber`. */
   sipSecretFor(extension: string): Promise<string>
   /** Releases what `sipSecretFor` holds (the provisioner's connection pool) when the Gateway stops. */
@@ -728,13 +748,15 @@ export class OpensipsProvider implements TelephonyProvider, MediaProvider {
   async getSession(user: User, endpoint: Endpoint): Promise<MediaSession> {
     if (endpoint.type !== 'browser') return { type: 'external' }
     if (!user.extension) throw Object.assign(new Error('No extension is assigned to this user'), { statusCode: 404 })
+    const turn = this.config.turn
     return {
       type: 'sip-webrtc',
       websocketUrl: this.config.websocketUrl,
       domain: this.config.domain,
       username: user.extension,
       credential: await this.config.sipSecretFor(user.extension),
-      iceServers: this.config.iceServers ?? []
+      iceServers: [...(this.config.iceServers ?? []), ...(turn ? [{ urls: turn.urls, ...turnCredential(turn.secret, user.extension, Math.floor(Date.now() / 1000) + turn.ttlSec) }] : [])],
+      ...(turn ? { iceServersTtlSec: turn.ttlSec } : {})
     }
   }
 

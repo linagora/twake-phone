@@ -25,7 +25,8 @@ import { EventBus, PgEventBus } from './events.js'
 import { historyEntryFor } from './history.js'
 import { ENDED_TTL_SEC, MISSED_TTL_SEC, type PushMessage, type WebPush } from './push.js'
 import type { MemberAccounts } from './member-events.js'
-import { MemberNames } from './member-names.js'
+import { MemberNames, type Colleague } from './member-names.js'
+import type { ContactSearch } from './contact-search.js'
 import type { Metrics } from './metrics.js'
 import type { ProviderRegistry } from './registry.js'
 import { securityHeadersFor, type SecurityOptions } from './security.js'
@@ -230,6 +231,8 @@ export interface BuildOptions {
   pushPurgeGraceMs?: number
   /** Keeps the user ↔ extension mappings from the platform's member events. */
   memberAccounts?: MemberAccounts
+  /** The person's contacts (Common Contacts). Absent: /people/search answers 501. */
+  contactSearch?: ContactSearch
   /** Who administers the platform. Default: from ADMIN_ROLE and ADMIN_USERS. */
   admin?: AdminPolicy
   /** Refuses the addresses a trunk may not have (checkPublicAddresses, several organisations). Absent: all are taken. */
@@ -525,11 +528,11 @@ export const parseGroup = async (number: string, body: unknown, isExtension: (ex
   return { number, name, members }
 }
 
-const publicEntry = (e: HistoryEntry, remoteName: string | undefined) => ({
+const publicEntry = (e: HistoryEntry, remote: Colleague | undefined) => ({
   id: e.callId,
   direction: e.direction,
   remoteNumber: e.remoteNumber,
-  ...(remoteName ? { remoteName } : {}),
+  ...(remote ? { remoteName: remote.name, ...(remote.email ? { remoteEmail: remote.email } : {}), ...(remote.avatarUrl ? { remoteAvatarUrl: remote.avatarUrl } : {}) } : {}),
   startedAt: e.startedAt,
   ...(e.endedAt ? { endedAt: e.endedAt } : {}),
   durationSec: e.durationSec,
@@ -731,15 +734,16 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
   }
   const memberNames = new MemberNames(store)
   /** Never rejects: what the names go with is shown without them. */
-  const namesOf = (tenantId: string, numbers: Iterable<string | undefined>): Promise<Map<string, string>> =>
-    within(memberNames.of(tenantId, numbers), Math.min(NAMES_MS, historyWriteMs), 'names').catch((err: unknown) => {
+  const orNobody = <K, V>(tenantId: string, read: Promise<Map<K, V>>): Promise<Map<K, V>> =>
+    within(read, Math.min(NAMES_MS, historyWriteMs), 'names').catch((err: unknown) => {
       app.log.warn({ err, tenantId }, 'names of the members not read')
-      return new Map<string, string>()
+      return new Map<K, V>()
     })
+  const namesOf = (tenantId: string, numbers: Iterable<string | undefined>) => orNobody(tenantId, memberNames.of(tenantId, numbers))
   /** The name the call gave is the caller's to choose: the platform's replaces it for a colleague. */
-  const named = (names: Map<string, string>, v: Voicemail): Voicemail => {
-    const name = v.from && names.get(v.from)
-    return name ? { ...v, fromName: name } : v
+  const named = (names: Map<string, Colleague>, v: Voicemail): Voicemail => {
+    const from = v.from && names.get(v.from)
+    return from ? { ...v, fromName: from.name, ...(from.email ? { fromEmail: from.email } : {}), ...(from.avatarUrl ? { fromAvatarUrl: from.avatarUrl } : {}) } : v
   }
   // Pump provider events to the Twake users they concern, and keep the history of finished calls. A presence is
   // everyone's business in the tenant; a call is its two parties' only. One event that
@@ -1576,7 +1580,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
   type Shown = Omit<Extract<PushMessage, { type: 'call' }>, 'type' | 'until'>
   const woken = new Map<string, { shown: Shown; sent: boolean; over: boolean; chain: Promise<void> }>()
   const wokenKey = (tenantId: string, userId: string, callId: string) => `${tenantId}\u0000${userId}\u0000${callId}`
-  const nameOf = async (tenantId: string, number: string) => (await namesOf(tenantId, [number])).get(number)?.slice(0, 64)
+  const nameOf = async (tenantId: string, number: string) => (await namesOf(tenantId, [number])).get(number)?.name.slice(0, 64)
   const wake = (tenantId: string, userId: string, { call, waitSec, group }: Extract<TelephonyEvent, { type: 'call.wake' }>['payload']) => {
     if (!push) return
     const k = wokenKey(tenantId, userId, call.id)
@@ -1880,9 +1884,43 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       v1.get('/me', async req => {
         const identity = await auth.authenticate(req)
         const user = await resolve(identity)
-        return { ...user, features: { admin: isAdmin(identity, admin), ...(options.supervision?.(user.tenantId) && isSupervisor(identity, supervisorPolicy, isAdmin(identity, admin)) ? { supervision: true } : {}) } }
+        return { ...user, features: { admin: isAdmin(identity, admin), ...(options.supervision?.(user.tenantId) && isSupervisor(identity, supervisorPolicy, isAdmin(identity, admin)) ? { supervision: true } : {}), ...(options.contactSearch && identity.email ? { peopleSearch: true } : {}) } }
       })
+
+      // POST, though it only reads: a number in the address would stay in the access logs.
+      const peopleLookups = new RateLimiter(60, 60_000, Date.now, store, 'people-lookup')
+      v1.post<{ Body: { number?: unknown } | null }>('/people/lookup', async req => {
+        const { tenantId, userId } = await auth.authenticate(req)
+        const number = req.body?.number
+        if (typeof number !== 'string' || number.length > 64) throw Object.assign(new Error('number: an extension or a phone number'), { statusCode: 400, code: 'PEOPLE_NUMBER' })
+        if (!(await peopleLookups.allow(ownerKey(tenantId, userId)))) throw Object.assign(new Error('Too many numbers, slow down'), { statusCode: 429, code: 'PEOPLE_RATE' })
+        const person = (await namesOf(tenantId, [number])).get(number)
+        return person ? { person } : {}
+      })
+
       v1.get('/me/endpoints', async req => (await whoIs(req), [BROWSER_ENDPOINT]))
+
+      // POST, though it only reads: a name in the address would stay in the access logs.
+      const peopleSearches = new RateLimiter(60, 60_000, Date.now, store, 'people-search')
+      v1.post<{ Body: { q?: unknown } | null }>('/people/search', async (req, reply) => {
+        const { tenantId, userId, email } = await auth.authenticate(req)
+        if (!options.contactSearch || !email) return reply.code(501).send({ statusCode: 501, error: 'Not Implemented', message: 'No search of contacts on this platform' })
+        const q = typeof req.body?.q === 'string' ? req.body.q.trim() : ''
+        if (q.length < 2 || q.length > 100) throw Object.assign(new Error('q: 2 to 100 characters'), { statusCode: 400, code: 'PEOPLE_QUERY' })
+        if (!(await peopleSearches.allow(ownerKey(tenantId, userId)))) throw Object.assign(new Error('Too many searches, slow down'), { statusCode: 429, code: 'PEOPLE_RATE' })
+        const [contacts, members] = await Promise.all([
+          options.contactSearch(email, q).catch((err: unknown) => {
+            req.log.warn({ err }, 'contacts not searched')
+            throw Object.assign(new Error('The contacts do not answer, try again later'), { statusCode: 503, code: 'PEOPLE_UNAVAILABLE' })
+          }),
+          orNobody(tenantId, memberNames.byEmail(tenantId))
+        ])
+        const items = contacts.map(({ name, emails }) => {
+          const member = emails.map(e => members.get(e)).find(m => m)
+          return { ...(name ? { name } : {}), ...(emails[0] ? { email: emails[0] } : {}), ...member }
+        })
+        return { items }
+      })
 
       // Media plane: how a browser endpoint reaches the infrastructure. Control stays on the REST API.
       v1.get('/me/media-session', async req => {

@@ -1,13 +1,16 @@
 import { History } from '@linagora/twake-icons'
-import { Alert, Avatar, Empty, List, ListItem, ListItemAvatar, ListItemButton, ListItemText, ToggleButton, ToggleButtonGroup, Typography, useAlert } from '@linagora/twake-mui'
+import { Alert, Empty, List, ListItem, ListItemButton, ListItemText, ToggleButton, ToggleButtonGroup, Typography, useAlert } from '@linagora/twake-mui'
 import { useEffect, useState } from 'react'
 import { formatNumber, type HistoryItem } from '@twake/telephony-client'
 import { useGateway } from '../gateway.js'
 import type { Key } from '../i18n/index.js'
 import { useT } from '../i18n/useT.js'
 import { Reloader } from '../reload.js'
+import { PersonAvatar } from '../components/PersonAvatar.js'
 import { CallAction, CopyAction } from '../components/RowActions.js'
-import { HoverActions } from '../ds/HoverActions/HoverActions.js'
+import { CallMadeIcon, CallMissedIcon, CallReceivedIcon } from '../ds/CallIcons/CallIcons.js'
+import { TwoActions } from '../ds/HoverActions/HoverActions.js'
+import { RowAvatar } from '../ds/RowAvatar/RowAvatar.js'
 import { useCallNumber } from '../useCallNumber.js'
 
 /** How long the history waits for the event stream before it is read without it. */
@@ -29,6 +32,8 @@ const recentLabel = (it: HistoryItem, t: (key: Key) => string) =>
         : it.direction === 'inbound'
           ? t('recents.inbound')
           : t('recents.outbound')
+
+const directionIcon = (it: HistoryItem) => (it.missed ? CallMissedIcon : it.direction === 'inbound' ? CallReceivedIcon : CallMadeIcon)
 
 /** The day a call belongs to, as a list of calls on a phone says it: today, yesterday, then the date. */
 export const dayLabel = (iso: string, now: Date, lang: string, t: (key: Key) => string) => {
@@ -127,21 +132,24 @@ export const Recents = () => {
                 const mine = it.conference && it.remoteNumber === me?.extension
                 const hidden = it.remoteNumber === 'anonymous'
                 const number = mine ? t('recents.conferenceMine') : hidden ? t('call.hiddenNumber') : formatNumber(it.remoteNumber)
-                const who = it.remoteName && !mine && !hidden ? `${it.remoteName} (${number})` : number
+                const person = mine || hidden ? {} : { ...(it.remoteName ? { name: it.remoteName } : {}), ...(it.remoteEmail ? { email: it.remoteEmail } : {}), ...(it.remoteAvatarUrl ? { avatarUrl: it.remoteAvatarUrl } : {}) }
+                const who = person.name ? `${person.name} (${number})` : number
                 const label = recentLabel(it, t)
+                const Direction = directionIcon(it)
                 // Step 10b: a call the operator recorded, reconciled with ours, or that reached only it (the platform out);
                 // forwarded there to the fallback number (second review 10b, n°4): missed here, taken there perhaps.
                 const extras = [it.sources?.includes('opensips') === false ? t('recents.operatorOnly') : it.sources && it.sources.length > 1 ? t('recents.reconciled') : null, it.forwardedToFallback ? t('recents.forwardedToFallback') : null].filter(Boolean)
                 const callable = !mine && can(it.remoteNumber)
                 const content = (
                   <>
-                    <ListItemAvatar>
-                      <Avatar aria-hidden="true" />
-                    </ListItemAvatar>
+                    <RowAvatar>
+                      <PersonAvatar {...person} />
+                    </RowAvatar>
                     <ListItemText
                       primary={<strong data-testid="recent-number">{who}</strong>}
                       secondary={
                         <>
+                          <Direction aria-hidden="true" color={it.missed ? 'error' : 'action'} className="u-mr-half" style={{ fontSize: 16, verticalAlign: 'text-bottom' }} />
                           <Typography data-testid="recent-label" variant="body2" component="span" color={it.missed ? 'error' : 'textSecondary'} className={it.missed ? 'u-fw-bold' : undefined}>
                             {label}
                           </Typography>
@@ -150,7 +158,7 @@ export const Recents = () => {
                         </>
                       }
                     />
-                    <Typography variant="body2" color="textSecondary" component="time" dateTime={it.startedAt} className="u-ml-1">
+                    <Typography variant="body2" color="textSecondary" component="time" noWrap dateTime={it.startedAt} className="u-ml-1 u-flex-shrink-0">
                       {hour.format(new Date(it.startedAt))}
                     </Typography>
                   </>
@@ -169,7 +177,7 @@ export const Recents = () => {
                     ) : (
                       content
                     )}
-                    {actions.length ? <HoverActions>{actions}</HoverActions> : null}
+                    <TwoActions>{actions}</TwoActions>
                   </ListItem>
                 )
               })}

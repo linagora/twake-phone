@@ -1,5 +1,5 @@
-import { Exchange, Grid as GridIcon, PersonAdd, Telephone } from '@linagora/twake-icons'
-import { Alert, Avatar, Button, Card, CardContent, Fab, Grid, List, ListItem, Stack, SvgIcon, TextField, Typography, getInitials, type FabProps } from '@linagora/twake-mui'
+import { Exchange, PersonAdd, Telephone } from '@linagora/twake-icons'
+import { Alert, Button, Card, CardContent, List, ListItem, Stack, SvgIcon, TextField, Typography, type ButtonBaseProps } from '@linagora/twake-mui'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref, type SyntheticEvent } from 'react'
 import type { SoftCall } from '@twake/softphone'
 import { formatNumber, toDialTarget, type CallVisio } from '@twake/telephony-client'
@@ -8,9 +8,14 @@ import { useGateway } from '../gateway.js'
 import type { Key } from '../i18n/index.js'
 import { useT } from '../i18n/useT.js'
 import { usePhone } from '../softphone.js'
+import { useColleague } from '../useColleague.js'
 import { describeCallError, describeConferenceError } from './callErrors.js'
+import { PersonAvatar } from './PersonAvatar.js'
 import { CallEndIcon, MicIcon, MicOffIcon, PauseIcon } from '../ds/MediaIcons/MediaIcons.js'
 import { Appear } from '../ds/Appear/Appear.js'
+import { CallButton, CallControls, DialpadIcon, RowBreak, type CallButtonTone } from '../ds/CallButton/CallButton.js'
+import { CallSection, CallWindow } from '../ds/CallWindow/CallWindow.js'
+import { Key as KeypadKey, SmallKeypad } from '../ds/Keypad/Keypad.js'
 
 const TONES = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '0', '#']
 
@@ -45,7 +50,7 @@ const REFUSAL_KEY: Record<NonNullable<SoftCall['endRefusal']>, Key> = {
 }
 
 /** The name the SIP server gave the far end, if any. */
-const nameOf = (call: SoftCall) => (call.remoteName?.toLowerCase() === 'anonymous' ? undefined : call.remoteName)
+const nameOf = (call: SoftCall) => (call.remoteName?.toLowerCase() === 'anonymous' ? undefined : call.remoteName || undefined)
 
 /** The far end, by name and number; a caller from the public network who hides their number (step 6) said so. */
 const who = (call: SoftCall, t: (key: Key) => string) => {
@@ -68,7 +73,7 @@ const reasonKey = (call: SoftCall): Key => {
   return REASON_KEY[call.endReason ?? 'hangup']
 }
 
-const Badge = ({ children, ...props }: { children: ReactNode; id?: string; role?: string; 'data-testid'?: string }) => (
+const Badge = ({ children, ...props }: { children: ReactNode; id?: string; role?: string; 'aria-hidden'?: 'true'; 'data-testid'?: string }) => (
   <Typography component="p" variant="body2" color="textSecondary" {...props}>
     {children}
   </Typography>
@@ -80,26 +85,53 @@ const Actions = ({ children }: { children: ReactNode }) => (
   </Stack>
 )
 
-/** The far end's initials, or a phone when only a number is known. */
-const CallAvatar = ({ call }: { call: SoftCall }) => {
+/**
+ * Who the call is with, as a call screen shows it: the picture, the name, then what goes on. `CallSection` is named by
+ * the whole sentence (`title`), which a screen reader hears instead. `compact` is one line, beside another call.
+ */
+const Party = ({ call, title, live, compact, children }: { call: SoftCall; title: string; live?: boolean; compact?: boolean; children: ReactNode }) => {
+  const { t } = useT()
+  const number = call.remoteNumber === 'anonymous' ? t('call.hiddenNumber') : formatNumber(call.remoteNumber)
   const name = nameOf(call)
   return (
-    <Avatar size="xl" aria-hidden="true">
-      {name ? getInitials(name, '') : <SvgIcon component={Telephone} inheritViewBox />}
-    </Avatar>
+    <Stack direction={compact ? 'row' : 'column'} spacing={compact ? 1.5 : 1} className={`u-flex-items-center u-mb-1-half ${compact ? '' : 'u-ta-center'}`}>
+      <CallAvatar call={call} size={compact ? 'm' : 96} />
+      <Typography id={`call-${call.id}`} component="p" className="u-visuallyhidden" {...(live ? { role: 'status' } : {})}>
+        {title}
+      </Typography>
+      <div aria-hidden="true" className={compact ? 'u-flex-grow-1' : undefined}>
+        <Typography variant={compact ? 'subtitle1' : 'h4'} component="p">
+          {name ?? number}
+        </Typography>
+        {name ? (
+          <Typography variant="body2" component="p" color="textSecondary">
+            {number}
+          </Typography>
+        ) : null}
+      </div>
+      {children}
+    </Stack>
   )
+}
+
+/** The far end's picture. Nobody is looked for when they hide their name or their number. */
+const CallAvatar = ({ call, size }: { call: SoftCall; size: 'm' | 96 }) => {
+  const name = nameOf(call)
+  const hidden = [call.remoteName, call.remoteNumber].some(said => said?.toLowerCase() === 'anonymous')
+  const colleague = useColleague(hidden ? undefined : call.remoteNumber)
+  return <PersonAvatar {...colleague} {...(name ? { name } : {})} size={size} />
 }
 
 /**
  * A round button with its word under it, as on a phone's call screen. The word is the button's name (aria-label); a
  * toggle says its state with aria-pressed and is filled while on.
  */
-const RoundAction = ({ label, icon, pressed, color, buttonRef, ...props }: Omit<FabProps, 'children' | 'color' | 'ref'> & { label: string; icon: ReactNode; pressed?: boolean; color?: FabProps['color']; buttonRef?: Ref<HTMLButtonElement> }) => (
+const RoundAction = ({ label, icon, pressed, tone, buttonRef, ...props }: Omit<ButtonBaseProps, 'children' | 'ref'> & { label: string; icon: ReactNode; pressed?: boolean; tone?: CallButtonTone; buttonRef?: Ref<HTMLButtonElement> }) => (
   <Stack spacing={0.5} className="u-flex-items-center">
-    <Fab type="button" ref={buttonRef} color={color ?? (pressed ? 'primary' : 'default')} aria-label={label} {...(pressed === undefined ? {} : { 'aria-pressed': pressed })} {...props}>
+    <CallButton type="button" ref={buttonRef} {...(tone ? { tone } : {})} aria-label={label} {...(pressed === undefined ? {} : { 'aria-pressed': pressed })} {...props}>
       {icon}
-    </Fab>
-    <Typography variant="caption" aria-hidden="true">
+    </CallButton>
+    <Typography variant="caption" aria-hidden="true" className="u-ta-center">
       {label}
     </Typography>
   </Stack>
@@ -120,7 +152,7 @@ const Timer = ({ since }: { since: Date }) => {
   )
 }
 
-const Incoming = ({ call }: { call: SoftCall }) => {
+const Incoming = ({ call, compact }: { call: SoftCall; compact: boolean }) => {
   const { t } = useT()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -141,25 +173,20 @@ const Incoming = ({ call }: { call: SoftCall }) => {
   // A live region, not a dialog (roast of #40): nothing traps the focus, the person keeps typing where they were, and
   // the call in progress keeps its controls while a second one rings.
   return (
-    <Card component="section" variant="outlined" className="u-mb-1" aria-labelledby={`call-${call.id}`} aria-live="assertive" data-testid="incoming-call">
-      <CardContent>
-        <Stack spacing={2} className="u-flex-items-center u-ta-center u-pv-1">
-          <CallAvatar call={call} />
-          <Typography id={`call-${call.id}`} variant="h6" component="h2">
-            {t('call.incoming', { who: who(call, t) })}
-          </Typography>
-          <Stack direction="row" spacing={8} className="u-flex-justify-center">
-            <RoundAction label={t('call.reject')} icon={<CallEndIcon />} color="error" onClick={act(() => call.reject())} disabled={busy} />
-            <RoundAction label={t('call.answer')} icon={<SvgIcon component={Telephone} inheritViewBox />} color="success" onClick={act(() => call.answer())} disabled={busy} />
-          </Stack>
-          {error ? (
-            <Alert severity="error" role="alert">
-              {error}
-            </Alert>
-          ) : null}
-        </Stack>
-      </CardContent>
-    </Card>
+    <CallSection aria-labelledby={`call-${call.id}`} aria-live="assertive" data-testid="incoming-call">
+      <Party call={call} title={t('call.incoming', { who: who(call, t) })} compact={compact}>
+        <Badge aria-hidden="true">{t('call.stateIncoming')}</Badge>
+      </Party>
+      <Stack direction="row" spacing={8} className="u-flex-justify-center">
+        <RoundAction label={t('call.reject')} icon={<CallEndIcon />} tone="hangup" onClick={act(() => call.reject())} disabled={busy} />
+        <RoundAction label={t('call.answer')} icon={<SvgIcon component={Telephone} inheritViewBox />} tone="answer" onClick={act(() => call.answer())} disabled={busy} />
+      </Stack>
+      {error ? (
+        <Alert severity="error" role="alert" className="u-mt-1">
+          {error}
+        </Alert>
+      ) : null}
+    </CallSection>
   )
 }
 
@@ -517,8 +544,7 @@ const ConferenceCall = ({ call, tones, onError, onNotice }: { call: SoftCall; to
     if (meetingId) await client.endCallConference(meetingId)
   })
   return (
-    <Card component="section" variant="outlined" className="u-mb-1" aria-labelledby={`call-${call.id}`} data-testid="conference">
-      <CardContent>
+    <CallSection aria-labelledby={`call-${call.id}`} data-testid="conference">
       <Typography id={`call-${call.id}`} ref={title} component="p" tabIndex={-1} className="u-fw-bold u-mb-1" data-testid="call-title">
         {mine ? t('conference.title') : t('conference.titleWith', { who: who(call, t) })}
       </Typography>
@@ -619,8 +645,7 @@ const ConferenceCall = ({ call, tones, onError, onNotice }: { call: SoftCall; to
         </Confirm>
       ) : null}
       {adding && mine && meetingId ? <AddParticipantForm id={`add-${call.id}`} making={false} run={n => phone.inviteToConference(meetingId, n)} onClose={closeAdd} onError={onError} /> : null}
-      </CardContent>
-    </Card>
+    </CallSection>
   )
 }
 
@@ -670,7 +695,7 @@ const TransferForm = ({ call, onClose, onError }: { call: SoftCall; onClose: () 
  * hand `original` over to the person it is with, or to drop it and go back. Errors go to the panel, under every
  * call: the one that ends (a consultation hung up) does not take the explanation with it.
  */
-const Active = ({ call, tones, original, hasOther, onError }: { call: SoftCall; tones: string; original?: SoftCall; hasOther: boolean; onError: (message: string | null) => void }) => {
+const Active = ({ call, tones, original, hasOther, compact, onError }: { call: SoftCall; tones: string; original?: SoftCall; hasOther: boolean; compact: boolean; onError: (message: string | null) => void }) => {
   const { t } = useT()
   const phone = usePhone()
   const [keypad, setKeypad] = useState(false)
@@ -719,19 +744,18 @@ const Active = ({ call, tones, original, hasOther, onError }: { call: SoftCall; 
   // takes over (Replaces); hanging it up first would make the transfer fail.
   const busy = call.renegotiating || call.transferring || call.conferencing || (original?.transferring ?? false)
   return (
-    <Card component="section" variant="outlined" className="u-mb-1" aria-labelledby={`call-${call.id}`} data-testid={original ? 'consultation' : undefined}>
-      <CardContent>
-      <Stack spacing={1} className="u-flex-items-center u-ta-center u-mb-1">
-        <CallAvatar call={call} />
-        <Typography id={`call-${call.id}`} variant="h6" component="p" role="status">
-          {title}
-        </Typography>
+    <CallSection aria-labelledby={`call-${call.id}`} data-testid={original ? 'consultation' : undefined}>
+      <Party call={call} title={title} live compact={compact || keypad}>
+        {!connected ? <Badge aria-hidden="true">{t('call.stateDialing')}</Badge> : null}
+        {call.state === 'held' ? <Badge aria-hidden="true">{t('call.stateHeld')}</Badge> : null}
+        {call.voicemail ? <Badge aria-hidden="true">{t('nav.voicemail')}</Badge> : null}
+        {call.transferring ? <Badge aria-hidden="true">{t('call.transferring')}</Badge> : null}
         {connected && call.connectedAt ? <Timer since={call.connectedAt} /> : null}
         {original ? <Badge>{t('call.consulting', { who: who(original, t) })}</Badge> : null}
         {call.remoteHold ? <Badge>{t('call.remoteHold')}</Badge> : null}
         {original?.transferring ? <Badge>{t('call.transferring')}</Badge> : null}
         {tones ? <Badge>{t('call.tonesReceived', { tones })}</Badge> : null}
-      </Stack>
+      </Party>
       {original ? (
         <Stack direction="row" spacing={1} useFlexGap className="u-flex-wrap u-flex-justify-center u-mb-1">
           {originalReady && connected ? (
@@ -745,20 +769,39 @@ const Active = ({ call, tones, original, hasOther, onError }: { call: SoftCall; 
           </Button>
         </Stack>
       ) : null}
-      {connected ? (
-        <Stack direction="row" spacing={4} useFlexGap className="u-flex-wrap u-flex-justify-center u-mb-1">
-          <RoundAction label={call.muted ? t('call.unmute') : t('call.mute')} icon={call.muted ? <MicOffIcon /> : <MicIcon />} pressed={call.muted} onClick={guard(() => call.setMuted(!call.muted))} />
-          <RoundAction label={t('call.keypad')} icon={<SvgIcon component={GridIcon} inheritViewBox />} pressed={keypad} aria-controls={`dtmf-${call.id}`} onClick={() => setKeypad(k => !k)} />
-          {/* With two calls, hold and resume belong to the consultation (automatic): no switching between the two. */}
-          {!room ? <RoundAction label={call.state === 'held' ? t('call.resume') : t('call.hold')} icon={<PauseIcon />} pressed={call.state === 'held'} disabled={busy || hasOther} onClick={guard(() => (call.state === 'held' ? call.resume() : call.hold()))} /> : null}
-          {!hasOther && !room ? <RoundAction buttonRef={transferButton} label={t('call.transfer')} icon={<SvgIcon component={Exchange} inheritViewBox />} pressed={transfer} aria-controls={`transfer-form-${call.id}`} disabled={busy} onClick={() => (transfer ? closeTransfer() : setTransfer(true))} /> : null}
-          {canAdd ? <RoundAction buttonRef={addButton} label={t('call.addParticipant')} icon={<SvgIcon component={PersonAdd} inheritViewBox />} pressed={adding} aria-controls={`add-${call.id}`} disabled={busy} onClick={() => (adding ? closeAdd() : setAdding(true))} /> : null}
-        </Stack>
+      {keypad && connected ? (
+        <Appear>
+        <div id={`dtmf-${call.id}`}>
+          <SmallKeypad className="u-mb-1" role="group" aria-label={t('call.keypad')}>
+            {TONES.map(k => (
+              <KeypadKey key={k} type="button" onClick={guard(() => {
+                call.sendDtmf(k)
+                setSent(s => s + k)
+              })} aria-label={t('call.sendTone', { tone: k })}>
+                {k}
+              </KeypadKey>
+            ))}
+          </SmallKeypad>
+          {sent ? <Badge>{t('call.tonesSent', { tones: sent })}</Badge> : null}
+        </div>
+        </Appear>
       ) : null}
-      {/* Hanging up during a transfer of this call is allowed: the far end goes on to its new call without us. */}
-      <Stack className="u-flex-items-center u-mb-1">
-        <RoundAction label={t('call.hangup')} icon={<CallEndIcon />} color="error" disabled={original?.transferring ?? false} onClick={guard(() => call.hangup())} />
-      </Stack>
+      {/* As on a phone, the keys take the place of the controls: hanging up stays in sight. */}
+      <CallControls className="u-mb-1">
+        {connected ? (
+          <>
+            {!keypad ? <RoundAction label={call.muted ? t('call.unmute') : t('call.mute')} icon={call.muted ? <MicOffIcon /> : <MicIcon />} pressed={call.muted} onClick={guard(() => call.setMuted(!call.muted))} /> : null}
+            <RoundAction label={t('call.keypad')} icon={<DialpadIcon />} pressed={keypad} aria-controls={`dtmf-${call.id}`} onClick={() => setKeypad(k => !k)} />
+            {/* With two calls, hold and resume belong to the consultation (automatic): no switching between the two. */}
+            {!keypad && !room ? <RoundAction label={call.state === 'held' ? t('call.resume') : t('call.hold')} icon={<PauseIcon />} pressed={call.state === 'held'} disabled={busy || hasOther} onClick={guard(() => (call.state === 'held' ? call.resume() : call.hold()))} /> : null}
+            {!keypad && !hasOther && !room ? <RoundAction buttonRef={transferButton} label={t('call.transfer')} icon={<SvgIcon component={Exchange} inheritViewBox />} pressed={transfer} aria-controls={`transfer-form-${call.id}`} disabled={busy} onClick={() => (transfer ? closeTransfer() : setTransfer(true))} /> : null}
+            {!keypad && canAdd ? <RoundAction buttonRef={addButton} label={t('call.addParticipant')} icon={<SvgIcon component={PersonAdd} inheritViewBox />} pressed={adding} aria-controls={`add-${call.id}`} disabled={busy} onClick={() => (adding ? closeAdd() : setAdding(true))} /> : null}
+          </>
+        ) : null}
+        {!keypad ? <RowBreak /> : null}
+        {/* Hanging up during a transfer of this call is allowed: the far end goes on to its new call without us. */}
+        <RoundAction label={t('call.hangup')} icon={<CallEndIcon />} tone="hangup" disabled={original?.transferring ?? false} onClick={guard(() => call.hangup())} />
+      </CallControls>
       {transfer && connected && !hasOther && !room ? (
         <Appear>
           <div>
@@ -773,32 +816,12 @@ const Active = ({ call, tones, original, hasOther, onError }: { call: SoftCall; 
           </div>
         </Appear>
       ) : null}
-      {keypad && connected ? (
-        <Appear>
-        <div id={`dtmf-${call.id}`}>
-          <Grid container spacing={1} className="u-mb-1" role="group" aria-label={t('call.keypad')}>
-            {TONES.map(k => (
-              <Grid key={k} size={4}>
-              <Button type="button" variant="outlined" fullWidth onClick={guard(() => {
-                call.sendDtmf(k)
-                setSent(s => s + k)
-              })} aria-label={t('call.sendTone', { tone: k })}>
-                {k}
-              </Button>
-              </Grid>
-            ))}
-          </Grid>
-          {sent ? <Badge>{t('call.tonesSent', { tones: sent })}</Badge> : null}
-        </div>
-        </Appear>
-      ) : null}
-      </CardContent>
-    </Card>
+    </CallSection>
   )
 }
 
 /**
- * Every call of the page, above the routed content: a ringing banner, the controls of the calls in progress, how
+ * Every call of the page, in a window over it: a ringing call, the controls of the calls in progress, how
  * the last call ended (even when another goes on: a consultation that failed says so), and the last error.
  */
 /** How long a call takes to fade in (the theme's entering duration). */
@@ -818,12 +841,14 @@ export const CallPanel = () => {
   const ringing = (c: SoftCall) => c.direction === 'inbound' && c.state === 'ringing' && !c.replacedCallId && !c.conferenceOf
   // The call that becomes a conference goes quiet, then ends: the conference shows in its place.
   const moved = new Set(calls.flatMap(c => (c.conferenceOf ? [c.conferenceOf] : c.room === 'conference' && c.replacedCallId ? [c.replacedCallId] : [])))
-  const shown = calls.filter(c => !moved.has(c.id))
+  // A ringing call asks for an answer: above the others.
+  const shown = calls.filter(c => !moved.has(c.id)).sort((a, b) => Number(ringing(b)) - Number(ringing(a)))
   const ours = shown.filter(c => !ringing(c))
   return (
-    <div data-testid="calls">
+    <CallWindow quiet={!shown.length} title={t('call.window')} labels={{ move: t('call.windowMove'), expand: t('call.windowExpand'), reduce: t('call.windowReduce') }}>
+      <div data-testid="calls">
       {shown.map(call => {
-        if (ringing(call)) return <Incoming key={call.id} call={call} />
+        if (ringing(call)) return <Incoming key={call.id} call={call} compact={shown.length > 1} />
         // A call shown fades in rather than pushing the page down at once (it goes at once: hanging up is immediate).
         if (call.room === 'conference')
           return (
@@ -837,7 +862,7 @@ export const CallPanel = () => {
         return (
           <Appear key={call.id} ms={ENTER_MS}>
             <div>
-              <Active call={call} tones={tones[call.id] ?? ''} hasOther={ours.length > 1} onError={setError} {...(original ? { original } : {})} />
+              <Active call={call} tones={tones[call.id] ?? ''} hasOther={ours.length > 1} compact={shown.length > 1} onError={setError} {...(original ? { original } : {})} />
             </div>
           </Appear>
         )
@@ -845,7 +870,7 @@ export const CallPanel = () => {
       <div role="status" data-testid="call-status">
         {lastEnded ? (
           <Appear>
-            <Typography component="p" className="u-mb-1">
+            <Typography component="p" className="u-p-1 u-ta-center">
               {t(reasonKey(lastEnded), { who: who(lastEnded, t), message: lastEnded.endMessage ?? '' })}
             </Typography>
           </Appear>
@@ -861,6 +886,7 @@ export const CallPanel = () => {
           {error}
         </Alert>
       ) : null}
-    </div>
+      </div>
+    </CallWindow>
   )
 }

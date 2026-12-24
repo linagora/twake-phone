@@ -2,7 +2,7 @@ import pg from 'pg'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { SubscriberProvisioner } from '@twake/provider-opensips'
 import { parseKey } from './crypto.js'
-import { refuseOwnDatabase, storedOpensipsFactory } from './providers.js'
+import { refuseOwnDatabase, storedOpensipsFactory, turnFromEnv } from './providers.js'
 import { ProviderRegistry } from './registry.js'
 import { MemoryStore } from './store/memory.js'
 
@@ -18,6 +18,24 @@ describe('refuseOwnDatabase', () => {
 
   it('accepts a saved provider with an address of its own, and one of another type', () => {
     expect(() => refuseOwnDatabase([saved('acme', 'env:OPENSIPS_DB_URL'), { tenantId: 'beta', type: 'asterisk', config: null }])).not.toThrow()
+  })
+})
+
+describe('turnFromEnv', () => {
+  const secret = 's'.repeat(32)
+
+  it('is nothing without its two settings, and an hour of credential by default with them', () => {
+    expect(turnFromEnv({})).toBeUndefined()
+    expect(turnFromEnv({ TURN_URLS: 'turns:turn.test:443?transport=tcp, turn:turn.test:3478', TURN_SECRET: secret })).toEqual({ urls: ['turns:turn.test:443?transport=tcp', 'turn:turn.test:3478'], secret, ttlSec: 3600 })
+    expect(turnFromEnv({ TURN_URLS: 'turns:turn.test', TURN_SECRET: secret, TURN_TTL_SEC: '600' })?.ttlSec).toBe(600)
+  })
+
+  it('refuses one setting without the other, a short secret, another kind of URL and a life out of bounds', () => {
+    expect(() => turnFromEnv({ TURN_URLS: 'turns:turn.test' })).toThrow(/go together/)
+    expect(() => turnFromEnv({ TURN_SECRET: secret })).toThrow(/go together/)
+    expect(() => turnFromEnv({ TURN_URLS: 'turns:turn.test', TURN_SECRET: 'short' })).toThrow(/32 characters/)
+    expect(() => turnFromEnv({ TURN_URLS: 'stun:stun.test', TURN_SECRET: secret })).toThrow(/TURN_URLS/)
+    for (const ttl of ['299', '86401', '12.5', 'soon']) expect(() => turnFromEnv({ TURN_URLS: 'turns:turn.test', TURN_SECRET: secret, TURN_TTL_SEC: ttl })).toThrow(/TURN_TTL_SEC/)
   })
 })
 
