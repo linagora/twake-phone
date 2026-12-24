@@ -260,3 +260,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Khaled Ferjani.
 - Why: the check and the write must see the same rows, and a role limited to one organisation cannot read another's confirmation. The lock is one for the whole table because decisions are rare.
 - Scope: `apps/gateway` (`store/`, migration 032). The table has no row security, as the others: each statement names its organisation, and the two methods across organisations are listed in `SYSTEM_METHODS`. It replaces nothing in the entry above.
+
+## 2026-12-24, [Architecture] The version of the common settings says which language is the last
+
+- Decision: the language kept is the one of the highest `version` of a person's common settings. The timestamp is not read. A message without a version counts as the oldest, and a language kept before this has no version, so the next message replaces it. The member is found by an index on the email of the member records. This replaces the order by time of "The Gateway keeps the language of a member from the common settings of the platform".
+- Decided by: Crash-- (CTO), 2026-12-24, in review, for the version and the index.
+- Why: the common settings raise the version at each change, and ask their consumers to compare it. When they send everyone's settings again, each message carries the time it is sent, so settings read before a change could undo it. The person is found by email, not by `nickname`: the message has no `uuid`, and a username is not unique across organisations.
+- Scope: `apps/gateway` (`user-language.ts`, `store/`, `migrations/031_member_email.sql`).

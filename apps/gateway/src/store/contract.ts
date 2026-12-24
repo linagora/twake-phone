@@ -522,6 +522,13 @@ export const storeContract = (name: string, make: () => Promise<Store>, replica:
       await new Promise(r => setTimeout(r, 30))
       expect(await s.takeOperatorQuota('A', 'sync', 20, 2)).toBe(true)
       expect((await s.listOperatorState('A', 'line:')).map(x => x.key)).toEqual(['line:0033972000001'])
+      // By the email of the value, whatever its case, in one tenant.
+      await s.putOperatorState('A', 'member:2', { email: 'Alice@example.org' })
+      await s.putOperatorState('A', 'member:1', { email: 'alice@example.org', extension: '101' })
+      await s.putOperatorState('A', 'member:3', { username: 'alice@example.org' })
+      await s.putOperatorState('B', 'member:4', { email: 'alice@example.org' })
+      expect(await s.operatorStateWithEmail('A', 'ALICE@example.org')).toEqual(['member:1', 'member:2'])
+      expect(await s.operatorStateWithEmail('A', 'alice@example')).toEqual([])
       await s.close()
     })
 

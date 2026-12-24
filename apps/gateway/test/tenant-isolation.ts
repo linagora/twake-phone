@@ -27,6 +27,7 @@ export const rowsOf = (tenantId: string, key: Key) => {
   })
   const cdr = { id: `cdr-${key}`, line: 'line', direction: 'inbound' as const, calling: remote, called: did, startedAt: AT, durationSec: 60 }
   return {
+    email: `person-${key}@example.org`,
     key, tenantId, uid, uuid, mark, user, gone, call, remote, did, history, cdr,
     goneNumber: `+3319900020${n}`,
     extension: `10${n}`,
@@ -74,6 +75,7 @@ export const seed = async (s: SharedStore, tenantId: string) => {
     await s.addOperatorCdrs(tenantId, 'ovh', [r.cdr, { ...r.cdr, id: `forward-${key}`, forwarded: true }, { ...r.cdr, id: `settled-${key}` }])
     await s.settleOperatorCdrs(tenantId, 'ovh', [{ id: `settled-${key}`, outcome: 'matched', callId: `settled-${key}` }])
     await s.putOperatorState(tenantId, `cursor:${key}`, r.mark)
+    await s.putOperatorState(tenantId, `member:${key}`, { email: r.email })
     await s.takeOperatorQuota(tenantId, key, HOUR, 9)
     await s.addTranscript(r.transcript, LEASE, 9)
     await s.addTranscript({ ...r.transcript, messageId: `done-${key}` }, LEASE, 9)
@@ -153,6 +155,7 @@ export const FOR_ONE: Calls = {
   operatorCdrStats: ({ s }) => s.operatorCdrStats(A, 'ovh', BEFORE),
   getOperatorState: ({ s, of }) => s.getOperatorState(A, `cursor:${of.key}`),
   listOperatorState: ({ s }) => s.listOperatorState(A, 'cursor:'),
+  operatorStateWithEmail: ({ s, of }) => s.operatorStateWithEmail(A, of.email),
   putOperatorState: ({ s, of }) => s.putOperatorState(A, `cursor:${of.key}`, 'new'),
   deleteOperatorState: ({ s, of }) => s.deleteOperatorState(A, `cursor:${of.key}`),
   takeOperatorQuota: ({ s, of }) => s.takeOperatorQuota(A, of.key, HOUR, 2),

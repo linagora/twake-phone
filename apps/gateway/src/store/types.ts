@@ -842,6 +842,8 @@ export interface Store {
    */
   getOperatorState(tenantId: string, key: string): Promise<unknown>
   listOperatorState(tenantId: string, prefix: string): Promise<{ key: string; value: unknown }[]>
+  /** The keys whose value has this `email`, whatever its case. */
+  operatorStateWithEmail(tenantId: string, email: string): Promise<string[]>
   putOperatorState(tenantId: string, key: string, value: unknown): Promise<void>
   /** Removes a key; only while its value is still `ifValue` when given (third review 10b, n°1). Whether it was removed. */
   deleteOperatorState(tenantId: string, key: string, ifValue?: unknown): Promise<boolean>

@@ -136,10 +136,12 @@ describe('CallPanel, a transfer', () => {
     searchPeople.mockReturnValue(new Promise(resolve => (answer = resolve)))
     await open()
     await type('paul')
-    phone = { ...phone, calls: [] }
+    // As the softphone does: the call that ended stays, for what the window says of it.
+    phone = { ...phone, calls: [], lastEnded: { id: 'call', direction: 'outbound', state: 'ended', remoteNumber: '201', endReason: 'hangup' } }
     await render()
     await act(async () => answer([PAUL]))
-    expect(host.querySelector('form')).toBeNull()
+    expect([host.querySelector('form'), found()]).toEqual([null, null])
+    expect(host.querySelector('[data-testid="call-status"]')?.textContent).toContain('call.ended')
     expect(transfer).not.toHaveBeenCalled()
   })
 

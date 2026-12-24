@@ -388,6 +388,12 @@ export class MemoryStore implements ReplicaStore {
       .sort((a, b) => (a.key < b.key ? -1 : 1))
   }
 
+  async operatorStateWithEmail(tenantId: string, email: string) {
+    return (await this.listOperatorState(tenantId, ''))
+      .filter(({ value }) => (value as { email?: string } | null)?.email?.toLowerCase() === email.toLowerCase())
+      .map(({ key }) => key)
+  }
+
   async putOperatorState(tenantId: string, k: string, value: unknown) {
     this.operatorState.set(key(tenantId, k), JSON.stringify(value))
   }
