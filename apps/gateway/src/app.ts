@@ -26,6 +26,7 @@ import { historyEntryFor } from './history.js'
 import { ENDED_TTL_SEC, MISSED_TTL_SEC, type PushMessage, type WebPush } from './push.js'
 import type { MemberAccounts } from './member-events.js'
 import { MemberNames, type Colleague } from './member-names.js'
+import type { ContactSearch } from './contact-search.js'
 import type { Metrics } from './metrics.js'
 import type { ProviderRegistry } from './registry.js'
 import { securityHeadersFor, type SecurityOptions } from './security.js'
@@ -230,6 +231,8 @@ export interface BuildOptions {
   pushPurgeGraceMs?: number
   /** Keeps the user ↔ extension mappings from the platform's member events. */
   memberAccounts?: MemberAccounts
+  /** The person's contacts (Common Contacts). Absent: /people/search answers 501. */
+  contactSearch?: ContactSearch
   /** Who administers the platform. Default: from ADMIN_ROLE and ADMIN_USERS. */
   admin?: AdminPolicy
   /** Refuses the addresses a trunk may not have (checkPublicAddresses, several organisations). Absent: all are taken. */
@@ -1881,7 +1884,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       v1.get('/me', async req => {
         const identity = await auth.authenticate(req)
         const user = await resolve(identity)
-        return { ...user, features: { admin: isAdmin(identity, admin), ...(options.supervision?.(user.tenantId) && isSupervisor(identity, supervisorPolicy, isAdmin(identity, admin)) ? { supervision: true } : {}) } }
+        return { ...user, features: { admin: isAdmin(identity, admin), ...(options.supervision?.(user.tenantId) && isSupervisor(identity, supervisorPolicy, isAdmin(identity, admin)) ? { supervision: true } : {}), ...(options.contactSearch && identity.email ? { peopleSearch: true } : {}) } }
       })
 
       // POST, though it only reads: a number in the address would stay in the access logs.
@@ -1896,6 +1899,21 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       })
 
       v1.get('/me/endpoints', async req => (await whoIs(req), [BROWSER_ENDPOINT]))
+
+      // POST, though it only reads: a name in the address would stay in the access logs.
+      const peopleSearches = new RateLimiter(60, 60_000, Date.now, store, 'people-search')
+      v1.post<{ Body: { q?: unknown } | null }>('/people/search', async (req, reply) => {
+        const { tenantId, userId, email } = await auth.authenticate(req)
+        if (!options.contactSearch || !email) return reply.code(501).send({ statusCode: 501, error: 'Not Implemented', message: 'No search of contacts on this platform' })
+        const q = typeof req.body?.q === 'string' ? req.body.q.trim() : ''
+        if (q.length < 2 || q.length > 100) throw Object.assign(new Error('q: 2 to 100 characters'), { statusCode: 400, code: 'PEOPLE_QUERY' })
+        if (!(await peopleSearches.allow(ownerKey(tenantId, userId)))) throw Object.assign(new Error('Too many searches, slow down'), { statusCode: 429, code: 'PEOPLE_RATE' })
+        const contacts = await options.contactSearch(email, q).catch((err: unknown) => {
+          req.log.warn({ err }, 'contacts not searched')
+          throw Object.assign(new Error('The contacts do not answer, try again later'), { statusCode: 503, code: 'PEOPLE_UNAVAILABLE' })
+        })
+        return { items: contacts.map(({ name, emails }) => ({ ...(name ? { name } : {}), ...(emails[0] ? { email: emails[0] } : {}) })) }
+      })
 
       // Media plane: how a browser endpoint reaches the infrastructure. Control stays on the REST API.
       v1.get('/me/media-session', async req => {
