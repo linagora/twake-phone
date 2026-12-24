@@ -18,6 +18,7 @@
   "dialer.unavailable": "Calling is not available on this platform yet.",
   "dialer.placing": "Calling {number}…",
   "dialer.failed": "The call could not be placed: {reason}",
+  "dialer.microphone": "Waiting for the microphone: allow it in the browser, or close the app that uses it.",
   "dialer.placed": "Call to {number} placed on your phone.",
   "dialer.capabilitiesFailed": "The telephony gateway could not be reached: {reason}",
   "recents.title": "Recents",

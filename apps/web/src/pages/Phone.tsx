@@ -17,13 +17,13 @@ export const Phone = ({ contactsUrl }: { contactsUrl?: string }) => {
         {t('phone.title')}
       </Typography>
       <FillGrid container spacing={2} direction={{ xs: 'row', md: 'row-reverse' }}>
-        <Grid size={{ xs: 12, md: 4 }} component="section" aria-labelledby="dialer-title">
+        <Grid size={{ xs: 12, md: 4, xl: 3 }} component="section" aria-labelledby="dialer-title">
           <Panel>
             <Dialer />
           </Panel>
         </Grid>
         {contactsUrl ? (
-          <Grid size={{ xs: 12, md: 8 }} component="section" aria-labelledby="contacts-title">
+          <Grid size={{ xs: 12, md: 8, xl: 9 }} component="section" aria-labelledby="contacts-title">
             <Panel>
               <ContactsFrame url={contactsUrl} />
             </Panel>

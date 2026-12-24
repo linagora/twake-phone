@@ -18,6 +18,7 @@
   "dialer.unavailable": "L'appel n'est pas encore disponible sur cette plateforme.",
   "dialer.placing": "Appel de {number}…",
   "dialer.failed": "L'appel n'a pas pu être passé : {reason}",
+  "dialer.microphone": "Le microphone ne répond pas encore : autorisez-le dans le navigateur, ou fermez l'application qui l'utilise.",
   "dialer.placed": "Appel vers {number} lancé sur votre téléphone.",
   "dialer.capabilitiesFailed": "La passerelle de téléphonie n'a pas répondu : {reason}",
   "recents.title": "Récents",

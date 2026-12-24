@@ -115,7 +115,7 @@ export const Layout = () => {
         </Sidebar>
         <FrameMain>
           <FrameContent role={undefined} id="main" tabIndex={-1}>
-            <PageContainer maxWidth={home ? 'lg' : LISTS.includes(pathname) ? false : 'md'} className="u-ml-0 u-pv-1-half">
+            <PageContainer maxWidth={home || LISTS.includes(pathname) ? false : 'md'} className="u-ml-0 u-pv-1-half">
               <Outlet />
             </PageContainer>
           </FrameContent>
