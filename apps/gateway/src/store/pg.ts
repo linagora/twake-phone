@@ -237,6 +237,9 @@ const historyLock = (tenantId: string, userId: string) => `call_history|${tenant
 /** The window of matchCdrs (RECONCILE_EARLY_MS, RECONCILE_LATE_MS), in SQL: an erased entry would take a record in it. */
 const NEAR_WINDOW = "c.started_at >= h.started_at - interval '60 seconds' AND c.started_at <= coalesce(h.ended_at, h.started_at) + interval '60 seconds'"
 
+/** Local to the transaction, so that a pooled connection never carries the tenant on. */
+const settingTenant = (tenantId: string) => `SELECT set_config('app.org_id', ${pg.escapeLiteral(tenantId)}, true)`
+
 /** A deadlock's victim (40P01) or a serialization failure (40001): rolled back whole, safe to run again. */
 const retryable = (err: unknown) => {
   const code = (err as { code?: unknown } | null)?.code
@@ -262,6 +265,8 @@ export class PgStore implements ReplicaStore {
     for (const pool of [this.pool, this.leasePool]) pool.on('connect', client => void client.query("SET DateStyle = 'ISO, MDY'").catch(() => undefined))
     // Postgres closing an idle connection (restart, failover, kill) is emitted on the pool: without a listener it ends the process. The pool drops that client and connects again on the next query.
     for (const pool of [this.pool, this.leasePool]) pool.on('error', err => this.log.warn({ err }, 'postgres closed an idle connection, the pool reconnects on the next query'))
+    // The same for a connection in use, which the pool does not listen to. Nothing to log: its queries reject.
+    for (const pool of [this.pool, this.leasePool]) pool.on('connect', client => void client.on('error', () => undefined))
   }
 
   /**
@@ -317,7 +322,8 @@ export class PgStore implements ReplicaStore {
   }
 
   async upsertProvider(r: ProviderRecord) {
-    await this.pool.query(
+    await this.queryAs(
+      r.tenantId,
       `INSERT INTO provider_configs (tenant_id, site, type, config) VALUES ($1, $2, $3, $4)
        ON CONFLICT (tenant_id, site) DO UPDATE SET type = EXCLUDED.type, config = EXCLUDED.config`,
       [r.tenantId, r.site ?? 'default', r.type, JSON.stringify(r.config)]
@@ -325,7 +331,7 @@ export class PgStore implements ReplicaStore {
   }
 
   async getTenantIntegration(tenantId: string, kind: IntegrationKind) {
-    const { rows } = await this.pool.query<IntegrationRow>('SELECT tenant_id, kind, type, config, secrets_enc FROM tenant_integrations WHERE tenant_id = $1 AND kind = $2', [tenantId, kind])
+    const { rows } = await this.queryAs<IntegrationRow>(tenantId, 'SELECT tenant_id, kind, type, config, secrets_enc FROM tenant_integrations WHERE tenant_id = $1 AND kind = $2', [tenantId, kind])
     return rows[0] && integration(rows[0])
   }
 
@@ -335,7 +341,8 @@ export class PgStore implements ReplicaStore {
   }
 
   async upsertTenantIntegration(r: TenantIntegration) {
-    await this.pool.query(
+    await this.queryAs(
+      r.tenantId,
       `INSERT INTO tenant_integrations (tenant_id, kind, type, config, secrets_enc) VALUES ($1, $2, $3, $4, $5)
        ON CONFLICT (tenant_id, kind) DO UPDATE SET type = EXCLUDED.type, config = EXCLUDED.config, secrets_enc = EXCLUDED.secrets_enc`,
       [r.tenantId, r.kind, r.type, JSON.stringify(r.config), r.secretsEnc]
@@ -343,7 +350,7 @@ export class PgStore implements ReplicaStore {
   }
 
   async deleteTenantIntegration(tenantId: string, kind: IntegrationKind) {
-    const res = await this.pool.query('DELETE FROM tenant_integrations WHERE tenant_id = $1 AND kind = $2', [tenantId, kind])
+    const res = await this.queryAs(tenantId, 'DELETE FROM tenant_integrations WHERE tenant_id = $1 AND kind = $2', [tenantId, kind])
     return (res.rowCount ?? 0) > 0
   }
 
@@ -361,17 +368,17 @@ export class PgStore implements ReplicaStore {
   }
 
   async getMappingByUser(tenantId: string, userId: string) {
-    const { rows } = await this.pool.query<MappingRow>('SELECT * FROM user_mappings WHERE tenant_id = $1 AND user_id = $2', [tenantId, userId])
+    const { rows } = await this.queryAs<MappingRow>(tenantId, 'SELECT * FROM user_mappings WHERE tenant_id = $1 AND user_id = $2', [tenantId, userId])
     return this.mapping(rows[0])
   }
 
   async getMappingByExtension(tenantId: string, extension: string) {
-    const { rows } = await this.pool.query<MappingRow>('SELECT * FROM user_mappings WHERE tenant_id = $1 AND extension = $2', [tenantId, extension])
+    const { rows } = await this.queryAs<MappingRow>(tenantId, 'SELECT * FROM user_mappings WHERE tenant_id = $1 AND extension = $2', [tenantId, extension])
     return this.mapping(rows[0])
   }
 
   async upsertMapping(m: UserMapping) {
-    await this.inTransaction(async client => {
+    await this.inTransaction(m.tenantId, async client => {
       await this.upsertMappingIn(client, m)
       await this.stampNumberChanges(client, m.tenantId)
     })
@@ -409,7 +416,7 @@ export class PgStore implements ReplicaStore {
 
   async applyMappings(tenantId: string, change: MappingChange) {
     if (change.write.some(m => m.tenantId !== tenantId)) throw new Error('applyMappings: a mapping of another tenant')
-    return this.inTransaction(async client => {
+    return this.inTransaction(tenantId, async client => {
       const failed: { userId: string; err: unknown }[] = []
       for (const r of change.remove) await this.deleteMappingIn(client, tenantId, r.userId, r.left ? { left: true } : {})
       for (const m of change.write) {
@@ -430,12 +437,12 @@ export class PgStore implements ReplicaStore {
   }
 
   async listMappings(tenantId: string) {
-    const { rows } = await this.pool.query<MappingRow>('SELECT * FROM user_mappings WHERE tenant_id = $1 ORDER BY user_id', [tenantId])
+    const { rows } = await this.queryAs<MappingRow>(tenantId, 'SELECT * FROM user_mappings WHERE tenant_id = $1 ORDER BY user_id', [tenantId])
     return rows.map(r => this.mapping(r)!)
   }
 
   async deleteMapping(tenantId: string, userId: string, opts: { left?: boolean } = {}) {
-    await this.inTransaction(async client => {
+    await this.inTransaction(tenantId, async client => {
       await this.deleteMappingIn(client, tenantId, userId, opts)
       await this.stampNumberChanges(client, tenantId)
     })
@@ -456,7 +463,11 @@ export class PgStore implements ReplicaStore {
     await client.query('DELETE FROM webhook_state WHERE tenant_id = $1 AND subject = $2', [tenantId, `presence:${userId}`])
   }
 
-  async addHistory(e: HistoryEntry, client: pg.Pool | pg.PoolClient = this.pool) {
+  async addHistory(e: HistoryEntry) {
+    await this.inTransaction(e.tenantId, client => this.addHistoryIn(client, e))
+  }
+
+  private async addHistoryIn(client: pg.PoolClient, e: HistoryEntry) {
     await client.query(
       `INSERT INTO call_history (tenant_id, user_id, call_id, direction, remote_number, started_at, ended_at, duration_sec, state, answered, conference, operator, operator_cdr, operator_only, operator_forwarded, voicemail)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) ON CONFLICT DO NOTHING`,
@@ -482,13 +493,13 @@ export class PgStore implements ReplicaStore {
     if (q.to) add('started_at <= ?', q.to)
     if (q.before) add('started_at < ?', q.before)
     args.push(limit + 1)
-    const { rows } = await this.pool.query<HistoryRow>(`SELECT * FROM call_history WHERE ${where.join(' AND ')} ORDER BY started_at DESC LIMIT $${args.length}`, args)
+    const { rows } = await this.queryAs<HistoryRow>(tenantId, `SELECT * FROM call_history WHERE ${where.join(' AND ')} ORDER BY started_at DESC LIMIT $${args.length}`, args)
     const items = rows.slice(0, limit).map(toEntry)
     return { items, ...(rows.length > limit ? { next: items.at(-1)!.startedAt } : {}) }
   }
 
   async deleteHistory(tenantId: string, userId: string, numbers: readonly string[] = [], calls?: ErasedCallsKept) {
-    return this.inTransaction(async client => {
+    return this.inTransaction(tenantId, async client => {
       // When, kept with the erasure: an orphan settled meanwhile waits for it, and sees it (settleOperatorCdrs).
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [historyLock(tenantId, userId)])
       // The operator's records it changes, locked first, all in one order (third review 10b, n°13: as settleOperatorCdrs
@@ -552,13 +563,14 @@ export class PgStore implements ReplicaStore {
   }
 
   async historyErasedAt(tenantId: string, userId: string) {
-    const { rows } = await this.pool.query<{ erased_at: Timestamp }>('SELECT erased_at FROM history_erasures WHERE tenant_id = $1 AND user_id = $2', [tenantId, userId])
+    const { rows } = await this.queryAs<{ erased_at: Timestamp }>(tenantId, 'SELECT erased_at FROM history_erasures WHERE tenant_id = $1 AND user_id = $2', [tenantId, userId])
     return rows[0] ? new Date(rows[0].erased_at).toISOString() : undefined
   }
 
   async numbersErasedAt(tenantId: string, numbers: readonly string[]) {
     if (!numbers.length) return new Map<string, string>()
-    const { rows } = await this.pool.query<{ number: string; at: Timestamp }>(
+    const { rows } = await this.queryAs<{ number: string; at: Timestamp }>(
+      tenantId,
       'SELECT n AS number, max(e.erased_at) AS at FROM history_erasures e, unnest(e.numbers) AS n WHERE e.tenant_id = $1 AND n = ANY($2::text[]) GROUP BY n',
       [tenantId, [...numbers]]
     )
@@ -566,7 +578,8 @@ export class PgStore implements ReplicaStore {
   }
 
   async erasedCalls(tenantId: string, from: string, to: string) {
-    const { rows } = await this.pool.query<{ direction: HistoryEntry['direction']; started_at: Timestamp; ended_at: Timestamp; remote_key: string | null }>(
+    const { rows } = await this.queryAs<{ direction: HistoryEntry['direction']; started_at: Timestamp; ended_at: Timestamp; remote_key: string | null }>(
+      tenantId,
       'SELECT direction, started_at, ended_at, remote_key FROM history_erased_calls WHERE tenant_id = $1 AND started_at >= $2 AND started_at <= $3',
       [tenantId, from, to]
     )
@@ -574,7 +587,8 @@ export class PgStore implements ReplicaStore {
   }
 
   async numberChangedAt(tenantId: string, extension: string, number: string) {
-    const { rows } = await this.pool.query<{ at: Timestamp | null }>(
+    const { rows } = await this.queryAs<{ at: Timestamp | null }>(
+      tenantId,
       `SELECT max(changed_at) AS at FROM number_changes WHERE tenant_id = $1
           AND ((kind = 'extension' AND first_number = $2) OR (kind = 'did' AND length(first_number) = length($3) AND first_number <= $3 AND last_number >= $3))`,
       [tenantId, extension, number]
@@ -584,13 +598,14 @@ export class PgStore implements ReplicaStore {
 
   async knownOperatorCdrs(tenantId: string, operator: string, ids: readonly string[]) {
     if (!ids.length) return []
-    const { rows } = await this.pool.query<{ id: string }>('SELECT id FROM operator_cdrs WHERE tenant_id = $1 AND operator = $2 AND id = ANY($3::text[])', [tenantId, operator, ids])
+    const { rows } = await this.queryAs<{ id: string }>(tenantId, 'SELECT id FROM operator_cdrs WHERE tenant_id = $1 AND operator = $2 AND id = ANY($3::text[])', [tenantId, operator, ids])
     return rows.map(r => r.id)
   }
 
   async addOperatorCdrs(tenantId: string, operator: string, cdrs: readonly OperatorCdr[]) {
     if (!cdrs.length) return
-    await this.pool.query(
+    await this.queryAs(
+      tenantId,
       `INSERT INTO operator_cdrs (tenant_id, operator, id, line, direction, forwarded, calling, called, started_at, duration_sec, invalid)
        SELECT $1, $2, c.id, c.line, c.direction, c.forwarded, c.calling, c.called, c.started_at, c.duration_sec, c.invalid
          FROM jsonb_to_recordset($3::jsonb) AS c(id text, line text, direction text, forwarded boolean, calling text, called text, started_at timestamptz, duration_sec integer, invalid text)
@@ -600,7 +615,8 @@ export class PgStore implements ReplicaStore {
   }
 
   async pendingOperatorCdrs(tenantId: string, operator: string, readBefore: string, limit: number) {
-    const { rows } = await this.pool.query<OperatorCdrRow>(
+    const { rows } = await this.queryAs<OperatorCdrRow>(
+      tenantId,
       'SELECT * FROM operator_cdrs WHERE tenant_id = $1 AND operator = $2 AND outcome IS NULL AND read_at < $3 ORDER BY started_at, id LIMIT $4',
       [tenantId, operator, readBefore, limit]
     )
@@ -611,7 +627,8 @@ export class PgStore implements ReplicaStore {
     // By way, number (call_history_near, remote_e164 as e164Of writes it) or person (call_history_by_user), and time.
     // Ordered at the millisecond, as the cursor is written (second review 10b, n°13: a start in microseconds, written
     // by SQL, never brings the same page back).
-    const { rows } = await this.pool.query<HistoryRow>(
+    const { rows } = await this.queryAs<HistoryRow>(
+      tenantId,
       `SELECT * FROM call_history
         WHERE tenant_id = $1 AND direction = $2 AND started_at >= $3 AND started_at <= $4 AND NOT operator_only
           AND ($5::text[] IS NULL OR remote_e164 = ANY($5::text[])) AND ($6::text IS NULL OR user_id = $6)
@@ -624,7 +641,8 @@ export class PgStore implements ReplicaStore {
   }
 
   async operatorForwardsNear(tenantId: string, operator: string, line: string, from: string, to: string) {
-    const { rows } = await this.pool.query<OperatorCdrRow>(
+    const { rows } = await this.queryAs<OperatorCdrRow>(
+      tenantId,
       'SELECT * FROM operator_cdrs WHERE tenant_id = $1 AND operator = $2 AND line = $3 AND forwarded AND started_at >= $4 AND started_at <= $5 ORDER BY started_at, id',
       [tenantId, operator, line, from, to]
     )
@@ -633,7 +651,7 @@ export class PgStore implements ReplicaStore {
 
   async settleOperatorCdrs(tenantId: string, operator: string, outcomes: readonly OperatorCdrOutcome[]) {
     if (!outcomes.length) return
-    await this.inTransaction(async client => {
+    await this.inTransaction(tenantId, async client => {
       // Never in the history of a person who erased it since the call (review 10b, n°1): each person's erasure is
       // waited for (deleteHistory holds the same lock), then read; the locks taken in one order, before any row's.
       const users = [...new Set(outcomes.flatMap(o => (o.outcome === 'orphan' && o.entry ? [o.entry.userId] : [])))].sort()
@@ -669,7 +687,7 @@ export class PgStore implements ReplicaStore {
           )
           if (linked.rowCount) [outcome, callId] = ['matched', o.callId]
         } else if (o.outcome === 'orphan' && o.entry) {
-          await this.addHistory({ ...o.entry, tenantId, operator, operatorCdr: o.id, operatorOnly: true }, client)
+          await this.addHistoryIn(client, { ...o.entry, tenantId, operator, operatorCdr: o.id, operatorOnly: true })
           ;[outcome, callId, userId] = ['orphan', o.entry.callId, o.entry.userId]
         }
         await client.query('UPDATE operator_cdrs SET outcome = $4, call_id = $5, user_id = $6 WHERE tenant_id = $1 AND operator = $2 AND id = $3', [tenantId, operator, o.id, outcome, callId, userId])
@@ -678,7 +696,8 @@ export class PgStore implements ReplicaStore {
   }
 
   async operatorCdrStats(tenantId: string, operator: string, since: string): Promise<OperatorCdrStats> {
-    const { rows } = await this.pool.query<{ outcome: string | null; direction: string; n: string }>(
+    const { rows } = await this.queryAs<{ outcome: string | null; direction: string; n: string }>(
+      tenantId,
       'SELECT outcome, direction, count(*) AS n FROM operator_cdrs WHERE tenant_id = $1 AND operator = $2 AND started_at >= $3 GROUP BY outcome, direction',
       [tenantId, operator, since]
     )
@@ -710,12 +729,13 @@ export class PgStore implements ReplicaStore {
   }
 
   async getOperatorState(tenantId: string, key: string): Promise<unknown> {
-    const { rows } = await this.pool.query<{ value: unknown }>('SELECT value FROM operator_state WHERE tenant_id = $1 AND key = $2', [tenantId, key])
+    const { rows } = await this.queryAs<{ value: unknown }>(tenantId, 'SELECT value FROM operator_state WHERE tenant_id = $1 AND key = $2', [tenantId, key])
     return rows[0]?.value
   }
 
   async listOperatorState(tenantId: string, prefix: string) {
-    const { rows } = await this.pool.query<{ key: string; value: unknown }>(
+    const { rows } = await this.queryAs<{ key: string; value: unknown }>(
+      tenantId,
       "SELECT key, value FROM operator_state WHERE tenant_id = $1 AND left(key, length($2)) = $2 ORDER BY key COLLATE \"C\"",
       [tenantId, prefix]
     )
@@ -723,19 +743,20 @@ export class PgStore implements ReplicaStore {
   }
 
   async putOperatorState(tenantId: string, key: string, value: unknown) {
-    await this.pool.query(
+    await this.queryAs(
+      tenantId,
       'INSERT INTO operator_state (tenant_id, key, value, updated_at) VALUES ($1, $2, $3::jsonb, now()) ON CONFLICT (tenant_id, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()',
       [tenantId, key, JSON.stringify(value)]
     )
   }
 
   async deleteOperatorState(tenantId: string, key: string, ifValue?: unknown) {
-    const r = await this.pool.query('DELETE FROM operator_state WHERE tenant_id = $1 AND key = $2 AND ($3::jsonb IS NULL OR value = $3::jsonb)', [tenantId, key, ifValue === undefined ? null : JSON.stringify(ifValue)])
+    const r = await this.queryAs(tenantId, 'DELETE FROM operator_state WHERE tenant_id = $1 AND key = $2 AND ($3::jsonb IS NULL OR value = $3::jsonb)', [tenantId, key, ifValue === undefined ? null : JSON.stringify(ifValue)])
     return (r.rowCount ?? 0) > 0
   }
 
   async takeOperatorQuota(tenantId: string, key: string, windowMs: number, max: number) {
-    return this.inTransaction(async client => {
+    return this.inTransaction(tenantId, async client => {
       // The uses of the last window, in operator_state under `quota:<key>`: one Gateway counts at a time.
       const k = `quota:${key}`
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`operator_quota|${tenantId}|${k}`])
@@ -753,7 +774,7 @@ export class PgStore implements ReplicaStore {
   }
 
   async addTranscript(record: NewTranscript, lease: FencedLease, maxPending: number, whenFull: 'busy' | 'wait' = 'busy') {
-    return this.inTransaction(async client => {
+    return this.inTransaction(record.tenantId, async client => {
       // One writer of the tenant's queue at a time: the pending ones counted and the new one added together. The lease
       // checked in the statement that writes, once the lock is had (a long wait for it never writes under a lease gone).
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`voicemail_transcripts|${record.tenantId}`])
@@ -782,7 +803,8 @@ export class PgStore implements ReplicaStore {
       sets.push(`${column} = $${args.length}`)
     }
     if (ifNotice !== undefined) args.push(ifNotice)
-    const { rowCount } = await this.pool.query(
+    const { rowCount } = await this.queryAs(
+      tenantId,
       `UPDATE voicemail_transcripts SET ${[...sets, 'updated_at = clock_timestamp()'].join(', ')} WHERE tenant_id = $4 AND holder = $5 AND message_id = $6${ifNotice !== undefined ? ` AND notice = $${args.length}` : ''} AND ${LEASE_HELD}`,
       args
     )
@@ -790,7 +812,7 @@ export class PgStore implements ReplicaStore {
   }
 
   async deleteTranscript(tenantId: string, holder: string, messageId: string, lease: FencedLease) {
-    const { rowCount } = await this.pool.query(`DELETE FROM voicemail_transcripts WHERE tenant_id = $4 AND holder = $5 AND message_id = $6 AND ${LEASE_HELD}`, [lease.role, lease.holder, lease.generation, tenantId, holderIn(holder), messageId])
+    const { rowCount } = await this.queryAs(tenantId, `DELETE FROM voicemail_transcripts WHERE tenant_id = $4 AND holder = $5 AND message_id = $6 AND ${LEASE_HELD}`, [lease.role, lease.holder, lease.generation, tenantId, holderIn(holder), messageId])
     return !!rowCount
   }
 
@@ -804,7 +826,8 @@ export class PgStore implements ReplicaStore {
     }
     const w = where.join(' AND ')
     // One statement: the lease read once, each text gone at once, a row kept while the bot's notice is to withdraw.
-    const { rows } = await this.pool.query<{ held: boolean; kept: string; gone: string; notices: string }>(
+    const { rows } = await this.queryAs<{ held: boolean; kept: string; gone: string; notices: string }>(
+      tenantId,
       `WITH held AS (SELECT ${LEASE_HELD} AS ok),
         kept AS (UPDATE voicemail_transcripts SET status = 'erased', text = NULL, reason = NULL, notice = 'redact', notice_attempts = 0, notice_next_at = clock_timestamp(), updated_at = clock_timestamp()
                  WHERE ${w} AND notice_event IS NOT NULL AND ${withdraw ? 'true' : 'false'} AND (SELECT ok FROM held) RETURNING 1),
@@ -818,7 +841,8 @@ export class PgStore implements ReplicaStore {
   }
 
   async listTranscripts(tenantId: string, holder: string, messageIds?: string[], withErased = false) {
-    const { rows } = await this.pool.query<TranscriptRow>(
+    const { rows } = await this.queryAs<TranscriptRow>(
+      tenantId,
       `SELECT * FROM voicemail_transcripts WHERE tenant_id = $1 AND holder = $2${withErased ? '' : " AND status <> 'erased'"}${messageIds ? ' AND message_id = ANY($3::text[])' : ''} ORDER BY created_at, message_id`,
       messageIds ? [tenantId, holderIn(holder), messageIds] : [tenantId, holderIn(holder)]
     )
@@ -826,7 +850,8 @@ export class PgStore implements ReplicaStore {
   }
 
   async dueTranscripts(tenantId: string, lane: TranscriptLane, limit: number, noticeWaitMs?: number, skip: string[] = []) {
-    const { rows } = await this.pool.query<TranscriptRow>(
+    const { rows } = await this.queryAs<TranscriptRow>(
+      tenantId,
       lane === 'transcribe'
         ? `SELECT * FROM voicemail_transcripts WHERE tenant_id = $1 AND status = 'pending' AND next_at <= clock_timestamp() AND NOT (holder = ANY($3::text[])) ORDER BY created_at, message_id LIMIT $2`
         : `SELECT * FROM voicemail_transcripts WHERE tenant_id = $1 AND notice_next_at <= clock_timestamp() AND NOT (holder = ANY($4::text[]))
@@ -838,7 +863,8 @@ export class PgStore implements ReplicaStore {
   }
 
   async staleTranscripts(tenantId: string, before: string) {
-    const { rows } = await this.pool.query<{ n: string }>(
+    const { rows } = await this.queryAs<{ n: string }>(
+      tenantId,
       "SELECT count(*) AS n FROM voicemail_transcripts WHERE tenant_id = $1 AND created_at < $2::timestamptz AND (status = 'pending' OR notice IN ('pending', 'edit', 'redact'))",
       [tenantId, before]
     )
@@ -846,7 +872,8 @@ export class PgStore implements ReplicaStore {
   }
 
   async transcriptsChangedSince(tenantId: string, since: string, limit: number) {
-    const { rows } = await this.pool.query<TranscriptRow>(
+    const { rows } = await this.queryAs<TranscriptRow>(
+      tenantId,
       `SELECT * FROM voicemail_transcripts WHERE tenant_id = $1 AND status IN ('done', 'none') AND date_trunc('milliseconds', updated_at) > $2::timestamptz ORDER BY updated_at, message_id LIMIT $3`,
       [tenantId, since, Math.max(0, limit)]
     )
@@ -865,12 +892,13 @@ export class PgStore implements ReplicaStore {
   }
 
   async getUserPresence(tenantId: string, userId: string) {
-    const { rows } = await this.pool.query<PresenceRow>('SELECT * FROM user_presence WHERE tenant_id = $1 AND user_id = $2 AND (until IS NULL OR until > now())', [tenantId, userId])
+    const { rows } = await this.queryAs<PresenceRow>(tenantId, 'SELECT * FROM user_presence WHERE tenant_id = $1 AND user_id = $2 AND (until IS NULL OR until > now())', [tenantId, userId])
     return rows[0] ? this.presence(rows[0]) : null
   }
 
   async setUserPresence(p: UserPresenceRecord) {
-    await this.pool.query(
+    await this.queryAs(
+      p.tenantId,
       `INSERT INTO user_presence (tenant_id, user_id, status, since, until, message) VALUES ($1, $2, $3, $4, $5, $6)
        ON CONFLICT (tenant_id, user_id) DO UPDATE SET status = EXCLUDED.status, since = EXCLUDED.since, until = EXCLUDED.until, message = EXCLUDED.message`,
       [p.tenantId, p.userId, p.status, p.since, p.until ?? null, p.message ?? null]
@@ -878,22 +906,25 @@ export class PgStore implements ReplicaStore {
   }
 
   async deleteUserPresence(tenantId: string, userId: string) {
-    await this.pool.query('DELETE FROM user_presence WHERE tenant_id = $1 AND user_id = $2', [tenantId, userId])
+    await this.queryAs(tenantId, 'DELETE FROM user_presence WHERE tenant_id = $1 AND user_id = $2', [tenantId, userId])
   }
 
   async listUserPresences(tenantId: string) {
-    await this.pool.query('DELETE FROM user_presence WHERE until <= now()')
-    const { rows } = await this.pool.query<PresenceRow>('SELECT * FROM user_presence WHERE tenant_id = $1 AND (until IS NULL OR until > now()) ORDER BY user_id', [tenantId])
-    return rows.map(r => this.presence(r))
+    return this.inTransaction(tenantId, async client => {
+      await client.query('DELETE FROM user_presence WHERE tenant_id = $1 AND until <= now()', [tenantId])
+      const { rows } = await client.query<PresenceRow>('SELECT * FROM user_presence WHERE tenant_id = $1 AND (until IS NULL OR until > now()) ORDER BY user_id', [tenantId])
+      return rows.map(r => this.presence(r))
+    })
   }
 
   async getSipSecret(tenantId: string, userId: string) {
-    const { rows } = await this.pool.query<{ secret_enc: string; rotated_at: Timestamp }>('SELECT secret_enc, rotated_at FROM sip_credentials WHERE tenant_id = $1 AND user_id = $2', [tenantId, userId])
+    const { rows } = await this.queryAs<{ secret_enc: string; rotated_at: Timestamp }>(tenantId, 'SELECT secret_enc, rotated_at FROM sip_credentials WHERE tenant_id = $1 AND user_id = $2', [tenantId, userId])
     return rows[0] ? { secretEnc: rows[0].secret_enc, rotatedAt: new Date(rows[0].rotated_at).toISOString() } : null
   }
 
   async setSipSecret(tenantId: string, userId: string, secretEnc: string) {
-    await this.pool.query(
+    await this.queryAs(
+      tenantId,
       `INSERT INTO sip_credentials (tenant_id, user_id, secret_enc) VALUES ($1, $2, $3)
        ON CONFLICT (tenant_id, user_id) DO UPDATE SET secret_enc = EXCLUDED.secret_enc, rotated_at = now()`,
       [tenantId, userId, secretEnc]
@@ -940,34 +971,36 @@ export class PgStore implements ReplicaStore {
     }
   }
 
-  private async visiosWhere(where: string, params: unknown[]): Promise<VisioRecord[]> {
-    const { rows } = await this.pool.query<VisioRow>(`SELECT * FROM visios WHERE ${where} ORDER BY created_at`, params)
-    if (!rows.length) return []
-    const { rows: people } = await this.pool.query<VisioPersonRow>('SELECT * FROM visio_people WHERE old_room = ANY($1) ORDER BY position', [rows.map(r => r.old_room)])
-    return rows.map(v => this.visio(v, people.filter(p => p.old_room === v.old_room)))
+  private visiosWhere(tenantId: string | null, where: string, params: unknown[]): Promise<VisioRecord[]> {
+    return this.inTransaction(tenantId, async client => {
+      const { rows } = await client.query<VisioRow>(`SELECT * FROM visios WHERE ${where} ORDER BY created_at`, params)
+      if (!rows.length) return []
+      const { rows: people } = await client.query<VisioPersonRow>('SELECT * FROM visio_people WHERE old_room = ANY($1) ORDER BY position', [rows.map(r => r.old_room)])
+      return rows.map(v => this.visio(v, people.filter(p => p.old_room === v.old_room)))
+    })
   }
 
   async claimVisio(record: Omit<VisioRecord, 'people'>, people: Omit<VisioPerson, 'status'>[]) {
-    await this.inTransaction(async client => {
+    await this.inTransaction(null, async client => {
       const { rowCount } = await client.query('INSERT INTO visios (old_room, meet_room, tenant_id, owner_user_id, slug, url, state, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT DO NOTHING', [record.oldRoom, record.meetRoom, record.tenantId, record.ownerUserId, record.slug, record.url ?? null, record.state, record.createdAt])
       if (!rowCount) return
       let position = 0
       for (const p of people) await client.query('INSERT INTO visio_people (old_room, key, position, number, kind) VALUES ($1, $2, $3, $4, $5)', [record.oldRoom, p.key, position++, p.number, p.kind])
     })
-    const [v] = await this.visiosWhere('old_room = $1 OR meet_room = $2', [record.oldRoom, record.meetRoom])
+    const [v] = await this.visiosWhere(null, 'old_room = $1 OR meet_room = $2', [record.oldRoom, record.meetRoom])
     return v!
   }
 
   async getVisio(oldRoom: string) {
-    return (await this.visiosWhere('old_room = $1', [oldRoom]))[0] ?? null
+    return (await this.visiosWhere(null, 'old_room = $1', [oldRoom]))[0] ?? null
   }
 
   async getVisioByMeetRoom(meetRoom: string) {
-    return (await this.visiosWhere('meet_room = $1', [meetRoom]))[0] ?? null
+    return (await this.visiosWhere(null, 'meet_room = $1', [meetRoom]))[0] ?? null
   }
 
   async listVisios(tenantId: string, ownerUserId: string) {
-    return this.visiosWhere('tenant_id = $1 AND owner_user_id = $2', [tenantId, ownerUserId])
+    return this.visiosWhere(tenantId, 'tenant_id = $1 AND owner_user_id = $2', [tenantId, ownerUserId])
   }
 
   async moveVisioPerson(oldRoom: string, key: string, from: VisioStatus, to: VisioStatus, patch: { newId?: string; reason?: string } = {}) {
@@ -984,7 +1017,8 @@ export class PgStore implements ReplicaStore {
   }
 
   async countConferences(tenantId: string, ownerUserId?: string) {
-    const { rows } = await this.pool.query<{ n: string }>(
+    const { rows } = await this.queryAs<{ n: string }>(
+      tenantId,
       'SELECT count(*) AS n FROM conferences WHERE tenant_id = $1 AND ($2::text IS NULL OR owner_user_id = $2)',
       [tenantId, ownerUserId ?? null]
     )
@@ -992,7 +1026,7 @@ export class PgStore implements ReplicaStore {
   }
 
   async listConferences(tenantId: string, ownerUserId: string) {
-    const { rows } = await this.pool.query<ConferenceRow>('SELECT * FROM conferences WHERE tenant_id = $1 AND owner_user_id = $2 ORDER BY created_at, meeting_id', [tenantId, ownerUserId])
+    const { rows } = await this.queryAs<ConferenceRow>(tenantId, 'SELECT * FROM conferences WHERE tenant_id = $1 AND owner_user_id = $2 ORDER BY created_at, meeting_id', [tenantId, ownerUserId])
     return rows.map(r => this.conference(r)!)
   }
 
@@ -1005,12 +1039,12 @@ export class PgStore implements ReplicaStore {
   }
 
   async listPushSubscriptions(tenantId: string, userId: string) {
-    const { rows } = await this.pool.query<PushRow>('SELECT * FROM push_subscriptions WHERE tenant_id = $1 AND user_id = $2 ORDER BY created_at, endpoint', [tenantId, userId])
+    const { rows } = await this.queryAs<PushRow>(tenantId, 'SELECT * FROM push_subscriptions WHERE tenant_id = $1 AND user_id = $2 ORDER BY created_at, endpoint', [tenantId, userId])
     return rows.map(r => this.pushSubscription(r))
   }
 
   async listPushUsers(tenantId: string) {
-    const { rows } = await this.pool.query<{ user_id: string }>('SELECT DISTINCT user_id FROM push_subscriptions WHERE tenant_id = $1 ORDER BY user_id', [tenantId])
+    const { rows } = await this.queryAs<{ user_id: string }>(tenantId, 'SELECT DISTINCT user_id FROM push_subscriptions WHERE tenant_id = $1 ORDER BY user_id', [tenantId])
     return rows.map(r => r.user_id)
   }
 
@@ -1042,7 +1076,7 @@ export class PgStore implements ReplicaStore {
   }
 
   async deletePushSubscription(tenantId: string, userId: string, endpoint: string) {
-    const r = await this.pool.query('DELETE FROM push_subscriptions WHERE tenant_id = $1 AND user_id = $2 AND endpoint = $3', [tenantId, userId, endpoint])
+    const r = await this.queryAs(tenantId, 'DELETE FROM push_subscriptions WHERE tenant_id = $1 AND user_id = $2 AND endpoint = $3', [tenantId, userId, endpoint])
     return (r.rowCount ?? 0) > 0
   }
 
@@ -1062,7 +1096,7 @@ export class PgStore implements ReplicaStore {
   }
 
   async listTrunks(tenantId: string): Promise<TrunkRecord[]> {
-    const { rows } = await this.pool.query<TrunkRow>('SELECT tenant_id, id, config, password_enc FROM trunk_configs WHERE tenant_id = $1 ORDER BY created_at, id', [tenantId])
+    const { rows } = await this.queryAs<TrunkRow>(tenantId, 'SELECT tenant_id, id, config, password_enc FROM trunk_configs WHERE tenant_id = $1 ORDER BY created_at, id', [tenantId])
     return rows.map(r => ({ tenantId: r.tenant_id, id: r.id, config: r.config, ...(r.password_enc !== null ? { passwordEnc: r.password_enc } : {}) }))
   }
 
@@ -1071,26 +1105,20 @@ export class PgStore implements ReplicaStore {
   }
 
   async upsertTrunks(records: TrunkRecord[]) {
-    const client = await this.pool.connect()
-    try {
-      await client.query('BEGIN')
-      for (const t of records)
+    await this.inTransaction(null, async client => {
+      for (const t of records) {
+        await client.query(settingTenant(t.tenantId))
         await client.query(
           `INSERT INTO trunk_configs (tenant_id, id, config, password_enc) VALUES ($1, $2, $3, $4)
            ON CONFLICT (tenant_id, id) DO UPDATE SET config = EXCLUDED.config, password_enc = EXCLUDED.password_enc`,
           [t.tenantId, t.id, JSON.stringify(t.config), t.passwordEnc ?? null]
         )
-      await client.query('COMMIT')
-    } catch (err) {
-      await client.query('ROLLBACK').catch(() => undefined)
-      throw err
-    } finally {
-      client.release()
-    }
+      }
+    })
   }
 
   async deleteTrunk(tenantId: string, id: string) {
-    return this.inTransaction(async client => {
+    return this.inTransaction(tenantId, async client => {
       // Its direct numbers go with it: they change hands (second review 10b, n°3).
       await client.query(
         "INSERT INTO number_changes (tenant_id, kind, first_number, last_number) SELECT tenant_id, 'did', first_number, last_number FROM direct_numbers WHERE tenant_id = $1 AND trunk_id = $2",
@@ -1102,7 +1130,7 @@ export class PgStore implements ReplicaStore {
   }
 
   async listDids(tenantId: string): Promise<DidRecord[]> {
-    const { rows } = await this.pool.query<DidRow>('SELECT * FROM direct_numbers WHERE tenant_id = $1 ORDER BY first_number, id', [tenantId])
+    const { rows } = await this.queryAs<DidRow>(tenantId, 'SELECT * FROM direct_numbers WHERE tenant_id = $1 ORDER BY first_number, id', [tenantId])
     return rows.map(r => ({
       tenantId: r.tenant_id,
       id: r.id,
@@ -1116,7 +1144,7 @@ export class PgStore implements ReplicaStore {
   }
 
   async upsertDid(d: DidRecord) {
-    await this.inTransaction(async client => {
+    await this.inTransaction(d.tenantId, async client => {
       const { rows } = await client.query<DidRow>('SELECT * FROM direct_numbers WHERE tenant_id = $1 AND id = $2 FOR UPDATE', [d.tenantId, d.id])
       await client.query(
         `INSERT INTO direct_numbers (tenant_id, id, trunk_id, first_number, last_number, target, suffix_digits, fallback_target) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
@@ -1137,7 +1165,7 @@ export class PgStore implements ReplicaStore {
   }
 
   async deleteDid(tenantId: string, id: string) {
-    return this.inTransaction(async client => {
+    return this.inTransaction(tenantId, async client => {
       await client.query("INSERT INTO number_changes (tenant_id, kind, first_number, last_number) SELECT tenant_id, 'did', first_number, last_number FROM direct_numbers WHERE tenant_id = $1 AND id = $2", [tenantId, id])
       const r = await client.query('DELETE FROM direct_numbers WHERE tenant_id = $1 AND id = $2', [tenantId, id])
       return (r.rowCount ?? 0) > 0
@@ -1145,7 +1173,8 @@ export class PgStore implements ReplicaStore {
   }
 
   async listSites(tenantId: string): Promise<SiteRecord[]> {
-    const { rows } = await this.pool.query<{ id: string; name: string; address: string; trunk_id: string; number: string; members: string[] }>(
+    const { rows } = await this.queryAs<{ id: string; name: string; address: string; trunk_id: string; number: string; members: string[] }>(
+      tenantId,
       `SELECT s.id, s.name, s.address, s.trunk_id, s.number, coalesce(array_agg(m.user_id ORDER BY m.user_id COLLATE "C") FILTER (WHERE m.user_id IS NOT NULL), '{}') AS members
        FROM sites s LEFT JOIN site_members m ON m.tenant_id = s.tenant_id AND m.site_id = s.id WHERE s.tenant_id = $1 GROUP BY s.tenant_id, s.id ORDER BY s.id COLLATE "C"`,
       [tenantId]
@@ -1154,7 +1183,7 @@ export class PgStore implements ReplicaStore {
   }
 
   async upsertSite(s: SiteRecord) {
-    await this.inTransaction(async client => {
+    await this.inTransaction(s.tenantId, async client => {
       await client.query(
         `INSERT INTO sites (tenant_id, id, name, address, trunk_id, number) VALUES ($1, $2, $3, $4, $5, $6)
          ON CONFLICT (tenant_id, id) DO UPDATE SET name = EXCLUDED.name, address = EXCLUDED.address, trunk_id = EXCLUDED.trunk_id, number = EXCLUDED.number`,
@@ -1168,12 +1197,13 @@ export class PgStore implements ReplicaStore {
   }
 
   async deleteSite(tenantId: string, id: string) {
-    const r = await this.pool.query('DELETE FROM sites WHERE tenant_id = $1 AND id = $2', [tenantId, id])
+    const r = await this.queryAs(tenantId, 'DELETE FROM sites WHERE tenant_id = $1 AND id = $2', [tenantId, id])
     return (r.rowCount ?? 0) > 0
   }
 
   async listCallFlows(tenantId: string): Promise<CallFlowRecord[]> {
-    const { rows } = await this.pool.query<{ number: string; name: string; kind: CallFlowRecord['kind']; members: string[]; ring_sec: number | null; wait_sec: number | null; choices: Record<string, string>; greeting: string | null }>(
+    const { rows } = await this.queryAs<{ number: string; name: string; kind: CallFlowRecord['kind']; members: string[]; ring_sec: number | null; wait_sec: number | null; choices: Record<string, string>; greeting: string | null }>(
+      tenantId,
       'SELECT number, name, kind, members, ring_sec, wait_sec, choices, greeting FROM call_flow_configs WHERE tenant_id = $1 ORDER BY number COLLATE "C"',
       [tenantId]
     )
@@ -1191,7 +1221,8 @@ export class PgStore implements ReplicaStore {
   }
 
   async upsertCallFlow(f: CallFlowRecord) {
-    await this.pool.query(
+    await this.queryAs(
+      f.tenantId,
       `INSERT INTO call_flow_configs (tenant_id, number, kind, name, members, ring_sec, wait_sec, choices, greeting) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
        ON CONFLICT (tenant_id, number) DO UPDATE SET kind = EXCLUDED.kind, name = EXCLUDED.name, members = EXCLUDED.members, ring_sec = EXCLUDED.ring_sec, wait_sec = EXCLUDED.wait_sec, choices = EXCLUDED.choices, greeting = EXCLUDED.greeting`,
       [f.tenantId, f.number, f.kind, f.name, f.members, f.ringSec ?? null, f.waitSec ?? null, JSON.stringify(f.choices), f.greeting ?? null]
@@ -1199,12 +1230,12 @@ export class PgStore implements ReplicaStore {
   }
 
   async deleteCallFlow(tenantId: string, number: string) {
-    const r = await this.pool.query('DELETE FROM call_flow_configs WHERE tenant_id = $1 AND number = $2', [tenantId, number])
+    const r = await this.queryAs(tenantId, 'DELETE FROM call_flow_configs WHERE tenant_id = $1 AND number = $2', [tenantId, number])
     return (r.rowCount ?? 0) > 0
   }
 
   async getOutbound(tenantId: string): Promise<OutboundRecord | null> {
-    const { rows } = await this.pool.query<OutboundRow>('SELECT tenant_id, policy, profiles, assignments FROM outbound_policies WHERE tenant_id = $1', [tenantId])
+    const { rows } = await this.queryAs<OutboundRow>(tenantId, 'SELECT tenant_id, policy, profiles, assignments FROM outbound_policies WHERE tenant_id = $1', [tenantId])
     const r = rows[0]
     return r ? { tenantId: r.tenant_id, policy: r.policy, profiles: r.profiles, assignments: r.assignments } : null
   }
@@ -1216,20 +1247,13 @@ export class PgStore implements ReplicaStore {
    * its reload have their own bounds), and none of its tables is locked here.
    */
   private async inOutboundTurn(tenantId: string, run: (client: pg.PoolClient, kept: OutboundRules) => Promise<void>) {
-    const client = await this.pool.connect()
-    try {
-      await client.query('BEGIN')
+    // Never run again on a deadlock (inTransaction): `run` hands rules to the SIP server.
+    await this.transactionOnce(tenantId, async client => {
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`outbound_policies|${tenantId}`])
       const { rows } = await client.query<OutboundRow>('SELECT tenant_id, policy, profiles, assignments FROM outbound_policies WHERE tenant_id = $1', [tenantId])
       const r = rows[0]
       await run(client, r ? { policy: r.policy, profiles: r.profiles, assignments: r.assignments } : EMPTY_OUTBOUND)
-      await client.query('COMMIT')
-    } catch (err) {
-      await client.query('ROLLBACK').catch(() => undefined)
-      throw err
-    } finally {
-      client.release()
-    }
+    })
   }
 
   async setOutbound(o: OutboundRecord, expected?: string, hand?: OutboundHand) {
@@ -1265,9 +1289,7 @@ export class PgStore implements ReplicaStore {
 
   async addAlert(a: AlertRecord) {
     const key = alertKey(a.alert)
-    const client = await this.pool.connect()
-    try {
-      await client.query('BEGIN')
+    await this.inTransaction(a.tenantId, async client => {
       // One writer per alert at a time: two repeats at once count in one alert, never open two.
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`telephony_alerts|${a.tenantId}|${key}`])
       const repeated = await client.query(
@@ -1278,17 +1300,12 @@ export class PgStore implements ReplicaStore {
       )
       if (!repeated.rowCount)
         await client.query('INSERT INTO telephony_alerts (tenant_id, at, last_at, count, dedup_key, alert, first_alert) VALUES ($1, $2, $2, 1, $3, $4, $4)', [a.tenantId, a.at, key, JSON.stringify(a.alert)])
-      await client.query('COMMIT')
-    } catch (err) {
-      await client.query('ROLLBACK').catch(() => undefined)
-      throw err
-    } finally {
-      client.release()
-    }
+    })
   }
 
   async listAlerts(tenantId: string, query: AlertQuery = {}): Promise<StoredAlert[]> {
-    const { rows } = await this.pool.query<AlertRow>(
+    const { rows } = await this.queryAs<AlertRow>(
+      tenantId,
       `SELECT ${ALERT_COLUMNS} FROM telephony_alerts
        WHERE tenant_id = $1 AND ($2::timestamptz IS NULL OR (last_at, id) < ($2::timestamptz, $3::bigint)) AND ($4::text IS NULL OR alert->>'kind' = $4) AND ($5::text IS NULL OR alert->>'param' = $5)
          AND ($7::text IS NULL OR ($7 = 'open') = (acknowledged_at IS NULL))
@@ -1303,7 +1320,8 @@ export class PgStore implements ReplicaStore {
     // The first acknowledgement stays: who did it, and when. Only as it was seen: a repeat counted since (its row
     // locked by this update, or updated before it) leaves it open. Times to the millisecond, as they are shown; the
     // count too, which a repeat always raises (its time may stay: the same millisecond, or one dated before).
-    const { rows } = await this.pool.query<AlertRow>(
+    const { rows } = await this.queryAs<AlertRow>(
+      tenantId,
       `UPDATE telephony_alerts SET
          acknowledged_at = coalesce(acknowledged_at, CASE WHEN date_trunc('milliseconds', last_at) = $5::timestamptz AND count = $6 THEN $3::timestamptz END),
          acknowledged_by = coalesce(acknowledged_by, CASE WHEN date_trunc('milliseconds', last_at) = $5::timestamptz AND count = $6 THEN $4 END)
@@ -1319,34 +1337,38 @@ export class PgStore implements ReplicaStore {
   }
 
   async listWebhookSubscriptions(tenantId: string) {
-    const { rows } = await this.pool.query<WebhookRow>('SELECT * FROM webhook_subscriptions WHERE tenant_id = $1 ORDER BY created_at, id', [tenantId])
+    const { rows } = await this.queryAs<WebhookRow>(tenantId, 'SELECT * FROM webhook_subscriptions WHERE tenant_id = $1 ORDER BY created_at, id', [tenantId])
     return rows.map(webhookOf)
   }
 
   async getWebhookSubscription(tenantId: string, id: string) {
-    const { rows } = await this.pool.query<WebhookRow>('SELECT * FROM webhook_subscriptions WHERE tenant_id = $1 AND id = $2', [tenantId, id])
+    const { rows } = await this.queryAs<WebhookRow>(tenantId, 'SELECT * FROM webhook_subscriptions WHERE tenant_id = $1 AND id = $2', [tenantId, id])
     return rows[0] ? webhookOf(rows[0]) : null
   }
 
-  /** Runs `run` in a transaction (rolled back when it throws). */
+  private queryAs<R extends pg.QueryResultRow = pg.QueryResultRow>(tenantId: string | null, text: string, values: unknown[]) {
+    return this.inTransaction(tenantId, client => client.query<R>(text, values))
+  }
+
   /**
-   * `run` in a transaction, run again once if PostgreSQL chose it as the victim of a deadlock (40P01) or a
-   * serialization failure (40001): it was rolled back whole.
+   * `run` in a transaction of the tenant (null: across tenants), run again once if PostgreSQL chose it as the victim of
+   * a deadlock (40P01) or a serialization failure (40001): it was rolled back whole.
    */
-  private async inTransaction<T>(run: (client: pg.PoolClient) => Promise<T>): Promise<T> {
+  private async inTransaction<T>(tenantId: string | null, run: (client: pg.PoolClient) => Promise<T>): Promise<T> {
     try {
-      return await this.transactionOnce(run)
+      return await this.transactionOnce(tenantId, run)
     } catch (err) {
       if (!retryable(err)) throw err
       this.retried++
-      return this.transactionOnce(run)
+      return this.transactionOnce(tenantId, run)
     }
   }
 
-  private async transactionOnce<T>(run: (client: pg.PoolClient) => Promise<T>): Promise<T> {
+  private async transactionOnce<T>(tenantId: string | null, run: (client: pg.PoolClient) => Promise<T>): Promise<T> {
     const client = await this.pool.connect()
     try {
-      await client.query('BEGIN')
+      // One round trip for both, hence no parameter: PostgreSQL takes several statements only without any.
+      await client.query(tenantId === null ? 'BEGIN' : `BEGIN; ${settingTenant(tenantId)}`)
       const out = await run(client)
       await client.query('COMMIT')
       return out
@@ -1359,7 +1381,7 @@ export class PgStore implements ReplicaStore {
   }
 
   async addWebhookSubscription(w: WebhookSubscriptionRecord, max: number) {
-    return this.inTransaction(async client => {
+    return this.inTransaction(w.tenantId, async client => {
       // One writer of a tenant's subscriptions at a time: the count and the write go together.
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`webhook_subscriptions|${w.tenantId}`])
       const { rows } = await client.query<{ n: number }>('SELECT count(*)::int AS n FROM webhook_subscriptions WHERE tenant_id = $1', [w.tenantId])
@@ -1373,7 +1395,7 @@ export class PgStore implements ReplicaStore {
   }
 
   async updateWebhookSubscription(w: WebhookSubscriptionRecord) {
-    return this.inTransaction(async client => {
+    return this.inTransaction(w.tenantId, async client => {
       if (!w.enabled) await this.lockPending(client, w.tenantId, w.id)
       // Every expression reads the row as it was: enabled again ($6 over a disabled one), it starts afresh.
       const r = await client.query(
@@ -1410,7 +1432,8 @@ export class PgStore implements ReplicaStore {
   }
 
   async renewWebhookSecret(tenantId: string, id: string, secretEnc: string, keepPreviousUntil: string | null, at: string) {
-    const r = await this.pool.query(
+    const r = await this.queryAs(
+      tenantId,
       'UPDATE webhook_subscriptions SET secret_prev_enc = CASE WHEN $4::timestamptz IS NULL THEN NULL ELSE secret_enc END, secret_prev_until = $4, secret_enc = $3, updated_at = $5 WHERE tenant_id = $1 AND id = $2',
       [tenantId, id, secretEnc, keepPreviousUntil, at]
     )
@@ -1418,16 +1441,16 @@ export class PgStore implements ReplicaStore {
   }
 
   async pauseWebhookSubscription(tenantId: string, id: string, until: string | null) {
-    await this.pool.query('UPDATE webhook_subscriptions SET paused_until = $3 WHERE tenant_id = $1 AND id = $2', [tenantId, id, until])
+    await this.queryAs(tenantId, 'UPDATE webhook_subscriptions SET paused_until = $3 WHERE tenant_id = $1 AND id = $2', [tenantId, id, until])
   }
 
   async resumeWebhookSubscription(tenantId: string, id: string) {
-    const r = await this.pool.query('UPDATE webhook_subscriptions SET paused_until = NULL, failures = 0, failing_since = NULL, backlog = 0, backlog_at = NULL WHERE tenant_id = $1 AND id = $2', [tenantId, id])
+    const r = await this.queryAs(tenantId, 'UPDATE webhook_subscriptions SET paused_until = NULL, failures = 0, failing_since = NULL, backlog = 0, backlog_at = NULL WHERE tenant_id = $1 AND id = $2', [tenantId, id])
     return !!r.rowCount
   }
 
   async disableFailingWebhookSubscription(tenantId: string, id: string, at: string) {
-    return this.inTransaction(async client => {
+    return this.inTransaction(tenantId, async client => {
       await this.lockPending(client, tenantId, id)
       const r = await client.query("UPDATE webhook_subscriptions SET enabled = false, disabled_reason = 'failing', updated_at = $3 WHERE tenant_id = $1 AND id = $2 AND enabled", [tenantId, id, at])
       if (r.rowCount) await this.failPending(client, id)
@@ -1436,7 +1459,7 @@ export class PgStore implements ReplicaStore {
   }
 
   async deleteWebhookSubscription(tenantId: string, id: string) {
-    return this.inTransaction(async client => {
+    return this.inTransaction(tenantId, async client => {
       // Its deliveries locked before it, in the order a claim and an outcome lock them (the cascade would lock the
       // subscription first, then them: a deadlock with either).
       await client.query('SELECT id FROM webhook_deliveries WHERE tenant_id = $1 AND subscription_id = $2 ORDER BY id FOR UPDATE', [tenantId, id])
@@ -1473,12 +1496,12 @@ export class PgStore implements ReplicaStore {
   }
 
   async getWebhookDomains(tenantId: string) {
-    const { rows } = await this.pool.query<{ domain: string }>('SELECT domain FROM webhook_domains WHERE tenant_id = $1 ORDER BY position', [tenantId])
+    const { rows } = await this.queryAs<{ domain: string }>(tenantId, 'SELECT domain FROM webhook_domains WHERE tenant_id = $1 ORDER BY position', [tenantId])
     return rows.map(r => r.domain)
   }
 
   async setWebhookDomains(tenantId: string, domains: string[]) {
-    await this.inTransaction(async client => {
+    await this.inTransaction(tenantId, async client => {
       await client.query('DELETE FROM webhook_domains WHERE tenant_id = $1', [tenantId])
       if (domains.length) await client.query('INSERT INTO webhook_domains (tenant_id, position, domain) SELECT $1, n, d FROM unnest($2::text[]) WITH ORDINALITY AS u(d, n)', [tenantId, domains])
     })
@@ -1489,7 +1512,7 @@ export class PgStore implements ReplicaStore {
    * has `maxPending` pending already (counted up to that many, no further), and counted in its `backlog`. How many
    * were queued pending, and the subscriptions it was recorded failed for.
    */
-  private async queueEvent(db: pg.Pool | pg.PoolClient, tenantId: string, eventId: string, eventType: WebhookEventType, body: string, at: Timestamp | undefined, options: WebhookQueueOptions = {}) {
+  private async queueEvent(db: pg.PoolClient, tenantId: string, eventId: string, eventType: WebhookEventType, body: string, at: Timestamp | undefined, options: WebhookQueueOptions = {}) {
     const { rows } = await db.query<{ status: string; subscription_id: string }>(
       `INSERT INTO webhook_deliveries (id, tenant_id, subscription_id, event_id, event_type, body, subject_user, status, last_error, created_at, next_attempt_at)
        SELECT ${NEW_DELIVERY_ID}, s.tenant_id, s.id, $2, $3, $4, $6,
@@ -1507,13 +1530,13 @@ export class PgStore implements ReplicaStore {
   }
 
   async enqueueWebhookEvent(tenantId: string, eventId: string, eventType: WebhookEventType, body: string, at: string | undefined, options?: WebhookQueueOptions) {
-    const { queued, backlogged } = await this.queueEvent(this.pool, tenantId, eventId, eventType, body, at, options)
+    const { queued, backlogged } = await this.inTransaction(tenantId, client => this.queueEvent(client, tenantId, eventId, eventType, body, at, options))
     if (backlogged.length) options?.onBacklog?.(backlogged)
     return queued
   }
 
   async enqueueWebhookDelivery(tenantId: string, subscriptionId: string, eventId: string, eventType: string, body: string, at: string | undefined, maxPending?: number, quota?: WebhookSendQuota) {
-    return this.inTransaction(async client => {
+    return this.inTransaction(tenantId, async client => {
       if (quota) await this.lockSends(client, tenantId)
       await this.lockSubscriptionSends(client, subscriptionId)
       const { rows: found } = await client.query<{ n: number }>(
@@ -1539,7 +1562,7 @@ export class PgStore implements ReplicaStore {
   async claimWebhookDeliveries(limit: number, caps: WebhookClaimCaps, at?: WebhookClaimTime) {
     if (limit <= 0) return []
     const claim = randomBytes(12).toString('hex')
-    return this.inTransaction(async client => {
+    return this.inTransaction(null, async client => {
       // Kept as the database writes them, to the microsecond: read into a Date (milliseconds), the time of the claim
       // would fall before a delivery queued in its last millisecond, left out of a claim it is due for (second review
       // 10b: one of two deliveries just queued claimed, 20 times in 300 on a fast database). Written in UTC (UTC_TEXT), not
@@ -1671,7 +1694,8 @@ export class PgStore implements ReplicaStore {
   }
 
   async listWebhookDeliveries(tenantId: string, subscriptionId: string, query: WebhookDeliveryQuery = {}) {
-    const { rows } = await this.pool.query<DeliveryRow>(
+    const { rows } = await this.queryAs<DeliveryRow>(
+      tenantId,
       `SELECT ${DELIVERY_COLUMNS} FROM webhook_deliveries
        WHERE tenant_id = $1 AND subscription_id = $2 AND ($3::timestamptz IS NULL OR (created_at, id) < ($3::timestamptz, $4::text)) AND ($5::text IS NULL OR status = $5)
        ORDER BY created_at DESC, id DESC LIMIT $6`,
@@ -1681,7 +1705,7 @@ export class PgStore implements ReplicaStore {
   }
 
   async replayWebhookDelivery(tenantId: string, subscriptionId: string, id: string, at?: string, maxPending?: number, quota?: WebhookSendQuota) {
-    return this.inTransaction(async client => {
+    return this.inTransaction(tenantId, async client => {
       if (quota) await this.lockSends(client, tenantId)
       await this.lockSubscriptionSends(client, subscriptionId)
       const found = async () =>
@@ -1792,7 +1816,7 @@ export class PgStore implements ReplicaStore {
     // PostgreSQL text holds no NUL, which the Gateway's keys carry (ownerKey): encoded, one key still one row key.
     const key = encodeURIComponent(rawKey)
     // The key's lock makes the count and the insert one step: two Gateways never both see room for the last event.
-    return this.inTransaction(async client => {
+    return this.inTransaction(null, async client => {
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`rate|${key}`])
       await client.query("DELETE FROM rate_events WHERE key = $1 AND at <= clock_timestamp() - $2::int * interval '1 millisecond'", [key, windowMs])
       const { rows } = await client.query<{ n: number }>('SELECT count(*)::int AS n FROM rate_events WHERE key = $1', [key])
@@ -1803,7 +1827,7 @@ export class PgStore implements ReplicaStore {
   }
 
   async eraseWebhookSubject(tenantId: string, userId: string) {
-    return this.inTransaction(async client => {
+    return this.inTransaction(tenantId, async client => {
       const r = await client.query("DELETE FROM webhook_deliveries WHERE tenant_id = $1 AND subject_user = $2 AND status <> 'pending'", [tenantId, userId])
       await client.query("UPDATE webhook_deliveries SET erase_body = true WHERE tenant_id = $1 AND subject_user = $2 AND status = 'pending'", [tenantId, userId])
       await client.query('DELETE FROM webhook_state WHERE tenant_id = $1 AND subject = $2', [tenantId, `presence:${userId}`])
@@ -1813,7 +1837,7 @@ export class PgStore implements ReplicaStore {
 
   async setWebhookState(change: WebhookStateChange, event: WebhookStateEvent, options?: WebhookQueueOptions) {
     const { tenantId, subject, state, holder } = change
-    const out = await this.inTransaction(async client => {
+    const out = await this.inTransaction(tenantId, async client => {
       // Told by the Gateway that holds the lease only, within the part of it its holder writes in: the row is read, not
       // locked (a renewal never waits for the writes under way), and another Gateway that takes the lease over writes
       // once the margin left after it is past (takeWebhookLease).
@@ -1868,7 +1892,8 @@ export class PgStore implements ReplicaStore {
   }
 
   async listWebhookStates(tenantId: string, prefix: string) {
-    const { rows } = await this.pool.query<{ subject: string; state: string }>(
+    const { rows } = await this.queryAs<{ subject: string; state: string }>(
+      tenantId,
       "SELECT subject, state FROM webhook_state WHERE tenant_id = $1 AND starts_with(subject, $2) ORDER BY subject",
       [tenantId, prefix]
     )
@@ -1877,7 +1902,8 @@ export class PgStore implements ReplicaStore {
 
   async addRecording(r: RecordingRecord) {
     try {
-      await this.pool.query(
+      await this.queryAs(
+        r.tenantId,
         'INSERT INTO recordings (id, tenant_id, extension, user_id, display_name, call_id, started_by, started_at, ended_at, state, size_bytes) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)',
         [r.id, r.tenantId, r.extension, r.userId ?? null, r.displayName ?? null, r.callId, r.startedBy, r.startedAt, r.endedAt ?? null, r.state, r.sizeBytes ?? null]
       )
@@ -1889,28 +1915,29 @@ export class PgStore implements ReplicaStore {
   }
 
   async getRecording(tenantId: string, id: string) {
-    const { rows } = await this.pool.query<RecordingRow>(`SELECT ${RECORDING_COLUMNS} FROM recordings WHERE tenant_id = $1 AND id = $2`, [tenantId, id])
+    const { rows } = await this.queryAs<RecordingRow>(tenantId, `SELECT ${RECORDING_COLUMNS} FROM recordings WHERE tenant_id = $1 AND id = $2`, [tenantId, id])
     return rows[0] ? recordingOf(rows[0]) : null
   }
 
   async getRecordingUnderWay(tenantId: string, callId: string) {
-    const { rows } = await this.pool.query<RecordingRow>(`SELECT ${RECORDING_COLUMNS} FROM recordings WHERE tenant_id = $1 AND call_id = $2 AND state = 'recording'`, [tenantId, callId])
+    const { rows } = await this.queryAs<RecordingRow>(tenantId, `SELECT ${RECORDING_COLUMNS} FROM recordings WHERE tenant_id = $1 AND call_id = $2 AND state = 'recording'`, [tenantId, callId])
     return rows[0] ? recordingOf(rows[0]) : null
   }
 
   async listRecordingsUnderWay(tenantId?: string) {
-    const { rows } = await this.pool.query<RecordingRow>(`SELECT ${RECORDING_COLUMNS} FROM recordings WHERE ($1::text IS NULL OR tenant_id = $1) AND state = 'recording' ORDER BY started_at, id`, [tenantId ?? null])
+    const { rows } = await this.queryAs<RecordingRow>(tenantId ?? null, `SELECT ${RECORDING_COLUMNS} FROM recordings WHERE ($1::text IS NULL OR tenant_id = $1) AND state = 'recording' ORDER BY started_at, id`, [tenantId ?? null])
     return rows.map(recordingOf)
   }
 
   async listRecordings(tenantId: string, limit?: number) {
-    const { rows } = await this.pool.query<RecordingRow>(`SELECT ${RECORDING_COLUMNS} FROM recordings WHERE tenant_id = $1 ORDER BY started_at DESC, id DESC LIMIT $2`, [tenantId, clampLimit(limit)])
+    const { rows } = await this.queryAs<RecordingRow>(tenantId, `SELECT ${RECORDING_COLUMNS} FROM recordings WHERE tenant_id = $1 ORDER BY started_at DESC, id DESC LIMIT $2`, [tenantId, clampLimit(limit)])
     return rows.map(recordingOf)
   }
 
   async updateRecording(tenantId: string, id: string, from: Recording['state'][], change: Partial<Pick<RecordingRecord, 'state' | 'endedAt' | 'sizeBytes'>> & { forget?: boolean }) {
     try {
-      const { rows } = await this.pool.query<RecordingRow>(
+      const { rows } = await this.queryAs<RecordingRow>(
+        tenantId,
         `UPDATE recordings SET state = coalesce($4, state), ended_at = coalesce($5, ended_at), size_bytes = coalesce($6, size_bytes),
            user_id = CASE WHEN $7 THEN NULL ELSE user_id END, display_name = CASE WHEN $7 THEN NULL ELSE display_name END
          WHERE tenant_id = $1 AND id = $2 AND state = ANY($3::text[]) RETURNING ${RECORDING_COLUMNS}`,
@@ -1924,7 +1951,8 @@ export class PgStore implements ReplicaStore {
   }
 
   async listRecordingsToErase(before: string | null, limit: number, tenantId?: string) {
-    const { rows } = await this.pool.query<RecordingRow>(
+    const { rows } = await this.queryAs<RecordingRow>(
+      tenantId ?? null,
       `SELECT ${RECORDING_COLUMNS} FROM recordings
        WHERE ($3::text IS NULL OR tenant_id = $3) AND (state = 'erasing' OR ($1::timestamptz IS NOT NULL AND state IN ('ready', 'failed') AND started_at < $1))
        ORDER BY started_at, id LIMIT $2`,
@@ -1934,7 +1962,7 @@ export class PgStore implements ReplicaStore {
   }
 
   async eraseRecordingsOf(tenantId: string, userId: string) {
-    const r = await this.pool.query("UPDATE recordings SET state = 'erasing' WHERE tenant_id = $1 AND user_id = $2 AND state IN ('ready', 'failed')", [tenantId, userId])
+    const r = await this.queryAs(tenantId, "UPDATE recordings SET state = 'erasing' WHERE tenant_id = $1 AND user_id = $2 AND state IN ('ready', 'failed')", [tenantId, userId])
     return r.rowCount ?? 0
   }
 
@@ -1944,11 +1972,12 @@ export class PgStore implements ReplicaStore {
   }
 
   async addSupervisionLog(tenantId: string, e: SupervisionLogEntry) {
-    await this.pool.query('INSERT INTO supervision_log (tenant_id, at, actor, action, extension, recording_id) VALUES ($1, $2, $3, $4, $5, $6)', [tenantId, e.at, e.actor, e.action, e.extension ?? null, e.recordingId ?? null])
+    await this.queryAs(tenantId, 'INSERT INTO supervision_log (tenant_id, at, actor, action, extension, recording_id) VALUES ($1, $2, $3, $4, $5, $6)', [tenantId, e.at, e.actor, e.action, e.extension ?? null, e.recordingId ?? null])
   }
 
   async listSupervisionLog(tenantId: string, limit?: number) {
-    const { rows } = await this.pool.query<{ at: Timestamp; actor: string; action: SupervisionLogEntry['action']; extension: string | null; recording_id: string | null }>(
+    const { rows } = await this.queryAs<{ at: Timestamp; actor: string; action: SupervisionLogEntry['action']; extension: string | null; recording_id: string | null }>(
+      tenantId,
       'SELECT at, actor, action, extension, recording_id FROM supervision_log WHERE tenant_id = $1 ORDER BY at DESC, id DESC LIMIT $2',
       [tenantId, clampLimit(limit)]
     )

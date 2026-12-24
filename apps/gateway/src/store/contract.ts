@@ -1783,6 +1783,7 @@ export const storeContract = (name: string, make: () => Promise<Store>, replica:
       expect(await s.getRecordingUnderWay('A', '1792479546.12')).toMatchObject({ id: R1, userId: 'bdurand', displayName: 'Bob Durand' })
       expect(await s.getRecordingUnderWay('A', '1792479546.99')).toBeNull()
       expect((await s.listRecordingsUnderWay('A')).map(r => r.id)).toEqual([R1])
+      expect((await s.listRecordingsUnderWay()).map(r => r.id).sort()).toEqual([R1, R2].sort())
       expect(await s.getRecording('B', R1)).toBeNull()
       // Closing: only from the state it is in; a second closing, or one of a recording erased meanwhile, changes nothing.
       expect(await s.updateRecording('B', R1, ['recording'], { state: 'ready' })).toBeNull()
