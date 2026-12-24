@@ -139,3 +139,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Crash-- (CTO), 2026-12-24. The details (the names of the messages, what the page says and how often, which orders it takes): default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: the person's calls follow them in every Twake app, and the app around never gets the microphone, the SIP password nor a way to pick up a call.
 - Scope: `apps/web` (`barCalls.tsx`, `ds/CallWindow`, `server`). `BAR_ORIGINS` lists the origins of the bars: they may frame this page and the return of its sign-in, no other page, and the page talks to them only. The page says its calls, the height of its window and how far the person drags it; it takes the orders decline, mute, unmute and hang up. The prop of the bar and its warning are in twake-libs.
+
+## 2026-12-24, [UI] The number field of the dialer finds people
+
+- Decision: where the platform has the search, the field takes a name or a number. Two characters with a letter show the people found in place of the keys. A click calls someone who has an extension; the others are greyed, with their email. Enter in the field goes to the first person who can be called, and calls nobody. Escape or an empty field brings the keys back.
+- Decided by: rezk2ll (platform team), 2026-12-24, for the search in the dialer. The details: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: one field is enough to call someone, and Twake Contacts beside it has its own search. Enter alone could call the wrong person while the results change.
+- Scope: `apps/web` (`pages/Dialer.tsx`, `components/PeopleResults.tsx`, `ds/ResultList`). On a phone, the field opens the keyboard with letters; the keys on screen stay for digits.

@@ -8,6 +8,8 @@ import { useT } from '../i18n/useT.js'
 import { describeCallError } from '../components/callErrors.js'
 import { tellIfWaiting } from '../microphoneWait.js'
 import { usePhone } from '../softphone.js'
+import { usePeopleSearch } from '../usePeopleSearch.js'
+import { PeopleResults } from '../components/PeopleResults.js'
 import { CallButton } from '../ds/CallButton/CallButton.js'
 import { BackspaceIcon, CallRow, Key, Keypad, NumberField } from '../ds/Keypad/Keypad.js'
 
@@ -44,6 +46,13 @@ export const Dialer = () => {
     } else return
     setParams({}, { replace: true })
   }, [params, setParams])
+  const search = usePeopleSearch(/\p{L}/u.test(number) ? number : '')
+  const searchable = search.status !== 'off'
+  const searching = searchable && search.status !== 'idle'
+  const field = useRef<HTMLInputElement>(null)
+  const form = useRef<HTMLFormElement>(null)
+  // One call at a time: the browser may be asking for the microphone.
+  const [placing, setPlacing] = useState(false)
   // The Gateway can place the call for us (click-to-call) or the browser does it itself (softphone registered).
   const [gatewayCalls, setGatewayCalls] = useState<boolean | null>(null)
   // Click-to-call (ADR 0033): the Gateway can also ring the person's own phone (desk phone, Linphone) and have it call.
@@ -115,44 +124,58 @@ export const Dialer = () => {
     else press(k)
   }
   // The Gateway answers once the person's phone answered (click-to-call, ADR 0033): meanwhile, it rings.
-  const callOnPhone = async (target: string) => {
-    setStatus({ kind: 'info', text: t('dialer.ringPhone', { number: formatNumber(number) }) })
+  const callOnPhone = async (target: string, dialled: string) => {
+    setStatus({ kind: 'info', text: t('dialer.ringPhone', { number: formatNumber(dialled) }) })
     await client.originate(target, crypto.randomUUID())
-    setStatus({ kind: 'info', text: t('dialer.placed', { number: formatNumber(number) }) })
+    setStatus({ kind: 'info', text: t('dialer.placed', { number: formatNumber(dialled) }) })
   }
   const submitOnPhone = async () => {
     const target = toDialTarget(number)
     if (!target || ringing) return
     setRinging(true)
     try {
-      await callOnPhone(target)
+      await callOnPhone(target, number)
     } catch (err) {
       setStatus({ kind: 'error', text: t('dialer.failed', { reason: describeCallError(err, t) }) })
     } finally {
       setRinging(false)
     }
   }
-  const submit = async (e: FormEvent) => {
-    e.preventDefault()
-    const target = toDialTarget(number)
-    if (!target) return
-    setStatus({ kind: 'info', text: t('dialer.placing', { number: formatNumber(number) }) })
+  const place = async (dialled: string) => {
+    const target = toDialTarget(dialled)
+    if (!target || placing) return
+    setPlacing(true)
+    setStatus({ kind: 'info', text: t('dialer.placing', { number: formatNumber(dialled) }) })
     try {
       if (phone.state === 'registered') {
         // The call panel takes over from here: the status line has nothing more to say.
         await tellIfWaiting(phone.call(target), () => setStatus({ kind: 'info', text: t('dialer.microphone') }))
         setStatus(null)
-        setNumber('')
+        setNumber(n => (n === dialled ? '' : n))
       } else if (gatewayCallsNow) {
         if (ringing) return
         setRinging(true)
-        await callOnPhone(target).finally(() => setRinging(false))
+        await callOnPhone(target, dialled).finally(() => setRinging(false))
       } else {
         setStatus({ kind: 'error', text: t('dialer.notRegistered') })
       }
     } catch (err) {
       setStatus({ kind: 'error', text: t('dialer.failed', { reason: describeCallError(err, t) }) })
+    } finally {
+      setPlacing(false)
     }
+  }
+  const submit = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    // The results may change under the key: Enter goes to the first person who can be called, and calls nobody.
+    if (!searching) void place(number)
+    else if (search.status === 'done') e.currentTarget.querySelector<HTMLElement>('li [role="button"]')?.focus()
+  }
+  const callPerson = (extension: string) => {
+    typed(extension)
+    // The row that had the focus goes. Not to the field: a touch screen would open its keyboard.
+    form.current?.focus()
+    if (canCall) void place(extension)
   }
 
   return (
@@ -163,39 +186,70 @@ export const Dialer = () => {
       {gatewayCalls === false && phone.state === 'off' ? <Alert severity="info" role="status" className="u-mb-1">{t('dialer.unavailable')}</Alert> : null}
       {dialed === null ? <Alert severity="error" role="alert" className="u-mb-1">{t('dialer.invalidDial')}</Alert> : null}
       {phone.state === 'failed' || phone.state === 'unregistered' ? <Alert severity="info" role="status" className="u-mb-1">{t('dialer.notRegistered')}</Alert> : null}
-      <form onSubmit={e => void submit(e)}>
-        <NumberField id="number" label={t('dialer.number')} type="tel" fullWidth className="u-mb-1-half" slotProps={{ htmlInput: { inputMode: 'tel', autoComplete: 'off' } }} value={number} onChange={e => typed(e.target.value)} />
-        <Keypad role="group" aria-label={t('dialer.title')}>
-          {KEYS.map(([k, letters]) => (
-            <Key
-              key={k}
-              type="button"
-              onClick={() => click(k)}
-              onPointerDown={() => startHold(k)}
-              onPointerUp={endHold}
-              onPointerLeave={endHold}
-              onContextMenu={e => k === '0' && e.preventDefault()}
-              aria-label={k === '0' ? t('dialer.zeroPlus') : k}
-            >
-              {k}
-              {letters ? <small aria-hidden="true">{letters}</small> : null}
-            </Key>
-          ))}
-        </Keypad>
-        <CallRow>
-          <CallButton ref={callButton} type="submit" tone="answer" aria-label={t('dialer.call')} disabled={!canCall || !toDialTarget(number)}>
-            <SvgIcon component={Telephone} inheritViewBox />
-          </CallButton>
-          <IconButton onClick={() => setNumber(n => n.slice(0, -1))} aria-label={t('dialer.backspace')} disabled={!number}>
-            <BackspaceIcon />
-          </IconButton>
-        </CallRow>
-        {/* This browser has a phone: the person may still ring their own phone instead. Never from a link alone (ADR 0031). */}
-        {onPhone && phone.state !== 'off' ? (
-          <Button type="button" variant="text" fullWidth className="u-mt-1" onClick={() => void submitOnPhone()} disabled={ringing || !toDialTarget(number)}>
-            {t('dialer.callOnPhone')}
-          </Button>
-        ) : null}
+      <form
+        ref={form}
+        tabIndex={-1}
+        onSubmit={submit}
+        onKeyDownCapture={e => {
+          // Enter held down goes to a person, then would call them.
+          if (e.key !== 'Enter' || !e.repeat) return
+          e.preventDefault()
+          e.stopPropagation()
+        }}
+        onKeyDown={e => {
+          if (e.key !== 'Escape' || !searching) return
+          typed('')
+          field.current?.focus()
+        }}
+      >
+        <NumberField
+          id="number"
+          inputRef={field}
+          label={t(searchable ? 'dialer.nameOrNumber' : 'dialer.number')}
+          type={searchable ? 'text' : 'tel'}
+          fullWidth
+          className="u-mb-1-half"
+          slotProps={{ htmlInput: { inputMode: searchable ? 'text' : 'tel', autoComplete: 'off', ...(searchable ? { maxLength: 100 } : {}) } }}
+          value={number}
+          onChange={e => typed(e.target.value)}
+        />
+        {searching ? (
+          <PeopleResults {...search} disabled={placing} onCall={callPerson} />
+        ) : (
+          <>
+            <Keypad role="group" aria-label={t('dialer.title')}>
+              {KEYS.map(([k, letters]) => (
+                <Key
+                  key={k}
+                  type="button"
+                  onClick={() => click(k)}
+                  onPointerDown={() => startHold(k)}
+                  onPointerUp={endHold}
+                  onPointerLeave={endHold}
+                  onContextMenu={e => k === '0' && e.preventDefault()}
+                  aria-label={k === '0' ? t('dialer.zeroPlus') : k}
+                >
+                  {k}
+                  {letters ? <small aria-hidden="true">{letters}</small> : null}
+                </Key>
+              ))}
+            </Keypad>
+            <CallRow>
+              <CallButton ref={callButton} type="submit" tone="answer" aria-label={t('dialer.call')} disabled={!canCall || !toDialTarget(number)}>
+                <SvgIcon component={Telephone} inheritViewBox />
+              </CallButton>
+              <IconButton onClick={() => setNumber(n => n.slice(0, -1))} aria-label={t('dialer.backspace')} disabled={!number}>
+                <BackspaceIcon />
+              </IconButton>
+            </CallRow>
+            {/* This browser has a phone: the person may still ring their own phone instead. Never from a link alone (ADR 0031). */}
+            {onPhone && phone.state !== 'off' ? (
+              <Button type="button" variant="text" fullWidth className="u-mt-1" onClick={() => void submitOnPhone()} disabled={ringing || !toDialTarget(number)}>
+                {t('dialer.callOnPhone')}
+              </Button>
+            ) : null}
+          </>
+        )}
       </form>
       {status ? (
         <Alert severity={status.kind} className="u-mt-1" role={status.kind === 'error' ? 'alert' : 'status'}>
