@@ -42,7 +42,7 @@ const Frame = styled(Paper, { shouldForwardProp: prop => prop !== 'expanded' && 
   flexDirection: 'column',
   overflow: 'hidden',
   color: theme.vars.palette.text.primary,
-  backgroundColor: '#1d212b',
+  backgroundColor: theme.vars.palette.background.default,
   backgroundImage: 'none',
   ...(expanded
     ? { top: TOP_BAR, left: 0, right: 0, bottom: 0, borderRadius: 0 }
