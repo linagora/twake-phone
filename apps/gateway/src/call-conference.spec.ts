@@ -756,10 +756,13 @@ describe("a conference goes to Meet's room (POST /conferences/:id/visio, step 8d
     expect((await s.store.getConference(MEET.id))?.ownerUserId).toBe('alice')
     // Only the owner reads it.
     expect((await state(s, made, 'bob')).statusCode).toBe(403)
+    // To another organisation, it is a conference that does not exist.
+    expect((await s.app.inject({ method: 'POST', url: `/api/v1/conferences/${made}/visio/leave`, headers: { ...s.as('alice'), 'x-dev-tenant': 'elsewhere' } })).statusCode).toBe(204)
     const left = await leave(s, made)
     expect(left.json()).toEqual({ left: true, remaining: [] })
     expect(await s.store.getConference(made)).toBeNull()
     expect((await leave(s, made)).statusCode).toBe(204)
+    expect((await s.app.inject({ method: 'POST', url: `/api/v1/conferences/${made}/visio/leave` })).statusCode).toBe(401)
   })
 
   it("ends the person's own call at once when everyone is called again in the place of their call", async () => {

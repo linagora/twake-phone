@@ -3778,8 +3778,9 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       // old room; the person's own call and the old room end only when no one else is left in it (a person who could not be
       // called again, or who was added meanwhile, is never left alone): otherwise it says who stays. Replayable.
       v1.post<{ Params: { id: string } }>('/conferences/:id/visio/leave', async (req, reply) => {
+        const asker = await whoIs(req)
         const old = await store.getConference(req.params.id)
-        if (!old) return reply.code(204).send()
+        if (!old || old.tenantId !== asker.tenantId) return reply.code(204).send()
         const { user, bridge, record } = await owned(req, req.params.id)
         const visio = await store.getVisio(record.meetingId)
         if (!visio) return reply.code(404).send({ statusCode: 404, code: 'VISIO_NONE', error: 'Not Found', message: 'This conference is not going to video' })
