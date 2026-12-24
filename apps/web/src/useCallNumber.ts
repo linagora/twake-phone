@@ -4,6 +4,7 @@ import { toDialTarget } from '@twake/telephony-client'
 import { describeCallError } from './components/callErrors.js'
 import { useGateway } from './gateway.js'
 import { useT } from './i18n/useT.js'
+import { tellIfWaiting } from './microphoneWait.js'
 import { usePhone } from './softphone.js'
 
 /**
@@ -39,7 +40,7 @@ export const useCallNumber = (onError: (text: string | null) => void = () => und
     }
     placing.current = true
     try {
-      await phone.call(target)
+      await tellIfWaiting(phone.call(target), () => onError(t('dialer.microphone')))
     } catch (err) {
       onError(t('dialer.failed', { reason: describeCallError(err, t) }))
     } finally {

@@ -6,6 +6,7 @@ import { formatNumber, toDialTarget } from '@twake/telephony-client'
 import { useGateway } from '../gateway.js'
 import { useT } from '../i18n/useT.js'
 import { describeCallError } from '../components/callErrors.js'
+import { tellIfWaiting } from '../microphoneWait.js'
 import { usePhone } from '../softphone.js'
 import { CallButton } from '../ds/CallButton/CallButton.js'
 import { BackspaceIcon, CallRow, Key, Keypad, NumberField } from '../ds/Keypad/Keypad.js'
@@ -139,7 +140,7 @@ export const Dialer = () => {
     try {
       if (phone.state === 'registered') {
         // The call panel takes over from here: the status line has nothing more to say.
-        await phone.call(target)
+        await tellIfWaiting(phone.call(target), () => setStatus({ kind: 'info', text: t('dialer.microphone') }))
         setStatus(null)
         setNumber('')
       } else if (gatewayCallsNow) {
