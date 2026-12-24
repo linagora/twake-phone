@@ -820,7 +820,7 @@ route {
 		remove_hf("P-Asserted-Identity");
 		remove_hf("P-Preferred-Identity");
 		remove_hf("Remote-Party-ID");
-		$ru = "sip:" + $rU + "@${SIP_DOMAIN}";
+		$ru = "sip:" + $rU + "@" + $socket_in(ip);
 	}
 	# The socket of the lines of Wazo (step 11c-1): its keepalives, and its INVITE to a person's windows.
 	if ($var(wline) == 1 && $var(ctc_call) == 0) {
@@ -1068,18 +1068,36 @@ route {
 	}
 	consume_credentials();
 	# The organisation of the call (ADR 0036): that of the domain called, which must be the caller's own (a phone never
-	# calls into another organisation's domain). A room's call and a click-to-call are the stack's own organisation's
-	# (SIP_DOMAIN): one Meet and one Wazo tenant serve it (per organisation: to come).
-	if ($var(meet) == 1 || $var(ctc_call) == 1)
-		route(tenant, "${SIP_DOMAIN}");
-	if ($avp(tenant) == NULL || ($var(meet) == 0 && $var(ctc_call) == 0 && $(fd{s.tolower}) != $avp(domain))) {
+	# calls into another organisation's domain). LiveKit SIP and Wazo call the address of our socket, for every
+	# organisation: a room's call and a click-to-call are those of the organisation of their grant (read here, checked
+	# and taken with the transaction: route[meet_source]), in its newest domain (two while it changes: claimDomain).
+	if ($var(meet) == 1 || $var(ctc_call) == 1) {
+		$(avp(tenant)[*]) = NULL;
+		$var(grant_rc) = -2;
+		if ($avp(meet_grant) =~ "^[0-9a-f]{32}$") {
+			$var(grant_dom) = "";
+			sql_query_one("SELECT d.domain FROM dial_out_grants g JOIN sip_domains d ON d.tenant_id = g.tenant_id WHERE g.token = '$avp(meet_grant)' ORDER BY d.updated_at DESC LIMIT 1", "$var(grant_dom)");
+			$var(grant_rc) = $rc;
+			if ($var(grant_rc) > 0)
+				route(tenant, $var(grant_dom));
+		}
+		if ($var(grant_rc) == -2) {
+			xlog("L_NOTICE", "call $ci from $fU to $rU refused: no grant of the Gateway\n");
+			append_to_reply("Twake-Call-Refused: not-granted\r\n");
+			send_reply(403, "Not Granted");
+			exit;
+		}
+		if ($avp(tenant) == NULL) {
+			xlog("L_WARN", "call $ci from $fU to $rU: the organisation of its grant not read ($var(grant_rc))\n");
+			send_reply(503, "Service Unavailable");
+			exit;
+		}
+		$rd = $avp(domain);
+	} else if ($avp(tenant) == NULL || $(fd{s.tolower}) != $avp(domain)) {
 		xlog("L_NOTICE", "call $ci from $fu to $ru refused: not within one organisation's domain\n");
 		send_reply(403, "Forbidden");
 		exit;
 	}
-	# LiveKit SIP and Wazo call the address of our socket; the phones are registered in the organisation's domain.
-	if ($var(meet) == 1 || $var(ctc_call) == 1)
-		$rd = $avp(domain);
 	# Who calls is told by this script only (the From's display, route[caller_name]): no identity a phone asserts
 	# passes on. Nor that a room calls (Twake-Room), for which window (Twake-Join, step 8b) or from which conference
 	# (Twake-Conference, review 8b, n°2): this script says it of the room's calls it let through

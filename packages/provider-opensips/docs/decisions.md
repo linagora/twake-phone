@@ -100,3 +100,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: the brief of the task (main session, 2026-12-24). Not yet confirmed by Quentin Valmori.
 - Why: the end of a call comes in one UDP datagram; without it, the call stayed in progress until the next resync.
 - Scope: tracker.ts, index.ts, outbound.ts. Two reads, since one alone could be wrong about a call that is changing. Completes ADR 0011.
+
+## 2026-12-24, [Architecture] A room's call and a click-to-call are those of the organisation of their grant
+
+- Decision: OpenSIPS reads the organisation of these calls from the grant the Gateway wrote (`dial_out_grants.tenant_id`), before anything else of the call. Its phones, trunk, rules, limits and CDR follow. A call whose grant is unknown is refused at once (403, `not-granted`).
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: LiveKit SIP and Wazo call the address of a socket, which names no organisation, and extension 101 exists in several.
+- Scope: the main route. The grant is still checked and taken in `route[meet_source]`. LiveKit SIP keeps one account for the whole stack. Completes ADR 0018, 0033 and 0036.

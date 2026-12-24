@@ -1,8 +1,9 @@
 // The trunks of several organisations on one SIP stack (ADR 0036), without a browser: acme and beta are customers of the
 // same operator, which calls from one address, and both have an extension 101 and 102; gamma has no trunk. Same stack
 // and variables as trunk.sip.mjs (SIP_UDP, SIP_TRUNK, TRUNK_ADVERTISE, OPENSIPS_DB_URL, OPENSIPS_MI_URL), and
-// the stack's TRUNK_DENSITY, to run after it, never at the same time. Fictional numbers only. What it writes is
-// removed at the end.
+// the stack's TRUNK_DENSITY, to run after it, never at the same time. These steps play LiveKit SIP (SIP_MEET,
+// MEET_SIP_USER, MEET_SIP_PASSWORD, as there) and Wazo's Asterisk (SIP_WAZO_LINES, the stack's socket for its lines).
+// Fictional numbers only. What it writes is removed at the end.
 import { randomBytes } from 'node:crypto'
 import { createSocket } from 'node:dgram'
 import pg from 'pg'
@@ -19,6 +20,11 @@ const TRUNK_ADVERTISE = process.env.TRUNK_ADVERTISE ?? ''
 const DB_URL = process.env.OPENSIPS_DB_URL ?? 'postgres://twake:twake@127.0.0.1:54320/twake'
 const [miHost, miPort] = (process.env.OPENSIPS_MI_URL ?? 'udp:127.0.0.1:8880').replace(/^udp:/, '').split(':')
 const TRUNK_DENSITY = Number(process.env.TRUNK_DENSITY ?? 600)
+const SIP_MEET = process.env.SIP_MEET ?? '127.0.0.1:5090'
+const MEET_SIP_USER = process.env.MEET_SIP_USER ?? 'livekit'
+// The development stack's, never a real one.
+const MEET_SIP_PASSWORD = process.env.MEET_SIP_PASSWORD ?? 'twake-meet-dev-only'
+const SIP_WAZO_LINES = process.env.SIP_WAZO_LINES ?? '127.0.0.2:5096'
 const PASSWORD = 'not-a-real-password'
 /** timer_route[default_trunk] reads the default trunks every 15 s. */
 const DEFAULT_TRUNK_READ_MS = 17_000
@@ -67,13 +73,14 @@ const org = async (name, { user, number, sources, extensions = ['101', '102'] })
     await prov.setSipSecret(ext, secret, `${tenantId}-${ext}`)
     phones[ext] = await sipPhone({ proxy: SIP_UDP, domain, user: ext, password: secret })
   }
-  if (!user) return { tenantId, prov, tables, phones }
+  const grants = prov.dialOutGrants({ tenantId })
+  if (!user) return { tenantId, prov, tables, phones, grants }
   // The operator's side of this customer: its own account and port, the address every customer has.
   const operator = await startOperator({ opensips: SIP_TRUNK, user, password: PASSWORD, nat })
   // The same ids in both organisations: they are only unique within one.
   const trunk = { id: 'main', auth: 'register', domain: 'operator.example', proxies: [operator.address], ...(sources ? { sources } : {}), username: user, password: PASSWORD, codecs: ['PCMA'], numberFormat: 'e164', defaultNumber: `${number}0` }
   const did = { id: 'desk', trunkId: 'main', first: `${number}1`, last: `${number}1`, target: '101' }
-  return { tenantId, prov, tables, phones, operator, trunk, did }
+  return { tenantId, prov, tables, phones, grants, operator, trunk, did }
 }
 
 const acme = await org('acme', { user: 'acme-line', number: '+3319900040' })
@@ -109,6 +116,29 @@ const isRefused = async (operator, number, status, options) => {
   const answer = await placed.final
   expect(`the call to ${number}`, answer.status === status, answer.first)
   for (const o of orgs) for (const p of Object.values(o.phones)) expect(`${p.user} of ${o.tenantId} did not ring`, !rang(p, placed.callId))
+}
+// The calls the platform places at the name of a 101, each with the Gateway's grant: LiveKit SIP for a room, Wazo for a
+// click-to-call. Neither names an organisation: both call the address of their socket.
+const placers = [
+  {
+    via: 'meet',
+    phone: await sipPhone({ proxy: SIP_MEET, domain: SIP_MEET, user: MEET_SIP_USER, password: MEET_SIP_PASSWORD, from: '101' }),
+    grant: (o, number, ext = '101') => o.grants.grant(ext, number)
+  },
+  {
+    via: 'click-to-call',
+    phone: await sipPhone({ proxy: SIP_WAZO_LINES, domain: SIP_WAZO_LINES, user: '101' }),
+    grant: (o, number, ext = '101') => o.grants.grantClickToCall(ext, number)
+  }
+]
+const granted = async (placer, o, number) => placer.phone.dial(number, { extra: [`X-Twake-Grant: ${await placer.grant(o, number)}`] })
+const cdrOf = async callId => {
+  for (let i = 0; i < 50; i++) {
+    const row = (await db.query('SELECT tenant_id, caller, via FROM acc WHERE callid = $1', [callId])).rows[0]
+    if (row) return row
+    await sleep(100)
+  }
+  throw new Error(`no CDR of ${callId}`)
 }
 /** A second number of acme, to its 102, that no call reaches before the steps about it. */
 const second = { ...acme.did, id: 'second', first: '+33199000402', last: '+33199000402', target: '102' }
@@ -200,6 +230,38 @@ try {
     for (const o of [acme, beta]) expect('nothing sent', !sentTo(o.operator, call))
   })
 
+  for (const placer of placers) {
+    await step(`${placer.via}: a call placed at the name of a 101 is that of the organisation whose grant it carries: its 102 rings, its trunk and its number, its CDR`, async () => {
+      for (const [o, other] of [[acme, beta], [beta, acme]]) {
+        const inside = await granted(placer, o, '102')
+        expect('answered', inside.final.status === 200, inside.final.first)
+        expect('its 102 rang', rang(o.phones['102'], inside.callId))
+        expect("the other organisation's 102 did not", !rang(other.phones['102'], inside.callId))
+        await placer.phone.hangup(inside)
+        const cdr = await cdrOf(inside.callId)
+        expect('the CDR', cdr.tenant_id === o.tenantId && cdr.caller === '101' && cdr.via === placer.via, JSON.stringify(cdr))
+        o.operator.state.next.push({ reply: '486 Busy Here' })
+        const out = await granted(placer, o, '0199009999')
+        const at = await o.operator.until('the call out', () => o.operator.state.invites.find(c => c.callId === out.callId), 10_000)
+        expect('the number presented', header(at.invite, 'from').includes(`sip:${o.did.first}@`), header(at.invite, 'from'))
+        expect("nothing on the other organisation's trunk", !sentTo(other.operator, out))
+      }
+    })
+
+    await step(`${placer.via}: without a trunk, no call out through those of the others; a grant for a person of another organisation only, or none, is refused (403)`, async () => {
+      const out = await granted(placer, gamma, '0199009999')
+      expect('without a trunk', out.final.status >= 400, out.final.first)
+      for (const o of [acme, beta]) expect('nothing sent', !sentTo(o.operator, out))
+      const notGranted = (what, call) => {
+        expect(what, call.final.status === 403 && header(call.final, 'twake-call-refused') === 'not-granted', `${call.final.first} ${header(call.final, 'twake-call-refused')}`)
+        for (const o of orgs) for (const p of Object.values(o.phones)) expect(`${p.user} of ${o.tenantId} did not ring`, !rang(p, call.callId))
+      }
+      // gamma has no 102.
+      notGranted('the grant of a 102 of gamma', await placer.phone.dial('101', { extra: [`X-Twake-Grant: ${await placer.grant(gamma, '101', '102')}`] }))
+      notGranted('a grant nobody gave', await placer.phone.dial('102', { extra: [`X-Twake-Grant: ${randomBytes(16).toString('hex')}`] }))
+    })
+  }
+
   await step('a number or a registration of another organisation is refused (409), and changes nothing', async () => {
     const refusal = (trunk, did) => beta.tables.set([trunk], [did]).then(() => undefined, err => `${err.statusCode} ${err.code}`)
     const number = await refusal(beta.trunk, { ...beta.did, first: acme.did.first, last: acme.did.first })
@@ -286,13 +348,14 @@ try {
     await comesIn(beta.operator, beta.did.first, beta, acme)
   })
 } finally {
+  for (const { phone } of placers) await phone.close().catch(() => undefined)
   for (const o of orgs) {
     await o.tables.set([], []).catch(err => console.log(`trunks not removed: ${err.message}`))
     for (const [ext, p] of Object.entries(o.phones)) {
       await p.close().catch(() => undefined)
       await o.prov.removeSipSecret(ext).catch(() => undefined)
     }
-    await db.query('DELETE FROM sip_domains WHERE tenant_id = $1', [o.tenantId]).catch(() => undefined)
+    for (const table of ['sip_domains', 'dial_out_grants']) await db.query(`DELETE FROM ${table} WHERE tenant_id = $1`, [o.tenantId]).catch(() => undefined)
     await o.prov.close()
     await o.operator?.close()
   }

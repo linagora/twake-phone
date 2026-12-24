@@ -177,12 +177,17 @@ jobs:
       # Le trunk tel que le script d'OpenSIPS le traite, sans navigateur (téléphones SIP et opérateurs simulés en
       # Node) : une fois, il ne dépend d'aucun navigateur.
       # OpenSIPS y est tué (SIGKILL) puis relancé pendant des appels : ils doivent survivre (revue 6b, n°5).
+      # SIP_DOMAIN y est un autre nom que l'adresse des sockets, comme en production ; la suite reprend le défaut.
       - name: Trunk SIP (téléphones et opérateurs simulés, sans navigateur)
         if: matrix.browser == 'chromium'
         run: |
+          docker compose -f docker/docker-compose.sip.yml up -d --wait --wait-timeout 120 opensips
           node apps/web/test/trunk.sip.mjs
           node apps/web/test/trunk-orgs.sip.mjs
+          env -u SIP_DOMAIN -u SIP_ADVERTISE docker compose -f docker/docker-compose.sip.yml up -d --wait --wait-timeout 120 opensips
         env:
+          SIP_DOMAIN: platform.test
+          SIP_ADVERTISE: 127.0.0.1
           OPENSIPS_DB_URL: postgres://twake:twake@127.0.0.1:54320/twake
           OPENSIPS_RESTART: docker compose -f docker/docker-compose.sip.yml kill -s KILL opensips && docker compose -f docker/docker-compose.sip.yml up -d --wait --wait-timeout 120 opensips
       - name: e2e SIP (trois personnes dans ${{ matrix.browser }}, micro simulé, OpenSIPS, rtpengine, Wazo, LinTO STT et Synapse en Docker)
