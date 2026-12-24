@@ -19,7 +19,7 @@ export interface TenantIntegration {
   secretsEnc: string
 }
 
-export type MappingSource = 'manual' | 'ldap'
+export type MappingSource = 'manual' | 'ldap' | 'event'
 
 export interface UserMapping {
   tenantId: string
@@ -27,7 +27,7 @@ export interface UserMapping {
   extension: string
   displayName?: string
   department?: string
-  /** Who wrote it: an administrator (or DEV_USER_MAP), or the directory synchronisation. Absent means manual. */
+  /** Who wrote it: an administrator (or DEV_USER_MAP), the directory synchronisation, or the member events. Absent means manual. */
   source?: MappingSource
   /** When the synchronisation last wrote this row (ISO 8601); an unchanged row keeps its date. */
   syncedAt?: string
