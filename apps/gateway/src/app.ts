@@ -6,6 +6,8 @@ import cors from '@fastify/cors'
 import websocket from '@fastify/websocket'
 import swagger from '@fastify/swagger'
 import swaggerUi from '@fastify/swagger-ui'
+import type { Oidc } from '@linagora/twake-node-oidc'
+import { registerOidc } from '@linagora/twake-node-oidc/fastify'
 import { LiveKitError, PIN_DIGITS, maskNumber, splitParticipantId, verifyWebhook, type LiveKitConferenceBridge, type MeetApi, type MeetRoom, type ParticipantCall } from '@twake/conference-livekit'
 import { OUTBOUND_ALLOWED, REPLACES, classify, countryAllowed } from '@twake/provider-opensips'
 import type { DialedParticipant, MediaProvider, OperatorProvider, RoomCallGrantToken, SupervisionProvider, TelephonyProvider, VoicemailBox, VoicemailProvider, VoicemailSync } from '@twake/telephony-provider-sdk'
@@ -225,6 +227,8 @@ export interface BuildOptions {
   admin?: AdminPolicy
   security?: SecurityOptions
   auth?: Authenticator
+  /** AUTH_MODE=oidc: serves the route where the SSO announces the sessions it ends (back-channel logout). */
+  oidc?: Oidc
   tickets?: TicketStore
   /**
    * Web Push (ADR 0015): a person's browsers are told of a call while no window of the app is open, when the
@@ -3921,6 +3925,9 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         if (record && event) bus.publish(record.tenantId, record.ownerUserId, event)
         return reply.code(204).send()
       })
+
+      // Its route only (POST /auth/backchannel-logout): `auth` checks the tokens, as in every mode.
+      if (options.oidc) registerOidc(v1, options.oidc)
 
       // Browsers cannot send headers on a WebSocket: they trade their credentials for a single-use ticket.
       v1.post('/ws-ticket', async req => ({ ticket: await tickets.issue(await auth.authenticate(req)), expiresInSec: 30 }))

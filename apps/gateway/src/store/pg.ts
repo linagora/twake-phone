@@ -1786,6 +1786,16 @@ export class PgStore implements ReplicaStore {
     return hit?.valid ? { tenantId: hit.tenant_id, userId: hit.user_id } : null
   }
 
+  async revokeSession(sessionId: string, expiresAt: Date) {
+    await this.pool.query('DELETE FROM revoked_sessions WHERE expires_at <= clock_timestamp()')
+    await this.pool.query('INSERT INTO revoked_sessions (session_id, expires_at) VALUES ($1, $2) ON CONFLICT (session_id) DO UPDATE SET expires_at = EXCLUDED.expires_at', [sessionId, expiresAt])
+  }
+
+  async isSessionRevoked(sessionId: string) {
+    const { rowCount } = await this.pool.query('SELECT 1 FROM revoked_sessions WHERE session_id = $1 AND expires_at > clock_timestamp()', [sessionId])
+    return rowCount === 1
+  }
+
   async allowRate(rawKey: string, count: number, limit: number, windowMs: number) {
     // PostgreSQL text holds no NUL, which the Gateway's keys carry (ownerKey): encoded, one key still one row key.
     const key = encodeURIComponent(rawKey)
