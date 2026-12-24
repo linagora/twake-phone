@@ -255,6 +255,7 @@ const run = (world: World, req: Request, route: string, params: Value[] = [], so
     switch (name) {
       case 'xlog': return 1
       case 'is_present_hf': return req.replaces && str(0) === 'Replaces' ? 1 : -1
+      case 't_reply':
       case 'send_reply': (req.replies ??= []).push(Number(evaluate(args[0]!))); return 1
       case 'route': return run(world, req, `route[${String((args[0] as { value?: Value }).value ?? '')}]`, args.slice(1).map(evaluate))
       case 'cache_fetch': {
@@ -562,6 +563,22 @@ describe('the organisation of a call from an operator is the one that owns the n
     state.up = false
     world.now = 5
     expect(incoming(['spec-A', 'spec-B'], '+33100000101', '+33200000101', world)).toMatchObject({ replies: [503], tenant: null })
+  })
+
+  it('answers 503 when the target of the number could not be read, 404 when there is none', () => {
+    const loaded = routeBody('route[trunk_in_loaded]')
+    const judged = loaded.slice(loaded.indexOf('if ($var(did_rc) < 0 && $var(did_rc) != -2)'),loaded.indexOf('$dlg_val(codecs) ='))
+    const answers = (rc: number, target: Value = null) => {
+      const req = newRequest()
+      req.var.set('did_rc', rc)
+      if (target !== null) req.avp.set('did_target', [target])
+      run(operator().world, req, 'route[trunk_in_loaded]', [], judged)
+      return req.replies ?? []
+    }
+    expect(answers(1, '101')).toEqual([])
+    expect(answers(-2)).toEqual([404])
+    expect(answers(1, '1 01')).toEqual([404])
+    expect(answers(-1)).toEqual([503])
   })
 
   it('forgets who had a number once the database says nobody has it', () => {
