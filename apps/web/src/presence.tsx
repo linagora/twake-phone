@@ -15,6 +15,9 @@ interface MyStatus {
 
 const PresenceContext = createContext<MyStatus>({ presence: null, reading: 'absent', choose: () => Promise.reject(new Error('no PresenceProvider')) })
 
+/** The hour "until tomorrow" ends at. */
+export const DAY_STARTS_AT = 8
+
 /** setTimeout fires at once beyond this. */
 const LONGEST_TIMER_MS = 2 ** 31 - 1
 
@@ -69,3 +72,7 @@ export const PresenceProvider = ({ children }: { children: ReactNode }) => {
 }
 
 export const useMyPresence = () => useContext(PresenceContext)
+
+export const inAnHour = (now = new Date()) => new Date(now.getTime() + 3_600_000).toISOString()
+
+export const tomorrowMorning = (now = new Date()) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, DAY_STARTS_AT).toISOString()
