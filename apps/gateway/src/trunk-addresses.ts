@@ -59,19 +59,23 @@ export const checkPublicAddresses = async (trunk: TrunkAddresses, deny: AddressS
     ...(registrar ? [['registrar', registrar] as [string, string]] : []),
     ...(trunk.sources ?? []).map((s): [string, string] => ['sources', s])
   ]
-  const silent: string[] = []
-  const missing: string[] = []
-  await Promise.all(
+  // Every name is looked up before any answer, which is the same for both refusals: neither its words nor its time say
+  // which names exist inside the platform. `missing` is for TrunkAddressWatch only.
+  const found = await Promise.all(
     named.map(async ([field, value]) => {
       const [host, port] = value.split(':') as [string, string | undefined]
       const unanswered: string[] = []
       const addresses = await addressesOf(dns, host, port !== undefined, unanswered)
-      if (addresses.some(a => !addressAllowed(a, undefined, deny))) throw refused(400, 'TRUNK_ADDRESS', `${field}: ${host} is not a public address, the only ones a trunk may have on this platform`)
-      if (!addresses.length && !unanswered.length && servers.includes(value)) missing.push(`${field}: ${host} has no address in the DNS`)
-      silent.push(...unanswered)
+      const closed = addresses.some(a => !addressAllowed(a, undefined, deny))
+      const missing = !closed && !addresses.length && !unanswered.length && servers.includes(value)
+      return { closed, missing, unanswered, refusal: refused(400, 'TRUNK_ADDRESS', `${field}: no public address found for ${host}`) }
     })
   )
-  if (missing[0]) throw Object.assign(refused(400, 'TRUNK_ADDRESS', missing[0]), { missing: true })
+  const closed = found.find(f => f.closed)
+  if (closed) throw closed.refusal
+  const missing = found.find(f => f.missing)
+  if (missing) throw Object.assign(missing.refusal, { missing: true })
+  const silent = found.flatMap(f => f.unanswered)
   if (silent[0]) throw refused(503, 'TRUNK_DNS', `The DNS does not answer for ${silent[0]}, try again`)
 }
 
