@@ -1535,7 +1535,7 @@ describe('TranscriptWatcher', () => {
       listening: (_t, userId) => userId !== 'alice',
       holderIdFor: async (_t, userId) => holders[userId] ?? userId,
       publish: (_t, userId, e) => void told.push(`${userId} ${e.type} ${JSON.stringify(e.payload)}`),
-      log: { error: () => {} },
+      log: { warn: () => {} },
       lang: 'fr',
       everyMs: 3_600_000
     })

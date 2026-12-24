@@ -1,13 +1,15 @@
 import { createHmac, hkdfSync, randomBytes } from 'node:crypto'
 import { menusLeadingTo, parseCallFlow, publicFlow } from './call-flows.js'
 import { Readable } from 'node:stream'
-import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
+import Fastify, { type FastifyBaseLogger, type FastifyReply, type FastifyRequest } from 'fastify'
+import type { Logger } from 'pino'
 import cors from '@fastify/cors'
 import websocket from '@fastify/websocket'
 import swagger from '@fastify/swagger'
 import swaggerUi from '@fastify/swagger-ui'
 import type { Oidc } from '@linagora/twake-node-oidc'
 import { registerOidc } from '@linagora/twake-node-oidc/fastify'
+import { createLogger, genReqId } from '@linagora/twake-node-telemetry'
 import { LiveKitError, PIN_DIGITS, maskNumber, splitParticipantId, verifyWebhook, type LiveKitConferenceBridge, type MeetApi, type MeetRoom, type ParticipantCall } from '@twake/conference-livekit'
 import { OUTBOUND_ALLOWED, REPLACES, classify, countryAllowed } from '@twake/provider-opensips'
 import type { DialedParticipant, MediaProvider, OperatorProvider, RoomCallGrantToken, SupervisionProvider, TelephonyProvider, VoicemailBox, VoicemailProvider, VoicemailSync } from '@twake/telephony-provider-sdk'
@@ -24,6 +26,7 @@ import { ENDED_TTL_SEC, MISSED_TTL_SEC, type PushMessage, type WebPush } from '.
 import type { Metrics } from './metrics.js'
 import type { ProviderRegistry } from './registry.js'
 import { securityHeadersFor, type SecurityOptions } from './security.js'
+import { SERVICE } from './service.js'
 import { Supervision, isSupervisor, supervisorPolicyFromEnv, type SupervisorPolicy } from './supervision.js'
 import { LiveIntegrations, publicIntegration, sealOperator, sealVoicemail, type Integrations, type OvhConfig, type WazoConfig } from './tenant-integrations.js'
 import type { TrunkAddresses } from './trunk-addresses.js'
@@ -355,7 +358,9 @@ export interface BuildOptions {
    * `operatorSettleMs` ago (5 minutes by default).
    */
   operators?: ReadonlyMap<string, OperatorProvider>
-  /** Where the log goes (standard output by default): a test reads it (review 10b, n°22: no key in it). */
+  /** The process's logger; one of its own by default. */
+  logger?: Logger
+  /** Where the default logger writes (standard output by default): a test reads it (review 10b, n°22: no key in it). */
   logStream?: { write(line: string): void }
   operatorSyncMs?: number
   operatorSettleMs?: number
@@ -536,6 +541,7 @@ const publicEntry = (e: HistoryEntry) => ({
 })
 
 export const buildApp = async (registry: ProviderRegistry, options: BuildOptions = {}) => {
+  const logger = options.logger ?? createLogger({ service: SERVICE }, options.logStream)
   const bus = options.bus ?? new EventBus()
   const rawStore = options.store ?? new MemoryStore()
   const store = options.metrics ? options.metrics.store(rawStore) : rawStore
@@ -553,7 +559,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
   if (!directory) {
     // Dev convenience: a bare in-memory gateway maps users from DEV_USER_MAP.
     const tenant = process.env.DEFAULT_TENANT ?? 'dev'
-    await seedUserMap(store, tenant, process.env.DEV_USER_MAP, message => console.warn(`WARNING: DEV_USER_MAP: ${message}`))
+    await seedUserMap(store, tenant, process.env.DEV_USER_MAP, message => logger.warn(`DEV_USER_MAP: ${message}`))
     directory = new StoreDirectory(store)
   }
   const dir = directory
@@ -571,18 +577,20 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
     if (event.type === 'call.ended' || event.type === 'call.failed') setTimeout(() => callOwners.delete(call.id), 5 * 60_000).unref()
   }
 
+  const loggerInstance: FastifyBaseLogger = logger.child(
+    {},
+    {
+      serializers: {
+        // Tickets and dev tokens travel in the query string of the WebSocket: never log them.
+        req: (req: FastifyRequest) => ({ method: req.method, url: req.url.split('?')[0] })
+      }
+    }
+  )
   const app = Fastify({
     // Contact ids (directory identifiers) travel in the path; the store bounds them to the same length.
     maxParamLength: MAX_CONTACT_ID,
-    logger: {
-      level: process.env.LOG_LEVEL ?? 'info',
-      redact: ['req.headers.authorization', 'req.headers.cookie'],
-      ...(options.logStream ? { stream: options.logStream } : {}),
-      serializers: {
-        // Tickets and dev tokens travel in the query string of the WebSocket: never log them.
-        req: req => ({ method: req.method, url: req.url?.split('?')[0] })
-      }
-    }
+    genReqId,
+    loggerInstance
   })
   // The operator and the voicemail server of each tenant (ADR 0036): kept in step with the store at each request of a
   // tenant and at each round of the schedules, so what an administrator changes on one Gateway is served by all.
@@ -881,7 +889,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
           if (closing) return
           state.again = true
           const delay = RESTORE_RETRY_MS[Math.min(attempt++, RESTORE_RETRY_MS.length - 1)]!
-          app.log.error({ err, tenantId }, `chosen presences not handed to the provider, retrying in ${delay / 1000} s`)
+          app.log.warn({ err, tenantId }, `chosen presences not handed to the provider, retrying in ${delay / 1000} s`)
           await new Promise(resolve => setTimeout(resolve, delay).unref())
         }
       }
@@ -1206,7 +1214,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
               } else forgetFailing(tenantId, 'flows-failing')
             } catch (err) {
               if (!mayWriteVoicemail(tenantId) || fenced(err)) throw err
-              app.log.error({ err, tenantId }, 'call flows not synchronised with the voicemail server (the SIP server keeps what it had)')
+              app.log.warn({ err, tenantId }, 'call flows not synchronised with the voicemail server (the SIP server keeps what it had)')
               // Flows stored, or routes still told to the SIP server while none is stored (the last flow deleted during the failure).
               if (stored.length || ((await provider.listCallFlowRoutes?.().catch(() => [])) ?? []).length) {
                 state.again = true
@@ -1244,7 +1252,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
           }
           state.again = true
           const delay = voicemailRetryMs[Math.min(attempt++, voicemailRetryMs.length - 1)]!
-          app.log.error({ err, tenantId }, `mailboxes not synchronised with the voicemail server (the SIP server keeps what it had), retrying in ${delay / 1000} s`)
+          app.log.warn({ err, tenantId }, `mailboxes not synchronised with the voicemail server (the SIP server keeps what it had), retrying in ${delay / 1000} s`)
           await failingVoicemail(tenantId, 'sync-failing')
           await withdrawLeftToNobody(tenantId, provider)
           await Promise.race([new Promise(resolve => setTimeout(resolve, delay).unref()), whenClosing])
@@ -1289,7 +1297,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       await provider.withdrawVoicemailBoxes(nobody)
       app.log.warn({ tenantId, extensions: nobody }, 'mailboxes: their synchronisation still fails, the extensions left to nobody withdrawn from the SIP server')
     } catch (err) {
-      app.log.error({ err, tenantId }, 'mailboxes: the extensions left to nobody not withdrawn while the synchronisation fails')
+      app.log.warn({ err, tenantId }, 'mailboxes: the extensions left to nobody not withdrawn while the synchronisation fails')
     }
   }
   /**
@@ -1395,7 +1403,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
                 changeSeen.set(tenantId, at)
                 void syncVoicemail(tenantId, provider)
               })
-              .catch((err: unknown) => app.log.error({ err, tenantId }, 'the changes of the holders of the mailboxes not read'))
+              .catch((err: unknown) => app.log.warn({ err, tenantId }, 'the changes of the holders of the mailboxes not read'))
           }
         }), voicemailChangeEvery)
       : undefined
@@ -1466,7 +1474,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       } catch (err) {
         if (closing) return
         const delay = RESTORE_RETRY_MS[Math.min(attempt, RESTORE_RETRY_MS.length - 1)]!
-        app.log.error({ err, tenantId }, `trunks not handed to the provider, retrying in ${delay / 1000} s`)
+        app.log.warn({ err, tenantId }, `trunks not handed to the provider, retrying in ${delay / 1000} s`)
         await new Promise(resolve => setTimeout(resolve, delay).unref())
       }
     }
@@ -1488,7 +1496,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       } catch (err) {
         if (closing) return
         const delay = RESTORE_RETRY_MS[Math.min(attempt, RESTORE_RETRY_MS.length - 1)]!
-        app.log.error({ err, tenantId }, `outbound rules not handed to the provider, retrying in ${delay / 1000} s`)
+        app.log.warn({ err, tenantId }, `outbound rules not handed to the provider, retrying in ${delay / 1000} s`)
         await new Promise(resolve => setTimeout(resolve, delay).unref())
       }
     }

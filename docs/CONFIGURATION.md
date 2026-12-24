@@ -6,6 +6,12 @@ Ce qu'il faut renseigner pour brancher l'annuaire, la téléphonie, les webhooks
 
 Plusieurs réplicas : plusieurs passerelles peuvent tourner derrière un même Service sur la même base (`DATABASE_URL`). Elles partagent par PostgreSQL les tickets WebSocket, les limites de débit, les tâches périodiques (une passerelle à la fois) et le bus d'événements (`LISTEN`/`NOTIFY`). `LISTEN` tient **une connexion directe** pendant toute la vie de la passerelle : derrière un pooler en mode transaction (PgBouncer, le pooler d'un PostgreSQL managé), `EVENTS_DATABASE_URL` donne l'adresse directe de la base pour cette connexion (par défaut `DATABASE_URL`).
 
+## Journal et Sentry
+
+La passerelle écrit son journal en JSON sur la sortie standard, une ligne par événement. `LOG_LEVEL` règle le niveau (`info` par défaut). Une requête garde l'identifiant de son en-tête `X-Request-Id`, ou en reçoit un.
+
+Avec `SENTRY_DSN`, les lignes `error` et `fatal` et les erreurs non rattrapées partent aussi dans Sentry : le type et le code de l'erreur, sa pile d'appels, le message de la ligne sans ses numéros, et quelques champs comme `tenantId` et `reqId`. Le texte de l'erreur et les autres champs peuvent contenir un nom ou un numéro : ils restent dans le journal. `SENTRY_ENVIRONMENT` nomme l'environnement. Sans `SENTRY_DSN`, rien n'est envoyé.
+
 ## Connexion par le SSO Twake
 
 `AUTH_MODE=oidc` vérifie les jetons auprès du SSO avec `OIDC_ISSUER`, `OIDC_CLIENT_ID` et `OIDC_CLIENT_SECRET` (le client de la passerelle), et `OIDC_AUDIENCE`. Dans ce mode, `OIDC_AUDIENCE` est bien l'identifiant du client de l'app web, à l'inverse de `JWT_AUDIENCE` (voir plus bas). La passerelle ne démarre pas si le SSO est injoignable.

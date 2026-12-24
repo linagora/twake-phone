@@ -28,6 +28,18 @@ describe('gateway', () => {
     expect(res.statusCode).toBe(200)
   })
 
+  it('logs a request under the id its caller gave, without its query string', async () => {
+    const level = process.env.LOG_LEVEL
+    process.env.LOG_LEVEL = 'info'
+    const lines: string[] = []
+    const app = await buildApp(new ProviderRegistry([]), { logStream: { write: line => void lines.push(line) } }).finally(() => (process.env.LOG_LEVEL = level))
+    await app.inject({ url: '/health?ticket=one-time', headers: { 'x-request-id': 'from-the-proxy' } })
+    const request = lines.map(line => JSON.parse(line) as Record<string, unknown>).find(line => line.req)
+    expect(request).toMatchObject({ service: 'twake-phone', level: 'info', reqId: 'from-the-proxy', req: { method: 'GET', url: '/health' } })
+    expect(lines.join()).not.toContain('one-time')
+    await app.close()
+  })
+
   it('serves capabilities of the tenant provider', async () => {
     process.env.AUTH_MODE = 'dev'
     const app = await buildApp(

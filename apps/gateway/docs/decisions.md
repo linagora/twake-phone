@@ -77,3 +77,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Khaled Ferjani, in ADR 081 of twake-adr (draft, https://github.com/linagora/twake-adr/pull/18)
 - Why: on a shared stack the administrators of an organisation write its trunk, and an internal address there would have the SIP server send requests inside the platform's network. On premise the operator's equipment is often on the local network. With the search list, a public name the Gateway accepted (`redis.app`) could be a service of the cluster for OpenSIPS.
 - Scope: `apps/gateway` (`trunk-addresses.ts`, `app.ts`, `main.ts`), `apps/web` (the words of the refusal), `docker/opensips` (a host of `RTPENGINE_SOCK` is written in full). Not done yet: ADR 081 also asks for the check when the name is resolved; it is only made when the trunk is saved, and the SIP server resolves the names again later.
+
+## 2026-12-24, [Architecture] The Gateway logs and reports its errors as every Twake backend does
+
+- Decision: the logger and Sentry come from `@linagora/twake-node-telemetry`. Every part of the Gateway writes through the logger made in `main.ts`, and `instrument.ts` starts Sentry before anything else loads. `sentry-scrub.ts` only lets a list of fields go to Sentry, and never the text of an error. A failure that is tried again on its own is logged as `warn`, which Sentry does not get.
+- Decided by: Khaled Ferjani, 2026-12-24. The list of fields and the `warn` level were asked for by Quentin Valmori in the review of #85.
+- Why: ADR 067 of twake-adr and twake-guidelines (`twake-shared-libraries`) ask every Node backend for it, so that all of them write the same format and mask the same secrets. The text of an error can hold a phone number or a person's name.
+- Scope: `apps/gateway` (`main.ts`, `instrument.ts`, `sentry-scrub.ts`, `app.ts`, `voicemail-transcripts.ts`, `store/pg.ts`), `docker/Dockerfile.gateway`. Sentry stays off without `SENTRY_DSN`.
