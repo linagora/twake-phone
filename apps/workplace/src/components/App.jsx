@@ -6,6 +6,7 @@ import { useI18n } from 'twake-i18n'
 
 import { useCallsRelay } from '@/callsRelay'
 import { useDialRelay } from '@/dialRelay'
+import { useFrameSignIn } from '@/frameSignIn'
 
 /** What TwakePhone (apps/web, src/embedded.ts) reads from its parent: a number to put in its dialer, and its answer. */
 const DIAL_MESSAGE = 'twakephone.dial'
@@ -50,6 +51,7 @@ const Phone = ({ url }) => {
   )
   useDialRelay({ enabled: isReady, dial })
   useCallsRelay({ enabled: isReady, frameOrigin: new URL(url).origin })
+  useFrameSignIn({ enabled: isReady, url })
 
   // The bridge needs the iframe element before it is ready: it is there from the start, without a source.
   return (

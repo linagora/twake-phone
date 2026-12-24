@@ -12,6 +12,12 @@ vi.mock('@linagora/twake-oidc', async importOriginal => ({
   onSessionEndedElsewhere: vi.fn()
 }))
 
+const { framed, leaveFor } = vi.hoisted(() => ({ framed: vi.fn(() => false), leaveFor: vi.fn() }))
+vi.mock('../embedded.js', () => ({ isFramed: framed }))
+vi.mock('./workplace.js', async importOriginal => ({ ...(await importOriginal<typeof import('./workplace.js')>()), leaveFor }))
+
+const ORIGINS = ['https://*.example.org']
+
 describe('AuthProvider', () => {
   let root: Root
   let auth: ReturnType<typeof useAuth>
@@ -23,7 +29,7 @@ describe('AuthProvider', () => {
   const mount = () =>
     act(async () => {
       root.render(
-        <AuthProvider>
+        <AuthProvider platformOrigins={ORIGINS}>
           <Probe />
         </AuthProvider>
       )
@@ -40,6 +46,9 @@ describe('AuthProvider', () => {
   afterEach(() => {
     act(() => root.unmount())
     vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+    framed.mockReturnValue(false)
+    leaveFor.mockClear()
     window.history.replaceState(null, '', '/')
   })
 
@@ -59,5 +68,30 @@ describe('AuthProvider', () => {
     await mount()
     expect(auth.state).toEqual({ status: 'anonymous' })
     expect(window.location.pathname + window.location.search).toBe('/?dial=101')
+  })
+
+  it('framed, asks the page around it to sign the person in', async () => {
+    framed.mockReturnValue(true)
+    const post = vi.spyOn(window.parent, 'postMessage').mockImplementation(() => undefined)
+    vi.mocked(resumeSession).mockRejectedValue(new LoginRequiredError('/'))
+    await mount()
+    expect(post).toHaveBeenCalledExactlyOnceWith({ type: 'twake-embed:login-required' }, '*')
+  })
+
+  it('framed, asks nothing when the identity provider cannot be reached: the page says why', async () => {
+    framed.mockReturnValue(true)
+    const post = vi.spyOn(window.parent, 'postMessage').mockImplementation(() => undefined)
+    vi.mocked(resumeSession).mockRejectedValue(new Error('unreachable'))
+    await mount()
+    expect(auth.state).toEqual({ status: 'anonymous', error: 'unreachable' })
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it('opened by the Workplace to sign in, goes back to it', async () => {
+    window.history.replaceState(null, '', `/?workplace=${encodeURIComponent('https://alice.example.org/#/bridge/')}`)
+    vi.mocked(resumeSession).mockResolvedValue({ tokenSet: { access_token: 'first' }, userinfo: { sub: 'alice' } } as unknown as SignInResult)
+    await mount()
+    expect(leaveFor).toHaveBeenCalledExactlyOnceWith('https://alice.example.org/#/bridge/')
+    expect(auth.state.status).toBe('loading')
   })
 })

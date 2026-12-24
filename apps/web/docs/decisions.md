@@ -59,3 +59,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: rezk2ll (platform team), request that the app look like the other Twake apps, 2026-12-24
 - Why: a person goes from one Twake app to another from the bar. The phone works the same without the platform, on a deployment that has none.
 - Scope: `apps/web`, `apps/workplace/manifest.webapp` (the shortcuts of the Home, which the menu of apps lists)
+
+## 2026-12-24, [UX] In the Workplace, the page around the app goes to sign in
+
+- Decision: framed, when the identity provider needs the person, the app tells the page around it (`twake-embed:login-required`). The Workplace app then opens Twake Phone in the whole page, with its own address in `?workplace=`; Twake Phone signs the person in and goes back there. It goes back only to a workplace that `PLATFORM_ORIGINS` lists, since any site can write that address. The Workplace app does it once per five minutes and per tab. The button and its popup stay, for a frame that asks again too soon or a page around it that does nothing. Replaces "framed, it shows a button that opens a popup" of "The app signs in by itself, through the session at the identity provider" (same date).
+- Decided by: rezk2ll (platform team), request that the app sign in without a click, 2026-12-24
+- Why: the other Twake apps are whole pages and go to the identity provider by themselves. A call in progress still ends first.
+- Scope: `apps/web`, `apps/workplace`
