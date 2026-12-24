@@ -193,9 +193,29 @@ describe('the administration screens (step 7)', () => {
     type($('#trunk-defaultNumber'), '01 99 00 02 00')
     await submit($('form'))
     await flush()
-    expect(setTrunk).toHaveBeenCalledWith('second', expect.objectContaining({ domain: 'sip.other.example', password: 'pa55', defaultNumber: '+33199000200' }))
+    expect(setTrunk).toHaveBeenCalledWith('second', expect.objectContaining({ domain: 'sip.other.example', password: 'pa55', defaultNumber: '+33199000200' }), { onlyNew: true })
     expect($('#trunk-domain-error')?.textContent).toContain('nom de domaine')
     expect(document.activeElement?.id).toBe('trunk-domain')
+  })
+
+  it('says the identifier is taken when the trunk was added meanwhile, and reads the list again', async () => {
+    const setTrunk = vi.fn(async () => {
+      throw refused(412, 'TRUNK_EXISTS', 'Trunk second exists already')
+    })
+    const listTrunks = vi.fn(async () => ({ items: [] }))
+    gateway = { client: client({ setTrunk, listTrunks }), me: { id: 'alice', displayName: 'Alice', features: { admin: true } }, meError: null }
+    await render('/admin/trunks', <Trunks />)
+    const read = listTrunks.mock.calls.length
+    type($('#trunk-id'), 'second')
+    type($('#trunk-domain'), 'sip.other.example')
+    type($('#trunk-username'), 'user')
+    type($('#trunk-password'), 'pa55')
+    type($('#trunk-defaultNumber'), '01 99 00 02 00')
+    await submit($('form'))
+    await flush()
+    expect($('#trunk-id-error')?.textContent).toBeTruthy()
+    expect(document.activeElement?.id).toBe('trunk-id')
+    expect(listTrunks.mock.calls.length).toBeGreaterThan(read)
   })
 
   it('asks before deleting a trunk, and deletes nothing when told no', async () => {

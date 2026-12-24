@@ -708,7 +708,8 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
     // The plugin's default is GET, HEAD and POST: the browser's preflight would refuse every PUT and DELETE.
     methods: ['GET', 'HEAD', 'POST', 'PUT', 'DELETE'],
     // x-twake-call: the Call-ID of the reader's own call in a conference's room (GET /conferences/:id).
-    allowedHeaders: ['authorization', 'content-type', 'idempotency-key', 'x-cozy-instance', 'x-twake-call']
+    // if-none-match: a trunk only created (PUT /admin/trunks/:id).
+    allowedHeaders: ['authorization', 'content-type', 'idempotency-key', 'if-none-match', 'x-cozy-instance', 'x-twake-call']
   })
   await app.register(swagger, { openapi: { info: { title: 'Twake Telephony Gateway', version: '0.1.0' } } })
   // The interactive docs are for development: in production they exist only when API_DOCS=1.
