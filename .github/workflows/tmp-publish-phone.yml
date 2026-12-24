@@ -1,0 +1,64 @@
+name: Publish the Workplace app on the dev channel (temporary)
+
+on:
+  push:
+    branches: [tmp/publish-phone]
+
+permissions:
+  contents: read
+
+env:
+  PUBLISHED: 0.1.0-dev.77031a2
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+      - run: yarn install --frozen-lockfile
+      - run: yarn build
+      - run: yarn install --frozen-lockfile
+        working-directory: apps/workplace
+      - run: yarn build
+        working-directory: apps/workplace
+      - name: Check the archive
+        run: jq -e '.slug == "phone" and .version == "0.1.0" and .editor == "Cozy" and (.permissions | has("contacts") | not)' apps/workplace/build/manifest.webapp
+      - run: tar -C apps/workplace/build -czf phone-build.tar.gz .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phone-build
+          path: phone-build.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: phone-build
+      - run: mkdir manifest-build && tar -C manifest-build -xzf phone-build.tar.gz
+      - run: command -v rsync || (sudo apt-get update && sudo apt-get install -y rsync)
+      - uses: webfactory/ssh-agent@e83874834305fe9a4a2997156cb26c5de65a8555 # v0.10.0
+        with:
+          ssh-private-key: ${{ secrets.DOWNCLOUD_SSH_KEY }}
+      - name: Publish
+        env:
+          REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+        run: |
+          npx --yes cozy-app-publish@0.45.3 --yes \
+            --token "$REGISTRY_TOKEN" \
+            --build-dir manifest-build \
+            --prepublish downcloud \
+            --manual-version "$PUBLISHED"
