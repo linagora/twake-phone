@@ -335,8 +335,20 @@ describe('trunk routes', () => {
     }
     registry.startAll()
     const as = (user: string, roles?: string, tenant = 'A') => ({ 'x-dev-user': user, 'x-dev-tenant': tenant, ...(roles ? { 'x-dev-roles': roles } : {}) })
-    return { app, as, admin: as('root', 'twakephone-admin'), handed, handedSites, store, key, control }
+    return { app, as, admin: as('root', 'twakephone-admin'), handed, handedSites, store, key, control, registry }
   }
+
+  it('hands the provider a trunk saved while the organisation gets it', async () => {
+    const meanwhile: { run?: () => Promise<void> } = {}
+    const { app, admin, handed, registry } = await setup({ noProvider: true, trunkAddresses: async () => meanwhile.run?.() })
+    // While the addresses of the trunk are checked, the organisation gets its provider, which is handed what is kept: nothing yet.
+    meanwhile.run = async () => {
+      await registry.follow([{ tenantId: 'A', type: 'recording', config: {} }])
+      await vi.waitFor(() => expect(handed).toHaveLength(1))
+    }
+    expect((await app.inject({ method: 'PUT', url: '/api/v1/admin/trunks/operator', headers: admin, payload: trunk })).statusCode).toBe(201)
+    expect(handed.at(-1)?.trunks.map(t => t.id)).toEqual(['operator'])
+  })
 
   it('lets the owner and the administrators of an organisation write its trunks and numbers, not its members, and nothing else of the administration', async () => {
     const { app, as, store } = await setup()
