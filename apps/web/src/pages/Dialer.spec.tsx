@@ -1,0 +1,186 @@
+// @vitest-environment jsdom
+import { TwakeMuiThemeProvider } from '@linagora/twake-mui'
+import type { Person } from '@twake/telephony-client'
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { MemoryRouter } from 'react-router-dom'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { usePhone } from '../softphone.js'
+import { Dialer } from './Dialer.js'
+
+const ALICE: Person = { name: 'Alice Martin', email: 'alice@example.com', extension: '201', avatarUrl: 'https://alice.example.com/public/avatar' }
+const BOB: Person = { name: 'Bob Durand', email: 'bob@example.org' }
+
+const { gateway } = vi.hoisted(() => {
+  const features: { peopleSearch?: boolean } = {}
+  return { gateway: { client: { searchPeople: vi.fn<(q: string) => Promise<Person[]>>(), getCapabilities: async () => ({}) }, me: { extension: '101', features } } }
+})
+let phone: Pick<ReturnType<typeof usePhone>, 'state' | 'calls' | 'call'>
+vi.mock('../gateway.js', () => ({ useGateway: () => gateway }))
+vi.mock('../softphone.js', () => ({ usePhone: () => phone }))
+const i18n = { lang: 'en', t: (key: string, vars?: Record<string, string>) => (vars ? `${key} ${Object.values(vars).join(' | ')}` : key) }
+vi.mock('../i18n/useT.js', () => ({ useT: () => i18n }))
+
+describe('the search of the dialer', () => {
+  let root: Root
+  let host: HTMLDivElement
+  const placed = {} as Awaited<ReturnType<typeof phone.call>>
+  const call = vi.fn<typeof phone.call>()
+  const { searchPeople } = gateway.client
+  const field = () => host.querySelector('input')!
+  const rows = () => [...host.querySelectorAll('li')]
+  const said = () => host.querySelector('form [role="status"]')?.textContent
+  const person = () => host.querySelector<HTMLElement>('li [role="button"]')
+  const keys = () => host.querySelector('[role="group"]')
+
+  const render = () =>
+    act(async () =>
+      root.render(
+        <TwakeMuiThemeProvider>
+          <MemoryRouter>
+            <Dialer />
+          </MemoryRouter>
+        </TwakeMuiThemeProvider>
+      )
+    )
+  const type = async (text: string) => {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field(), text)
+      field().dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(() => vi.advanceTimersByTimeAsync(250))
+  }
+  const submit = () => act(async () => host.querySelector('form')!.requestSubmit())
+  const enter = (init: KeyboardEventInit) => act(async () => person()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...init })))
+  /** The browser asks for the microphone until the answer. */
+  const slowCall = () => {
+    let resolve = (_call: typeof placed) => {}
+    call.mockReturnValue(new Promise(r => (resolve = r)))
+    return () => act(async () => resolve(placed))
+  }
+
+  beforeEach(() => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+    vi.useFakeTimers()
+    searchPeople.mockReset().mockResolvedValue([BOB, ALICE])
+    call.mockReset().mockResolvedValue(placed)
+    gateway.me.features.peopleSearch = true
+    phone = { state: 'registered', calls: [], call }
+    host = document.body.appendChild(document.createElement('div'))
+    root = createRoot(host)
+  })
+  afterEach(() => {
+    act(() => root.unmount())
+    host.remove()
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  it('stays a number field on a platform without the search', async () => {
+    gateway.me.features.peopleSearch = undefined
+    await render()
+    await type('alice')
+    expect(host.querySelector('label')?.textContent).toBe('dialer.number')
+    expect([field().type, field().inputMode]).toEqual(['tel', 'tel'])
+    expect(keys()).not.toBeNull()
+    expect(searchPeople).not.toHaveBeenCalled()
+  })
+
+  it('shows the people found in place of the keys', async () => {
+    await render()
+    expect(host.querySelector('label')?.textContent).toBe('dialer.nameOrNumber')
+    await type('a')
+    expect(keys()).not.toBeNull()
+    await type('al')
+    expect(keys()).toBeNull()
+    expect(rows().map(r => r.querySelector('.MuiListItemText-root')?.textContent)).toEqual(['Bob Durandbob@example.org', 'Alice Martinauth.extension 201'])
+    expect(rows()[1]!.querySelector('img')?.src).toBe(ALICE.avatarUrl)
+    expect(said()).toBe('people.found 2')
+  })
+
+  it('keeps dialling digits', async () => {
+    await render()
+    await type('201')
+    expect(keys()).not.toBeNull()
+    await submit()
+    expect(call.mock.calls).toEqual([['201']])
+    expect(searchPeople).not.toHaveBeenCalled()
+  })
+
+  it('calls the person picked, once, and brings the keys back', async () => {
+    const answer = slowCall()
+    await render()
+    await type('al')
+    await act(async () => person()!.click())
+    expect(document.activeElement).toBe(host.querySelector('form'))
+    await submit()
+    expect(call.mock.calls).toEqual([['201']])
+    await answer()
+    expect(field().value).toBe('')
+    expect(keys()).not.toBeNull()
+  })
+
+  it('takes no other person while a call is being placed, and keeps what is typed meanwhile', async () => {
+    const answer = slowCall()
+    await render()
+    await type('al')
+    await act(async () => person()!.click())
+    await type('ali')
+    expect(person()!.getAttribute('aria-disabled')).toBe('true')
+    await answer()
+    expect(field().value).toBe('ali')
+    expect(person()!.getAttribute('aria-disabled')).toBeNull()
+  })
+
+  it('leaves the extension in the field during another call', async () => {
+    phone = { state: 'registered', calls: [{}] as typeof phone.calls, call }
+    await render()
+    await type('al')
+    await act(async () => person()!.click())
+    expect(call).not.toHaveBeenCalled()
+    expect(field().value).toBe('201')
+  })
+
+  it('goes to the first person who can be called with Enter, and calls them with another Enter, not the same one held down', async () => {
+    await render()
+    await type('al')
+    await submit()
+    expect(document.activeElement).toBe(person())
+    await enter({ repeat: true })
+    expect(call).not.toHaveBeenCalled()
+    await enter({})
+    expect(call.mock.calls).toEqual([['201']])
+  })
+
+  it('keeps the focus on the person when the next answer moves them', async () => {
+    await render()
+    await type('al')
+    await submit()
+    searchPeople.mockResolvedValue([ALICE])
+    await type('ali')
+    expect(rows()).toHaveLength(1)
+    expect(document.activeElement).toBe(person())
+  })
+
+  it('says when nobody matches and when the search fails', async () => {
+    searchPeople.mockResolvedValue([])
+    await render()
+    await type('zz')
+    expect(said()).toBe('people.none')
+    searchPeople.mockRejectedValue(new Error('Gateway 503'))
+    await type('zzz')
+    expect(said()).toBe('people.failed')
+  })
+
+  it('brings the keys back with Escape and with an empty field', async () => {
+    await render()
+    await type('al')
+    await act(async () => person()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+    expect(field().value).toBe('')
+    expect(keys()).not.toBeNull()
+    expect(document.activeElement).toBe(field())
+    await type('al')
+    await type('')
+    expect(keys()).not.toBeNull()
+  })
+})

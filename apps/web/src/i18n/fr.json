@@ -1037,6 +1037,7 @@
   "supervision.errNotice": "L'annonce de l'enregistrement est introuvable sur le serveur téléphonique : rien n'est enregistré.",
   "supervision.stale": "La liste n'a pas pu être relue : ce qui est affiché peut ne plus être à jour.",
   "phone.title": "Téléphone",
+  "dialer.nameOrNumber": "Nom ou numéro",
   "people.results": "Personnes trouvées",
   "people.searching": "Recherche…",
   "people.none": "Personne ne correspond.",
