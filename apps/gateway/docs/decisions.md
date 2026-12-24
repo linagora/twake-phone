@@ -197,3 +197,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Crash-- (CTO), 2026-12-24.
 - Why: only the policies of row level security would read this setting, and the store does not use row level security. The store keeps the organisations apart in its own code.
 - Scope: `apps/gateway` (`store/pg.ts`). The schema does not change: no migration had added a policy. A method of one statement runs it in one round trip, without a transaction around it, and a deadlock still runs it again once. Two checks move from `store.spec.ts` to `pg-two-roles.spec.ts`: the list of the methods that work across organisations, now by the database role they use, and the call in `isolation.spec.ts` for each method that reaches a table with a `tenant_id`.
+
+## 2026-12-24, [Architecture] A conference is looked up within the organisation that asks
+
+- Decision: `getConference`, `getVisio` and `getVisioByMeetRoom` take the organisation, and find nothing for the room of another one. `findConference` finds a room of any organisation, for the callers that only have its id: the events of LiveKit and the check of the dial-in rules. `listRecordingsUnderWay` and `listRecordingsToErase` take an organisation or `EVERY_TENANT`, never nothing.
+- Decided by: default choice made while implementing, 2026-12-24. Not yet confirmed by Khaled Ferjani.
+- Why: the organisation is part of the question, so a route has no comparison to write after the answer. For these three lookups, this replaces the comparison described in "No row level security".
+- Scope: `apps/gateway` (`store/`, `app.ts`, `conference-sweep.ts`, `supervision.ts`). The writes (the PIN, the end of a room, the state of a visio) still take the id alone: their callers have read or created the room first. The answers of the API do not change.

@@ -210,7 +210,7 @@ describe('a call becomes a conference (POST /calls/:id/conference, step 8b)', ()
     ])
     expect(grants.some(g => g.revoked)).toBe(false)
     // Hers: its participants, no dial-in (nobody dials into it); nobody else's.
-    expect((await store.getConference(meetingId))?.ownerUserId).toBe('alice')
+    expect((await store.findConference(meetingId))?.ownerUserId).toBe('alice')
     const read = await app.inject({ method: 'GET', url: `/api/v1/conferences/${meetingId}`, headers: as('alice') })
     expect(read.statusCode, read.body).toBe(200)
     expect(read.json()).not.toHaveProperty('dialIn')
@@ -233,7 +233,7 @@ describe('a call becomes a conference (POST /calls/:id/conference, step 8b)', ()
     expect((await app.inject({ method: 'DELETE', url: `/api/v1/conferences/${meetingId}`, headers: as('alice') })).statusCode).toBe(204)
     expect(lk.filter(l => l.startsWith('livekit.RoomService/DeleteRoom'))).toEqual([`livekit.RoomService/DeleteRoom {"room":"${meetingId}"}`])
     expect(rooms.size).toBe(0)
-    expect(await store.getConference(meetingId)).toBeNull()
+    expect(await store.findConference(meetingId)).toBeNull()
   })
 
   it("makes a conference of a call with the operator (step 8c): the room calls the person's window (join), then the same number again, through a grant of its own and no Replaces; the original call is kept until the person confirms", async () => {
@@ -254,7 +254,7 @@ describe('a call becomes a conference (POST /calls/:id/conference, step 8b)', ()
       { extension: '101', number: '+33612345678', join: undefined, replaces: undefined, room: meetingId }
     ])
     expect(dialled().map(d => [d.sip_call_to, d.sip_number])).toEqual([['101', '101'], ['+33612345678', '101']])
-    expect((await store.getConference(meetingId))?.ownerUserId).toBe('alice')
+    expect((await store.findConference(meetingId))?.ownerUserId).toBe('alice')
     // A call with two extensions waits for nobody: the Replaces ends it.
     expect((await conference('c1')).json()).not.toHaveProperty('awaiting')
     // Whoever the number is, the room is read as any other of the person's: numbers outside the tenant masked to the others.
@@ -267,7 +267,7 @@ describe('a call becomes a conference (POST /calls/:id/conference, step 8b)', ()
   it("keeps the call with the operator until the person confirms; confirming ends it at the SIP server (by the Call-ID the room recorded), is replayable and the owner's; a room that waits for nothing is refused", async () => {
     const s = await setup()
     const { meetingId } = (await s.conference('op')).json()
-    expect((await s.store.getConference(meetingId))?.originCall).toBe('op')
+    expect((await s.store.findConference(meetingId))?.originCall).toBe('op')
     expect((await post(s, meetingId, 'confirm', 'bob')).statusCode).toBe(403)
     expect(s.ended).toEqual([])
     expect((await post(s, meetingId, 'confirm')).statusCode).toBe(204)
@@ -293,7 +293,7 @@ describe('a call becomes a conference (POST /calls/:id/conference, step 8b)', ()
       const { meetingId } = (await s.conference('op')).json()
       s.parties.op = now
       expect((await post(s, meetingId, 'confirm')).statusCode, JSON.stringify(now)).toBe(status)
-      expect((await s.store.getConference(meetingId))?.decision).toBeUndefined()
+      expect((await s.store.findConference(meetingId))?.decision).toBeUndefined()
       expect(s.ended).toEqual([])
       // Giving up still works: the room goes, the call was never touched.
       expect((await post(s, meetingId, 'cancel')).statusCode).toBe(204)
@@ -351,7 +351,7 @@ describe('a call becomes a conference (POST /calls/:id/conference, step 8b)', ()
     const room = (await t.conference('op')).json().meetingId as string
     expect((await post(t, room, 'cancel')).statusCode).toBe(204)
     expect(t.rooms.has(room)).toBe(false)
-    expect(await t.store.getConference(room)).toBeNull()
+    expect(await t.store.findConference(room)).toBeNull()
     expect(t.ended).toEqual([])
     expect((await post(t, room, 'confirm')).statusCode).toBe(404)
     // Both decided at the same instant, on two Gateways: one wins, the other is told, never both.
@@ -444,7 +444,7 @@ describe('a call becomes a conference (POST /calls/:id/conference, step 8b)', ()
     // A room of a call of an hour ago, ended since (LiveKit has no such room).
     await store.claimConference({ tenantId: 'dev', meetingId: 'twake-call-00000000000000aa', ownerUserId: 'alice', createdAt: new Date(Date.now() - 3_600_000).toISOString() })
     expect((await conference('c1')).statusCode).toBe(201)
-    expect(await store.getConference('twake-call-00000000000000aa')).toBeNull()
+    expect(await store.findConference('twake-call-00000000000000aa')).toBeNull()
     // The one just made is in LiveKit: still hers, so a second one is past her rooms.
     expect((await conference('c2')).json().code).toBe('CONFERENCE_LIMIT')
     // A conference is two calls of a room (review 8b, n°16): counted before any room is.
@@ -477,7 +477,7 @@ describe('a call becomes a conference (POST /calls/:id/conference, step 8b)', ()
     expect(dial.json().code).toBe('CALL_DIVERTED')
     expect(later.ended).toEqual(['diverted@192.0.2.66'])
     expect(later.lk.filter(l => l.startsWith('livekit.RoomService/RemoveParticipant')).map(l => JSON.parse(l.slice(l.indexOf(' ') + 1)).room)).toEqual([room])
-    expect(await later.store.getConference(room)).not.toBeNull()
+    expect(await later.store.findConference(room)).not.toBeNull()
   })
 
   it("ends the conference whose call failed after another call took its grant (second review 8b, n°1): that call ended at the SIP server, the room gone, the administrators told", async () => {
@@ -613,7 +613,7 @@ describe('a call becomes a conference (POST /calls/:id/conference, step 8b)', ()
     rooms.set(room, rooms.get(room)!.filter(p => p.attributes['twake.number'] !== '101'))
     await webhook({ event: 'participant_left', room: { name: room }, participant: { identity: 'phone-101-x', attributes: { 'twake.number': '101' } } })
     expect(lk.filter(l => l.startsWith('livekit.RoomService/DeleteRoom'))).toEqual([])
-    expect(await store.getConference(room)).not.toBeNull()
+    expect(await store.findConference(room)).not.toBeNull()
   })
 
   it("shows the number of someone from outside whole to the room's owner only, masked to the others in it (second review 8b, n°6)", async () => {
@@ -653,12 +653,12 @@ describe('a call becomes a conference (POST /calls/:id/conference, step 8b)', ()
     // Alice gone, Bob alone in it: it goes on.
     leaves('101')
     await new Promise(r => setTimeout(r, 120))
-    expect(await store.getConference(room)).not.toBeNull()
+    expect(await store.findConference(room)).not.toBeNull()
     // With someone of the public network in it, no webhook: it ends.
     expect((await app.inject({ method: 'POST', url: `/api/v1/conferences/${room}/participants`, headers: as('alice'), payload: { number: '0199000024' } })).statusCode).toBe(201)
     await new Promise(r => setTimeout(r, 120))
     expect(lk.filter(l => l.startsWith('livekit.RoomService/DeleteRoom'))).toEqual([`livekit.RoomService/DeleteRoom {"room":"${room}"}`])
-    expect(await store.getConference(room)).toBeNull()
+    expect(await store.findConference(room)).toBeNull()
   })
 
   it("lets LiveKit end a call's room (webhook room_finished: its record goes), and ends the room its owner left with someone from outside in it (review 8b, n°7, n°12)", async () => {
@@ -666,26 +666,26 @@ describe('a call becomes a conference (POST /calls/:id/conference, step 8b)', ()
     const leaves = (room: string, number: string) => rooms.set(room, rooms.get(room)!.filter(p => p.attributes['twake.number'] !== number))
     const first = (await conference('c1')).json().meetingId
     expect((await webhook({ event: 'room_finished', room: { name: first } })).statusCode).toBe(204)
-    expect(await store.getConference(first)).toBeNull()
+    expect(await store.findConference(first)).toBeNull()
     // Alice leaves a conference of extensions only: it goes on.
     const second = (await conference('c2')).json().meetingId
     leaves(second, '101')
     expect((await webhook({ event: 'participant_left', room: { name: second }, participant: { identity: 'phone-101-x', attributes: { 'twake.number': '101' } } })).statusCode).toBe(204)
-    expect(await store.getConference(second)).not.toBeNull()
+    expect(await store.findConference(second)).not.toBeNull()
     expect(lk.filter(l => l.startsWith('livekit.RoomService/DeleteRoom'))).toEqual([])
     // With a number of the public network in it: the room ends when she leaves, not when someone else does.
     expect((await app.inject({ method: 'POST', url: `/api/v1/conferences/${second}/participants`, headers: as('alice'), payload: { number: '0199000024' } })).statusCode).toBe(201)
     await webhook({ event: 'participant_left', room: { name: second }, participant: { identity: 'phone-102-x', attributes: { 'twake.number': '102' } } })
-    expect(await store.getConference(second)).not.toBeNull()
+    expect(await store.findConference(second)).not.toBeNull()
     // Her departure said while she is still in it (a webhook played again, another call of the room to her extension):
     // LiveKit is read again, nothing ends (third review 8b, n°6).
     const third = (await conference('c1')).json().meetingId
     expect((await app.inject({ method: 'POST', url: `/api/v1/conferences/${third}/participants`, headers: as('alice'), payload: { number: '0199000025' } })).statusCode).toBe(201)
     await webhook({ event: 'participant_left', room: { name: third }, participant: { identity: 'phone-101-x', attributes: { 'twake.number': '101' } } })
-    expect(await store.getConference(third)).not.toBeNull()
+    expect(await store.findConference(third)).not.toBeNull()
     await webhook({ event: 'participant_left', room: { name: second }, participant: { identity: 'phone-101-x', attributes: { 'twake.number': '101' } } })
     expect(lk.filter(l => l.startsWith('livekit.RoomService/DeleteRoom'))).toEqual([`livekit.RoomService/DeleteRoom {"room":"${second}"}`])
-    expect(await store.getConference(second)).toBeNull()
+    expect(await store.findConference(second)).toBeNull()
   })
 })
 
@@ -753,14 +753,14 @@ describe("a conference goes to Meet's room (POST /conferences/:id/visio, step 8d
     // The number is called again: its old call and the person's own stay.
     expect(removed(s)).toHaveLength(0)
     expect(s.rooms.get(made)).toHaveLength(4)
-    expect((await s.store.getConference(MEET.id))?.ownerUserId).toBe('alice')
+    expect((await s.store.findConference(MEET.id))?.ownerUserId).toBe('alice')
     // Only the owner reads it.
     expect((await state(s, made, 'bob')).statusCode).toBe(403)
     // To another organisation, it is a conference that does not exist.
     expect((await s.app.inject({ method: 'POST', url: `/api/v1/conferences/${made}/visio/leave`, headers: { ...s.as('alice'), 'x-dev-tenant': 'elsewhere' } })).statusCode).toBe(204)
     const left = await leave(s, made)
     expect(left.json()).toEqual({ left: true, remaining: [] })
-    expect(await s.store.getConference(made)).toBeNull()
+    expect(await s.store.findConference(made)).toBeNull()
     expect((await leave(s, made)).statusCode).toBe(204)
     expect((await s.app.inject({ method: 'POST', url: `/api/v1/conferences/${made}/visio/leave` })).statusCode).toBe(401)
   })
@@ -787,7 +787,7 @@ describe("a conference goes to Meet's room (POST /conferences/:id/visio, step 8d
     expect(left.json()).toEqual({ left: false, remaining: ['102'] })
     // Alice's own call is still there, with Bob's: the old room is not ended, nobody is left alone in it.
     expect(s.rooms.get(made)?.map(p => p.attributes['twake.number']).sort()).toEqual(['101', '102'])
-    expect(await s.store.getConference(made)).not.toBeNull()
+    expect(await s.store.findConference(made)).not.toBeNull()
     // Nobody is added to a room that is going to Meet.
     const add = await s.app.inject({ method: 'POST', url: `/api/v1/conferences/${made}/participants`, headers: s.as('alice'), payload: { number: '105' } })
     expect(add.statusCode).toBe(409)
@@ -832,8 +832,8 @@ describe("a conference goes to Meet's room (POST /conferences/:id/visio, step 8d
     expect(done.state).toBe('halted')
     expect(statuses(done)).toEqual({ '102': 'swapped', '104': 'failed', '+33612345678': 'failed' })
     expect(done.people.map((p: { reason?: string }) => p.reason)).toEqual([undefined, 'diverted', 'halted'])
-    expect(await s.store.getConference(MEET.id)).not.toBeNull()
-    expect(await s.store.getConference(made)).not.toBeNull()
+    expect(await s.store.findConference(MEET.id)).not.toBeNull()
+    expect(await s.store.findConference(made)).not.toBeNull()
     // The old room is as it was, the person can leave it or end it: what stays is named.
     expect((await leave(s, made)).json().remaining).toEqual(expect.arrayContaining(['104']))
   })
@@ -862,7 +862,7 @@ describe("a conference goes to Meet's room (POST /conferences/:id/visio, step 8d
     const before = u.grants.length
     expect((await visio(u, room)).statusCode).toBe(502)
     expect(u.grants).toHaveLength(before)
-    expect(await u.store.getVisio(room)).toBeNull()
+    expect(await u.store.getVisio(room, 'dev')).toBeNull()
   })
 
   it('opens nothing when Meet gives no room: the old room is as it was', async () => {
@@ -872,7 +872,7 @@ describe("a conference goes to Meet's room (POST /conferences/:id/visio, step 8d
     expect((await visio(down, made)).statusCode).toBe(502)
     expect(down.grants).toHaveLength(before)
     expect(removed(down)).toHaveLength(0)
-    expect(await down.store.getVisio(made)).toBeNull()
+    expect(await down.store.getVisio(made, 'dev')).toBeNull()
   })
 
   it('goes on after the Gateway that began it (the record, not a process, holds the passage): a second Gateway asked for the same passage finishes it; a call it left half made is not made again', async () => {
@@ -903,7 +903,7 @@ describe("a conference goes to Meet's room (POST /conferences/:id/visio, step 8d
     s.rooms.set(MEET.id, s.rooms.get(MEET.id)!.filter(p => p.attributes['twake.number'] === '+33612345678'))
     expect((await hook('participant_left', '102')).statusCode).toBe(204)
     expect(s.lk.some(l => l.startsWith(`livekit.RoomService/DeleteRoom {"room":"${MEET.id}"}`))).toBe(true)
-    expect(await s.store.getConference(MEET.id)).toBeNull()
+    expect(await s.store.findConference(MEET.id)).toBeNull()
     // A room of Meet LiveKit no longer has (more than a minute after): its record no longer counts among the person's rooms.
     const t = await setup({ meet, conferenceCaps: { perPerson: 3 } })
     const room = await crowd(t, { withNumber: false })
@@ -917,6 +917,6 @@ describe("a conference goes to Meet's room (POST /conferences/:id/visio, step 8d
     await t.store.claimVisio({ ...visios[0]!, createdAt: new Date(Date.now() - 3_600_000).toISOString(), state: 'done' }, [])
     const again = await t.conference('c2')
     expect(again.statusCode, again.body).toBe(201)
-    expect(await t.store.getConference(MEET.id)).toBeNull()
+    expect(await t.store.findConference(MEET.id)).toBeNull()
   })
 })

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { OperatorCdr } from '@twake/telephony-types'
-import { WEBHOOK_STATE_ROLE, type FencedLease, type HistoryEntry, type HistoryNearQuery, type NewTranscript, type RecordingRecord, RecordingUnderWay, type Store, type TicketIdentity, type WebhookDeliveryRecord, type WebhookSubscriptionRecord } from './types.js'
+import { EVERY_TENANT, WEBHOOK_STATE_ROLE, type FencedLease, type HistoryEntry, type HistoryNearQuery, type NewTranscript, type RecordingRecord, RecordingUnderWay, type Store, type TicketIdentity, type WebhookDeliveryRecord, type WebhookSubscriptionRecord } from './types.js'
 import { EMPTY_OUTBOUND, outboundVersion } from '../outbound.js'
 
 const entry = (over: Partial<HistoryEntry>): HistoryEntry => ({
@@ -562,28 +562,32 @@ export const storeContract = (name: string, make: () => Promise<Store>, replica:
       const b = await s.claimConference({ ...base, tenantId: 'B', ownerUserId: 'mallory' })
       expect(a.ownerUserId).toBe('alice')
       expect(b).toMatchObject({ tenantId: 'A', ownerUserId: 'alice' })
+      expect(await s.getConference('abc-defg', 'A')).toEqual(a)
+      expect(await s.getConference('abc-defg', 'B')).toBeNull()
+      expect(await s.findConference('abc-defg')).toEqual(a)
+      expect(await s.findConference('nope')).toBeNull()
       await s.setConferencePin('abc-defg', '123456')
-      expect((await s.getConference('abc-defg'))?.pin).toBe('123456')
+      expect((await s.getConference('abc-defg', 'A'))?.pin).toBe('123456')
       await s.setConferencePin('abc-defg', null)
-      expect((await s.getConference('abc-defg'))?.pin).toBeUndefined()
+      expect((await s.getConference('abc-defg', 'A'))?.pin).toBeUndefined()
       // A PIN replaced only if it is still the one read (third review n°5).
       expect(await s.replaceConferencePin('abc-defg', null, '0123456789')).toBe(true)
       expect(await s.replaceConferencePin('abc-defg', null, '9876543210')).toBe(false)
       expect(await s.replaceConferencePin('abc-defg', '123456', '9876543210')).toBe(false)
-      expect((await s.getConference('abc-defg'))?.pin).toBe('0123456789')
+      expect((await s.getConference('abc-defg', 'A'))?.pin).toBe('0123456789')
       expect(await s.replaceConferencePin('abc-defg', '0123456789', '1111111111')).toBe(true)
-      expect((await s.getConference('abc-defg'))?.pin).toBe('1111111111')
+      expect((await s.getConference('abc-defg', 'A'))?.pin).toBe('1111111111')
       expect(await s.replaceConferencePin('nope', null, '1')).toBe(false)
       // A conference made of a call with the operator (step 8c): the call it is made of is kept, and the person's choice is
       // set once: the first asked wins, what comes back is the one that stands, nothing for a room that is not there.
       await s.claimConference({ meetingId: 'twake-call-0123456789abcdef', createdAt: base.createdAt, tenantId: 'A', ownerUserId: 'alice', originCall: 'op-call@192.0.2.1' })
-      expect(await s.getConference('twake-call-0123456789abcdef')).toMatchObject({ originCall: 'op-call@192.0.2.1' })
-      expect((await s.getConference('twake-call-0123456789abcdef'))?.decision).toBeUndefined()
-      expect((await s.getConference('abc-defg'))?.originCall).toBeUndefined()
+      expect(await s.getConference('twake-call-0123456789abcdef', 'A')).toMatchObject({ originCall: 'op-call@192.0.2.1' })
+      expect((await s.getConference('twake-call-0123456789abcdef', 'A'))?.decision).toBeUndefined()
+      expect((await s.getConference('abc-defg', 'A'))?.originCall).toBeUndefined()
       expect(await s.decideConference('twake-call-0123456789abcdef', 'confirmed')).toBe('confirmed')
       expect(await s.decideConference('twake-call-0123456789abcdef', 'cancelled')).toBe('confirmed')
       expect(await s.decideConference('twake-call-0123456789abcdef', 'confirmed')).toBe('confirmed')
-      expect((await s.getConference('twake-call-0123456789abcdef'))?.decision).toBe('confirmed')
+      expect((await s.getConference('twake-call-0123456789abcdef', 'A'))?.decision).toBe('confirmed')
       expect(await s.decideConference('nope', 'confirmed')).toBeNull()
       // Two at once: one only wins.
       await s.claimConference({ meetingId: 'twake-call-fedcba9876543210', createdAt: base.createdAt, tenantId: 'A', ownerUserId: 'alice', originCall: 'x' })
@@ -602,7 +606,10 @@ export const storeContract = (name: string, make: () => Promise<Store>, replica:
       expect(again.meetRoom).toBe(visio.meetRoom)
       expect(again.people.map(p => p.key)).toEqual(['p1', 'p2', 'p3'])
       expect((await s.claimVisio({ ...visio, oldRoom: 'twake-call-bbbbbbbbbbbbbbbb' }, [])).oldRoom).toBe('twake-call-aaaaaaaaaaaaaaaa')
-      expect(await s.getVisioByMeetRoom(visio.meetRoom)).toMatchObject({ oldRoom: visio.oldRoom })
+      expect(await s.getVisioByMeetRoom(visio.meetRoom, 'A')).toMatchObject({ oldRoom: visio.oldRoom })
+      expect(await s.getVisioByMeetRoom(visio.meetRoom, 'B')).toBeNull()
+      expect(await s.getVisio(visio.oldRoom, 'B')).toBeNull()
+      expect(await s.claimVisio({ ...visio, tenantId: 'B', ownerUserId: 'mallory' }, [])).toMatchObject({ tenantId: 'A', ownerUserId: 'alice' })
       expect((await s.listVisios('A', 'alice')).map(v => v.oldRoom)).toEqual([visio.oldRoom])
       expect(await s.listVisios('B', 'alice')).toEqual([])
       expect(await s.moveVisioPerson(visio.oldRoom, 'p1', 'pending', 'calling')).toBe(true)
@@ -610,13 +617,13 @@ export const storeContract = (name: string, make: () => Promise<Store>, replica:
       expect(await s.moveVisioPerson(visio.oldRoom, 'p1', 'calling', 'swapped', { newId: 'meet:phone-1' })).toBe(true)
       expect(await s.moveVisioPerson(visio.oldRoom, 'p2', 'pending', 'failed', { reason: 'busy' })).toBe(true)
       expect(await s.moveVisioPerson(visio.oldRoom, 'nope', 'pending', 'failed')).toBe(false)
-      const after = await s.getVisio(visio.oldRoom)
+      const after = await s.getVisio(visio.oldRoom, 'A')
       expect(after?.people.map(p => [p.status, p.newId, p.reason])).toEqual([['swapped', 'meet:phone-1', undefined], ['failed', undefined, 'busy'], ['pending', undefined, undefined]])
       await s.setVisioState(visio.oldRoom, 'done')
-      expect((await s.getVisio(visio.oldRoom))?.state).toBe('done')
+      expect((await s.getVisio(visio.oldRoom, 'A'))?.state).toBe('done')
       await s.deleteVisio(visio.oldRoom)
-      expect(await s.getVisio(visio.oldRoom)).toBeNull()
-      expect(await s.getVisioByMeetRoom(visio.meetRoom)).toBeNull()
+      expect(await s.getVisio(visio.oldRoom, 'A')).toBeNull()
+      expect(await s.getVisioByMeetRoom(visio.meetRoom, 'A')).toBeNull()
       // Counted per tenant, and per owner in it.
       await s.claimConference({ meetingId: 'second', createdAt: base.createdAt, tenantId: 'A', ownerUserId: 'bob' })
       await s.claimConference({ meetingId: 'third', createdAt: base.createdAt, tenantId: 'B', ownerUserId: 'alice' })
@@ -628,7 +635,7 @@ export const storeContract = (name: string, make: () => Promise<Store>, replica:
       expect((await s.listConferences('B', 'alice')).map(c => c.meetingId)).toEqual(['third'])
       await s.deleteConference('fourth')
       await s.deleteConference('abc-defg')
-      expect(await s.getConference('abc-defg')).toBeNull()
+      expect(await s.getConference('abc-defg', 'A')).toBeNull()
       await s.close()
     })
 
@@ -1783,7 +1790,7 @@ export const storeContract = (name: string, make: () => Promise<Store>, replica:
       expect(await s.getRecordingUnderWay('A', '1792479546.12')).toMatchObject({ id: R1, userId: 'bdurand', displayName: 'Bob Durand' })
       expect(await s.getRecordingUnderWay('A', '1792479546.99')).toBeNull()
       expect((await s.listRecordingsUnderWay('A')).map(r => r.id)).toEqual([R1])
-      expect((await s.listRecordingsUnderWay()).map(r => r.id).sort()).toEqual([R1, R2].sort())
+      expect((await s.listRecordingsUnderWay(EVERY_TENANT)).map(r => r.id).sort()).toEqual([R1, R2].sort())
       expect(await s.getRecording('B', R1)).toBeNull()
       // Closing: only from the state it is in; a second closing, or one of a recording erased meanwhile, changes nothing.
       expect(await s.updateRecording('B', R1, ['recording'], { state: 'ready' })).toBeNull()
@@ -1797,10 +1804,10 @@ export const storeContract = (name: string, make: () => Promise<Store>, replica:
       expect((await s.listRecordings('A', 2)).map(r => r.id)).toEqual([R3, R1])
       expect((await s.listRecordings('B')).map(r => r.id)).toEqual([R2])
       // What is to go: the erasing ones, and with a limit date the ready ones older than it; oldest first.
-      expect(await s.listRecordingsToErase(null, 10)).toEqual([])
+      expect(await s.listRecordingsToErase(null, 10, EVERY_TENANT)).toEqual([])
       expect((await s.listRecordingsToErase('2026-10-10T00:00:00.000Z', 10, 'A')).map(r => r.id)).toEqual([R4])
-      expect((await s.listRecordingsToErase('2026-10-30T00:00:00.000Z', 10)).map(r => r.id)).toEqual([R4, R1])
-      expect((await s.listRecordingsToErase('2026-10-30T00:00:00.000Z', 1)).map(r => r.id)).toEqual([R4])
+      expect((await s.listRecordingsToErase('2026-10-30T00:00:00.000Z', 10, EVERY_TENANT)).map(r => r.id)).toEqual([R4, R1])
+      expect((await s.listRecordingsToErase('2026-10-30T00:00:00.000Z', 1, EVERY_TENANT)).map(r => r.id)).toEqual([R4])
       // The erasure of a person marks what is closed; what is under way (R3) is not, it is stopped first.
       expect(await s.eraseRecordingsOf('A', 'bdurand')).toBe(1)
       expect(await s.eraseRecordingsOf('A', 'bdurand')).toBe(0)

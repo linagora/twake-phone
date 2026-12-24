@@ -3,7 +3,7 @@ import { readdir, readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import pg from 'pg'
 import { EMPTY_OUTBOUND, outboundVersion, staleOutbound } from '../outbound.js'
-import { ALERT_DEDUP_MS, RecordingUnderWay, alertKey, clampLimit, type RecordingRecord, type AlertQuery, type AlertRecord, type StoredAlert, type ConferenceDecision, type VisioPerson, type VisioRecord, type VisioStatus, type ConferenceRecord, type DidRecord, type SiteRecord, type OutboundHand, type OutboundRecord, type OutboundRules, type HistoryEntry, type HistoryNearQuery, type HistoryPage, type HistoryQuery, type OperatorCdrOutcome, type OperatorCdrRecord, type OperatorCdrStats, type MappingSource, type ErasedCallsKept, type ProviderRecord, type IntegrationKind, type TenantIntegration, type PushSaveResult, type PushSubscriptionRecord, type ReplicaStore, type TicketIdentity, type TrunkRecord, type MappingChange, type UserMapping, type UserPresenceRecord, type VapidKeysRecord, type ClaimedDelivery, type WebhookAttemptResult, type WebhookClaimCaps, type WebhookClaimTime, allocateClaims, claimOrder, type WebhookDeliveryQuery, type WebhookLease, type WebhookSendQuota, type WebhookDeliveryRecord, type WebhookHealth, type WebhookQueueOptions, type WebhookStateChange, type WebhookStateEvent, type WebhookSubscriptionRecord, WEBHOOK_STATE_ROLE , type FencedLease, type NewTranscript, type TranscriptChange, type TranscriptLane, holderIn, holderOut, type TranscriptMatch, type TranscriptNotice, type TranscriptRecord, type CallFlowRecord } from './types.js'
+import { ALERT_DEDUP_MS, EVERY_TENANT, RecordingUnderWay, type TenantOrEvery, alertKey, clampLimit, type RecordingRecord, type AlertQuery, type AlertRecord, type StoredAlert, type ConferenceDecision, type VisioPerson, type VisioRecord, type VisioStatus, type ConferenceRecord, type DidRecord, type SiteRecord, type OutboundHand, type OutboundRecord, type OutboundRules, type HistoryEntry, type HistoryNearQuery, type HistoryPage, type HistoryQuery, type OperatorCdrOutcome, type OperatorCdrRecord, type OperatorCdrStats, type MappingSource, type ErasedCallsKept, type ProviderRecord, type IntegrationKind, type TenantIntegration, type PushSaveResult, type PushSubscriptionRecord, type ReplicaStore, type TicketIdentity, type TrunkRecord, type MappingChange, type UserMapping, type UserPresenceRecord, type VapidKeysRecord, type ClaimedDelivery, type WebhookAttemptResult, type WebhookClaimCaps, type WebhookClaimTime, allocateClaims, claimOrder, type WebhookDeliveryQuery, type WebhookLease, type WebhookSendQuota, type WebhookDeliveryRecord, type WebhookHealth, type WebhookQueueOptions, type WebhookStateChange, type WebhookStateEvent, type WebhookSubscriptionRecord, WEBHOOK_STATE_ROLE , type FencedLease, type NewTranscript, type TranscriptChange, type TranscriptLane, holderIn, holderOut, type TranscriptMatch, type TranscriptNotice, type TranscriptRecord, type CallFlowRecord } from './types.js'
 import type { OperatorCdr, Recording, SupervisionLogEntry, WebhookEventType } from '@twake/telephony-types'
 
 const MIGRATIONS = fileURLToPath(new URL('../../migrations/', import.meta.url))
@@ -254,8 +254,8 @@ export const SYSTEM_METHODS = {
   queue: ['claimWebhookDeliveries', 'sweepWebhookDeliveries', 'completeWebhookDelivery'],
   /** Rows found by a key of their own, unique in the deployment. */
   byKey: [
-    'claimConference', 'getConference', 'setConferencePin', 'replaceConferencePin', 'decideConference', 'deleteConference',
-    'claimVisio', 'getVisio', 'getVisioByMeetRoom', 'moveVisioPerson', 'setVisioState', 'deleteVisio',
+    'claimConference', 'findConference', 'setConferencePin', 'replaceConferencePin', 'decideConference', 'deleteConference',
+    'claimVisio', 'moveVisioPerson', 'setVisioState', 'deleteVisio',
     'savePushSubscription', 'deletePushEndpoint', 'putTicket', 'takeTicket'
   ],
   /** What belongs to no tenant. */
@@ -1012,11 +1012,17 @@ export class PgStore implements ReplicaStore {
       'INSERT INTO conferences (meeting_id, tenant_id, owner_user_id, pin, origin_call, created_at) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (meeting_id) DO NOTHING',
       [c.meetingId, c.tenantId, c.ownerUserId, c.pin ?? null, c.originCall ?? null, c.createdAt]
     )
-    return (await this.getConference(c.meetingId))!
+    // Whoever holds it, another tenant too.
+    return (await this.findConference(c.meetingId))!
   }
 
-  async getConference(meetingId: string) {
-    const { rows } = await this.system('getConference').query<ConferenceRow>('SELECT * FROM conferences WHERE meeting_id = $1', [meetingId])
+  async getConference(meetingId: string, tenantId: string) {
+    const { rows } = await this.queryAs<ConferenceRow>(tenantId, 'SELECT * FROM conferences WHERE meeting_id = $1 AND tenant_id = $2', [meetingId, tenantId])
+    return this.conference(rows[0])
+  }
+
+  async findConference(meetingId: string) {
+    const { rows } = await this.system('findConference').query<ConferenceRow>('SELECT * FROM conferences WHERE meeting_id = $1', [meetingId])
     return this.conference(rows[0])
   }
 
@@ -1057,16 +1063,17 @@ export class PgStore implements ReplicaStore {
       let position = 0
       for (const p of people) await client.query('INSERT INTO visio_people (old_room, key, position, number, kind) VALUES ($1, $2, $3, $4, $5)', [record.oldRoom, p.key, position++, p.number, p.kind])
     })
+    // Whoever holds it, another tenant too.
     const [v] = await this.visiosWhere({ system: 'claimVisio' }, 'old_room = $1 OR meet_room = $2', [record.oldRoom, record.meetRoom])
     return v!
   }
 
-  async getVisio(oldRoom: string) {
-    return (await this.visiosWhere({ system: 'getVisio' }, 'old_room = $1', [oldRoom]))[0] ?? null
+  async getVisio(oldRoom: string, tenantId: string) {
+    return (await this.visiosWhere(tenantId, 'old_room = $1 AND tenant_id = $2', [oldRoom, tenantId]))[0] ?? null
   }
 
-  async getVisioByMeetRoom(meetRoom: string) {
-    return (await this.visiosWhere({ system: 'getVisioByMeetRoom' }, 'meet_room = $1', [meetRoom]))[0] ?? null
+  async getVisioByMeetRoom(meetRoom: string, tenantId: string) {
+    return (await this.visiosWhere(tenantId, 'meet_room = $1 AND tenant_id = $2', [meetRoom, tenantId]))[0] ?? null
   }
 
   async listVisios(tenantId: string, ownerUserId: string) {
@@ -1998,8 +2005,9 @@ export class PgStore implements ReplicaStore {
     return rows[0] ? recordingOf(rows[0]) : null
   }
 
-  async listRecordingsUnderWay(tenantId?: string) {
-    const { rows } = await this.queryAs<RecordingRow>(tenantId ?? { system: 'listRecordingsUnderWay' }, `SELECT ${RECORDING_COLUMNS} FROM recordings WHERE ($1::text IS NULL OR tenant_id = $1) AND state = 'recording' ORDER BY started_at, id`, [tenantId ?? null])
+  async listRecordingsUnderWay(tenantId: TenantOrEvery) {
+    const every = tenantId === EVERY_TENANT
+    const { rows } = await this.queryAs<RecordingRow>(every ? { system: 'listRecordingsUnderWay' } : tenantId, `SELECT ${RECORDING_COLUMNS} FROM recordings WHERE ($1::text IS NULL OR tenant_id = $1) AND state = 'recording' ORDER BY started_at, id`, [every ? null : tenantId])
     return rows.map(recordingOf)
   }
 
@@ -2024,13 +2032,14 @@ export class PgStore implements ReplicaStore {
     }
   }
 
-  async listRecordingsToErase(before: string | null, limit: number, tenantId?: string) {
+  async listRecordingsToErase(before: string | null, limit: number, tenantId: TenantOrEvery) {
+    const every = tenantId === EVERY_TENANT
     const { rows } = await this.queryAs<RecordingRow>(
-      tenantId ?? { system: 'listRecordingsToErase' },
+      every ? { system: 'listRecordingsToErase' } : tenantId,
       `SELECT ${RECORDING_COLUMNS} FROM recordings
        WHERE ($3::text IS NULL OR tenant_id = $3) AND (state = 'erasing' OR ($1::timestamptz IS NOT NULL AND state IN ('ready', 'failed') AND started_at < $1))
        ORDER BY started_at, id LIMIT $2`,
-      [before, Math.max(limit, 0), tenantId ?? null]
+      [before, Math.max(limit, 0), every ? null : tenantId]
     )
     return rows.map(recordingOf)
   }

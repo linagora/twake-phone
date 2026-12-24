@@ -160,7 +160,7 @@ describe('conference endpoints', () => {
     const res = await app.inject({ url: `/api/v1/conferences/${room}`, headers: as('alice') })
     expect(res.statusCode, res.body).toBe(200)
     expect(res.json().dialIn.pin).toMatch(/^\d{10}$/)
-    expect((await store.getConference(room))?.pin).toBe(res.json().dialIn.pin)
+    expect((await store.findConference(room))?.pin).toBe(res.json().dialIn.pin)
     expect(sentOf(calls, 'livekit.SIP/DeleteSIPDispatchRule')).toHaveLength(1)
     expect(sentOf(calls, 'livekit.SIP/CreateSIPDispatchRule').map(r => r.dispatch_rule.rule.dispatch_rule_direct.pin)).toEqual([res.json().dialIn.pin])
     // Reopened, the PIN drawn again is kept.
@@ -187,7 +187,7 @@ describe('conference endpoints', () => {
     expect(shown.size).toBe(1)
     const [pin] = [...shown]
     expect(pin).toMatch(/^\d{10}$/)
-    expect((await store.getConference(room))?.pin).toBe(pin)
+    expect((await store.findConference(room))?.pin).toBe(pin)
     expect(lk.of(room)).toEqual([pin])
     // One draw at a time per room on a Gateway.
     expect(sentOf(one.calls, 'livekit.SIP/CreateSIPDispatchRule').length + sentOf(two.calls, 'livekit.SIP/CreateSIPDispatchRule').length).toBeLessThanOrEqual(2)
@@ -239,7 +239,7 @@ describe('conference endpoints', () => {
     expect((await app.inject({ method: 'POST', url: `/api/v1/conferences/${room}/participants`, headers: as('alice'), payload: { number: '103' } })).statusCode).toBe(404)
     expect(calls.some(c => c.startsWith('livekit.SIP/CreateSIPParticipant') || c.startsWith('livekit.SIP/CreateSIPDispatchRule'))).toBe(false)
     expect((await app.inject({ method: 'DELETE', url: `/api/v1/conferences/${room}`, headers: as('alice') })).statusCode).toBe(204)
-    expect(await store.getConference(room)).toBeNull()
+    expect(await store.findConference(room)).toBeNull()
   })
 
   it('never takes over a LiveKit room it did not name: a meeting id nobody opened here is not found (review n°6)', async () => {
