@@ -330,6 +330,7 @@
   "admin.trunk.refusedAnswer": "Réponse de la plateforme :",
   "admin.trunk.numberWaiting": "En attente : l'équipe de la plateforme n'a pas encore confirmé son numéro présenté par défaut. Aucun appel n'y passe d'ici là, et vous n'avez rien à faire.",
   "admin.trunk.numberRefused": "L'équipe de la plateforme a refusé son numéro présenté par défaut. Mettez-en un autre, ou contactez cette équipe.",
+  "admin.trunk.addressRefused": "L'une de ses adresses n'est plus publique, ou son DNS nomme un serveur qui n'en a pas. Corrigez l'adresse, ou demandez à votre opérateur de corriger son DNS : le trunk revient alors de lui-même.",
   "admin.trunk.registration": "Enregistrement",
   "admin.trunk.reg.registered": "Enregistré",
   "admin.trunk.reg.registering": "Enregistrement en cours",
