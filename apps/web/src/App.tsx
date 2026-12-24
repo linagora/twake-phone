@@ -25,6 +25,7 @@ import { VoicemailPage } from './pages/Voicemail.js'
 import { Recents } from './pages/Recents.js'
 import { Settings } from './pages/Settings.js'
 import { SignIn } from './pages/SignIn.js'
+import { PresenceProvider } from './presence.js'
 import { SoftphoneProvider } from './softphone.js'
 
 const Gate = ({ config }: { config: AppConfig }) => {
@@ -34,35 +35,37 @@ const Gate = ({ config }: { config: AppConfig }) => {
   if (state.status === 'anonymous') return <SignIn />
   return (
     <GatewayProvider config={config}>
-      <SoftphoneProvider>
-        <AlertProvider>
-          <BrowserRouter>
-            <Routes>
-              <Route element={<Layout />}>
-                <Route index element={<Phone contactsUrl={config.contactsUrl} />} />
-                <Route path="recents" element={<Recents />} />
-                <Route path="voicemail" element={<VoicemailPage />} />
-                <Route path="supervision" element={<SupervisionPage />} />
-                <Route path="settings" element={<Settings config={config} />} />
-                <Route path="admin" element={<Admin />}>
-                  <Route index element={<Navigate to="/admin/trunks" replace />} />
-                  <Route path="trunks" element={<Trunks />} />
-                  <Route path="numbers" element={<Numbers />} />
-                  <Route path="sites" element={<Sites />} />
-                  <Route path="groups" element={<RingGroups />} />
-                  <Route path="flows" element={<CallFlows />} />
-                  <Route path="rights" element={<Rights />} />
-                  <Route path="limits" element={<Limits />} />
-                  <Route path="alerts" element={<Alerts />} />
-                  <Route path="webhooks" element={<Webhooks />} />
-                  <Route path="*" element={<Navigate to="/admin" replace />} />
+      <PresenceProvider>
+        <SoftphoneProvider>
+          <AlertProvider>
+            <BrowserRouter>
+              <Routes>
+                <Route element={<Layout />}>
+                  <Route index element={<Phone contactsUrl={config.contactsUrl} />} />
+                  <Route path="recents" element={<Recents />} />
+                  <Route path="voicemail" element={<VoicemailPage />} />
+                  <Route path="supervision" element={<SupervisionPage />} />
+                  <Route path="settings" element={<Settings config={config} />} />
+                  <Route path="admin" element={<Admin />}>
+                    <Route index element={<Navigate to="/admin/trunks" replace />} />
+                    <Route path="trunks" element={<Trunks />} />
+                    <Route path="numbers" element={<Numbers />} />
+                    <Route path="sites" element={<Sites />} />
+                    <Route path="groups" element={<RingGroups />} />
+                    <Route path="flows" element={<CallFlows />} />
+                    <Route path="rights" element={<Rights />} />
+                    <Route path="limits" element={<Limits />} />
+                    <Route path="alerts" element={<Alerts />} />
+                    <Route path="webhooks" element={<Webhooks />} />
+                    <Route path="*" element={<Navigate to="/admin" replace />} />
+                  </Route>
+                  <Route path="*" element={<Navigate to="/" replace />} />
                 </Route>
-                <Route path="*" element={<Navigate to="/" replace />} />
-              </Route>
-            </Routes>
-          </BrowserRouter>
-        </AlertProvider>
-      </SoftphoneProvider>
+              </Routes>
+            </BrowserRouter>
+          </AlertProvider>
+        </SoftphoneProvider>
+      </PresenceProvider>
     </GatewayProvider>
   )
 }

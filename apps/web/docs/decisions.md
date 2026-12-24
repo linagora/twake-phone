@@ -88,6 +88,12 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Why: Twake Workplace opens the phone at its own address, so nothing frames it.
 - Scope: `apps/web`, `packages`, `.github/workflows/ci.yml`. Another app opens the phone on a number with a `?dial=` link (ADR 0031), which calls nobody. The rule of the log removed with `apps/workplace` stays (Quentin Valmori, 2026-12-24): the phone does not ask for `io.cozy.contacts` nor reads the address book to name a number; until Common Contacts has a search by number, a number that is not in the directory shows as a number.
 
+## 2026-12-24, [App] One status for the whole app
+
+- Decision: the person's own status is read once and shared by every place that shows it. It follows a change made in another tab, a reconnection, and its own end. The app keeps its own status: where the deployment has no shared settings, nothing changes for the person.
+- Decided by: rezk2ll (platform team), 2026-12-24.
+- Why: two places reading the status apart can show two answers.
+- Scope: `apps/web` (`presence.tsx`, `pages/CallRulesSettings.tsx`)
 ## 2026-12-24, [UI] A person shows with the picture of their Twake Workplace
 
 - Decision: `PersonAvatar` shows the picture the Gateway gives, the initials when there is none or it does not load, and a phone for a number nobody is known to have. The colour comes from the email, so a person keeps it wherever they show. The people searched are the person's contacts in Common Contacts, which the app asks only through the Gateway (`POST /people/search`). In a search, a contact without a number shows, without a call button.
