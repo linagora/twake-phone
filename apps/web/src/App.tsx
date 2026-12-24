@@ -102,7 +102,7 @@ const Boot = () => {
     )
   if (!config) return <CenteredPage><p role="status">{t('auth.loading')}</p></CenteredPage>
   return (
-    <AuthProvider>
+    <AuthProvider platformOrigins={config.platformOrigins}>
       <Gate config={config} />
     </AuthProvider>
   )

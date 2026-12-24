@@ -7,8 +7,8 @@ const RENEW_BEFORE_MS = 60_000
 const RENEWED_RECENTLY_MS = 60_000
 
 export interface Session {
-  /** Keeps who signed in, and until when their token works. */
-  adopt: (login: SignInResult) => void
+  /** Keeps who signed in, and until when their token works. `onRenewed` gets the sign-in of each renewal. */
+  adopt: (login: SignInResult, onRenewed?: (login: SignInResult) => void) => void
   /** The bearer for the Gateway. `refused`: the one it answered 401 to, renewed whatever its age. */
   getToken: (refused?: string) => Promise<string>
   /** Another window signed out: nothing is renewed any more. */
@@ -30,8 +30,10 @@ export const createSession = (onLoginRequired: () => void): Session => {
   let inCall = false
   let over = false
   let afterCall: (() => void) | undefined
+  let tellRenewed: ((login: SignInResult) => void) | undefined
 
-  const adopt = ({ tokenSet, userinfo }: SignInResult) => {
+  const adopt: Session['adopt'] = ({ tokenSet, userinfo }, onRenewed) => {
+    tellRenewed = onRenewed
     sub = userinfo.sub
     over = false
     afterCall = undefined
@@ -58,8 +60,9 @@ export const createSession = (onLoginRequired: () => void): Session => {
       clearTokenSet()
       throw new LoginRequiredError(window.location.pathname)
     }
-    adopt(login)
+    adopt(login, tellRenewed)
     renewedAt = Date.now()
+    tellRenewed?.(login)
   }
 
   const getToken = async (refused?: string) => {

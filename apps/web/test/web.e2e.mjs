@@ -2,6 +2,7 @@
 // and signing out brings the sign-in page back. No Docker: the provider, the Gateway and the app run in this process.
 // The app is served by its production server (apps/web/server), so the policy it ships with is the one tested.
 import { randomBytes } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { createServer as createHttpServer } from 'node:http'
 import { createServer } from 'node:net'
 import { fileURLToPath } from 'node:url'
@@ -973,8 +974,10 @@ try {
     await embedder.close()
   })
   await step('the built app ran under its Content Security Policy without a violation', async () => {
-    const csp = await page.evaluate(() => document.querySelector('meta[http-equiv="Content-Security-Policy"]')?.getAttribute('content') ?? '')
-    if (!/script-src 'self'/.test(csp)) throw new Error(`no CSP in the built page: ${JSON.stringify(csp)}`)
+    // For a host that sends no header, the build writes a CSP in the page; the app's server sends its own alone.
+    const built = readFileSync(new URL('../dist/index.html', import.meta.url), 'utf8')
+    if (!/<meta http-equiv="Content-Security-Policy" content="[^"]*script-src 'self'/.test(built)) throw new Error('no CSP in the built page')
+    expectEqual(await page.locator('meta[http-equiv]').count(), 0, 'CSP of the build in the served page')
     if (cspViolations.length) throw new Error(`CSP violations:\n${cspViolations.join('\n')}`)
   })
 } catch (err) {

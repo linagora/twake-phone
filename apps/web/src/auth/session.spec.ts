@@ -47,6 +47,20 @@ describe('createSession', () => {
     expect(silent).toHaveBeenCalledTimes(1)
   })
 
+  it('hands over the sign-in of a renewal, not the one of someone else', async () => {
+    const onRenewed = vi.fn()
+    const { session } = start()
+    session.adopt(login('first'), onRenewed)
+    const second = login('second')
+    silent.mockImplementation(answers(second))
+    await session.getToken('first')
+    expect(onRenewed).toHaveBeenCalledExactlyOnceWith(second)
+    silent.mockImplementation(answers(login('theirs', 'bob')))
+    vi.advanceTimersByTime(60_000)
+    await expect(session.getToken('second')).rejects.toThrow(LoginRequiredError)
+    expect(onRenewed).toHaveBeenCalledTimes(1)
+  })
+
   it('makes no request wait for a renewal while the token still works', async () => {
     const { session } = start()
     silent.mockReturnValue(new Promise(() => undefined))

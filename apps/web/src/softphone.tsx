@@ -124,6 +124,13 @@ export const SoftphoneProvider = ({ children }: { children: ReactNode }) => {
 
   const inCall = calls.length > 0
   useEffect(() => setInCall(inCall), [setInCall, inCall])
+  // Leaving the page cuts the call, and the top bar has links that do: the browser asks first.
+  useEffect(() => {
+    if (!inCall) return
+    const ask = (event: BeforeUnloadEvent) => event.preventDefault()
+    window.addEventListener('beforeunload', ask)
+    return () => window.removeEventListener('beforeunload', ask)
+  }, [inCall])
 
   useEffect(() => {
     if (!extension || !audioHost.current) {

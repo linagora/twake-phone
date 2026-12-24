@@ -52,3 +52,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: rezk2ll (platform team), request that the app look like the other Twake apps, 2026-12-24
 - Why: the bar, the menu and a call in progress stay in view on a long list, as in the other Twake apps.
 - Scope: `apps/web`
+
+## 2026-12-24, [UI] The top bar shows the person's Twake Workplace
+
+- Decision: when the identity provider names the person's workplace (`workplaceFqdn`), the top bar shows its home button, its apps and its account menu, through `@linagora/twake-sdk`, which exchanges the id token for a token of the platform. Without a workplace, or when the platform refuses or does not answer within 5 s, the bar keeps the account menu of the app; the platform is asked again at each renewal of the sign-in. The bar has links that leave the page, so during a call the browser asks before leaving it. `PLATFORM_ORIGINS` lists the workplaces: the policy of the page allows them, and the id token goes to no other. Replaces, for these people, the bar without home button nor menu of apps of "The app has the top bar of the Twake apps" (same date).
+- Decided by: rezk2ll (platform team), request that the app look like the other Twake apps, 2026-12-24
+- Why: a person goes from one Twake app to another from the bar. The phone works the same without the platform, on a deployment that has none.
+- Scope: `apps/web`, `apps/workplace/manifest.webapp` (the shortcuts of the Home, which the menu of apps lists)

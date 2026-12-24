@@ -20,6 +20,11 @@ describe('parseConfig', () => {
     expect(() => parseConfig({ ...ok, contactsUrl: 'javascript:alert(1)' })).toThrow(/contactsUrl/)
   })
 
+  it('keeps the origins of the workplaces, https only', () => {
+    expect(parseConfig({ ...ok, platformOrigins: ['https://*.example.fr'] }).platformOrigins).toEqual(['https://*.example.fr'])
+    for (const platformOrigins of ['https://*.example.fr', ['http://a.example.fr'], [42]]) expect(() => parseConfig({ ...ok, platformOrigins })).toThrow(/platformOrigins/)
+  })
+
   it('leaves optional fields out when absent', () => {
     expect(parseConfig({ gatewayUrl: 'http://gw', oidc: { authority: 'http://idp', clientId: 'c' } }).oidc).toEqual({ authority: 'http://idp', clientId: 'c' })
   })
