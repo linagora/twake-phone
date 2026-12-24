@@ -1476,7 +1476,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
     (numbersInUse ??= (async () => {
       const conflicts = await store.confirmNumbersInUse({ decidedAt: new Date().toISOString(), decidedBy: 'migration' })
       for (const { tenantId, takenBy, first, last } of conflicts ?? []) {
-        app.log.error({ tenantId, takenBy, first, last }, 'numbers in use declared by two organisations: confirmed for the one whose trunk is the oldest, the other waits for the platform')
+        app.log.error({ tenantId, takenBy, first, last }, 'numbers in use declared by two organisations: confirmed for the one that uses them, or whose trunk is the oldest, the other waits for the platform')
       }
       numbersHeld = true
     })().catch((err: unknown) => {

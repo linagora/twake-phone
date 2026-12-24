@@ -129,6 +129,22 @@ export interface NumbersConflict extends NumberBlock {
 }
 
 /**
+ * What `confirmedInUse` takes, of trunks given the oldest first: the numbers that carry calls (presented by a trunk, or
+ * direct) come before those only listed in a block, so that a block never takes a number another organisation uses.
+ */
+export const claimsInUse = (
+  trunks: readonly (Pick<Trunk, 'id' | 'defaultNumber' | 'numbers'> & { tenantId: string })[],
+  dids: readonly (Pick<DidRange, 'trunkId' | 'first' | 'last'> & { tenantId: string })[]
+): (NumberBlock & { tenantId: string })[] => {
+  const claimed = (tenantId: string, ranges: readonly NumberBlock[]) => ranges.map(({ first, last }) => ({ tenantId, first, last }))
+  const used = trunks.flatMap(({ tenantId, id, defaultNumber }) => claimed(tenantId, claimsOf([{ id, defaultNumber }], dids.filter(d => d.tenantId === tenantId))))
+  const listed = trunks.flatMap(({ tenantId, numbers }) =>
+    claimed(tenantId, used.filter(u => u.tenantId === tenantId).reduce<NumberBlock[]>((left, hole) => without(left, hole), merged(numbers ?? [])))
+  )
+  return [...used, ...listed]
+}
+
+/**
  * The decisions once the numbers in use are confirmed, for the day calls start being held back. Each claim is
  * confirmed for its organisation, in the order given: when two organisations claim a number, the first one keeps it.
  * What is decided already stays: for the organisation itself, whatever was decided; for another one, a confirmation.
@@ -145,7 +161,8 @@ export const confirmedInUse = (claims: readonly (NumberBlock & { tenantId: strin
     const free = [...taken, ...all.filter(d => d.tenantId === tenantId)].reduce<NumberBlock[]>((left, hole) => without(left, hole), [{ first, last }])
     if (!free.length) continue
     changed.add(tenantId)
-    all = [...all, ...free.map(range => ({ ...range, tenantId, state: 'confirmed' as const, ...by }))]
+    const now = (d: NumberDecisionRecord) => d.tenantId === tenantId && d.state === 'confirmed' && d.decidedAt === by.decidedAt && d.decidedBy === by.decidedBy
+    all = [...all.filter(d => !now(d)), ...merged([...all.filter(now), ...free]).map(({ first, last }) => ({ first, last, tenantId, state: 'confirmed' as const, ...by }))]
   }
   return { decisions: all, changed: [...changed], conflicts }
 }

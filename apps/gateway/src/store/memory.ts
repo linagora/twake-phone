@@ -4,7 +4,7 @@ import type { WebhookEventType } from '@twake/telephony-types'
 import { randomBytes } from 'node:crypto'
 import { EMPTY_OUTBOUND, outboundVersion, staleOutbound } from '../outbound.js'
 import { e164Of } from '../e164.js'
-import { claimsOf, confirmedInUse, decided, inOrder, meets, within, type NumberBlock, type NumberDecisionRecord } from '../number-claims.js'
+import { claimsInUse, confirmedInUse, decided, inOrder, meets, within, type NumberBlock, type NumberDecisionRecord } from '../number-claims.js'
 import { RECONCILE_EARLY_MS, RECONCILE_LATE_MS, remoteOf } from '../reconcile.js'
 
 const key = (...parts: string[]) => parts.join('\u0000')
@@ -763,10 +763,7 @@ export class MemoryStore implements ReplicaStore {
 
   async confirmNumbersInUse(by: Pick<NumberDecisionRecord, 'decidedAt' | 'decidedBy'>) {
     if (this.numbersInUseConfirmed) return undefined
-    const dids = [...this.dids.values()]
-    const claims = this.trunks.flatMap(t =>
-      claimsOf([{ id: t.id, defaultNumber: t.config.defaultNumber, numbers: t.config.numbers }], dids.filter(d => d.tenantId === t.tenantId)).map(c => ({ first: c.first, last: c.last, tenantId: t.tenantId }))
-    )
+    const claims = claimsInUse(this.trunks.map(t => ({ tenantId: t.tenantId, id: t.id, defaultNumber: t.config.defaultNumber, numbers: t.config.numbers })), [...this.dids.values()])
     const { decisions, conflicts } = confirmedInUse(claims, this.numberDecisions, { ...by, decidedAt: new Date(by.decidedAt).toISOString() })
     this.numberDecisions = decisions
     this.numbersInUseConfirmed = true

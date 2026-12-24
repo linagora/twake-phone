@@ -15,7 +15,7 @@ const inUse = async () => {
   const store = new MemoryStore()
   await store.upsertTrunk({ tenantId: 'A', id: 'operator', config: config(n(100), [{ first: n(100), last: n(199) }]) })
   await store.upsertDid({ tenantId: 'A', id: 'desk', trunkId: 'operator', first: n(300), last: n(309), target: '101' })
-  await store.upsertTrunk({ tenantId: 'B', id: 'operator', config: config(n(150)) })
+  await store.upsertTrunk({ tenantId: 'B', id: 'operator', config: config(n(305)) })
   await store.upsertTrunk({ tenantId: 'B', id: 'second', config: config(n(500)) })
   return store
 }
@@ -56,10 +56,10 @@ describe('trunks and the numbers the platform confirmed', () => {
     const store = await inUse()
     const { app, errors, owner, decide, refused, last } = await start(store)
     await vi.waitFor(() => expect(last('B')).toBeDefined())
-    // B declares a number of A: A, whose trunk is the oldest, keeps it, and that trunk of B waits.
+    // B presents a direct number of A: A, whose trunk is the oldest, keeps it, and that trunk of B waits.
     expect(last('A')).toEqual({ trunks: ['operator'], dids: ['desk'] })
     expect(last('B')).toEqual({ trunks: ['second'], dids: [] })
-    expect(errors.map(e => e[0])).toContainEqual({ tenantId: 'B', takenBy: 'A', first: n(150), last: n(150) })
+    expect(errors.map(e => e[0])).toContainEqual({ tenantId: 'B', takenBy: 'A', first: n(305), last: n(305) })
     expect(await refused('A')).toBeUndefined()
     expect(await refused('B')).toEqual(['operator NUMBERS_WAITING'])
     expect((await store.listNumberDecisions('A')).every(d => d.decidedBy === 'migration')).toBe(true)
