@@ -811,6 +811,20 @@ describe('trunk routes', () => {
     expect(more.json()).toMatchObject({ code: 'TRUNK_LIMIT' })
   })
 
+  it('with If-None-Match: *, creates a trunk and never replaces one, two saves at the same moment included', async () => {
+    const { app, admin, as, store, handed } = await setup()
+    const save = (name: string, headers: Record<string, string>) => app.inject({ method: 'PUT', url: '/api/v1/admin/trunks/operator', headers, payload: { ...trunk, name } })
+    const onlyNew = { ...admin, 'if-none-match': '*' }
+    const answers = await Promise.all([save('First', onlyNew), save('Second', onlyNew)])
+    expect(answers.map(a => a.statusCode)).toEqual([201, 412])
+    expect(answers[1].json()).toMatchObject({ code: 'TRUNK_EXISTS' })
+    expect((await store.listTrunks('A')).map(t => t.config.name)).toEqual(['First'])
+    expect(handed.flatMap(h => h.trunks.map(t => t.name))).toEqual(['First'])
+    // The trunk of another organisation is not in the way, and a save without the header still replaces.
+    expect((await save('Theirs', { ...as('root', 'twakephone-admin', 'B'), 'if-none-match': '*' })).statusCode).toBe(201)
+    expect((await save('Third', admin)).statusCode).toBe(200)
+  })
+
   it('keeps out whoever is not an administrator, and each tenant to its own trunks', async () => {
     const { app, as, admin, store } = await setup()
     expect((await app.inject({ method: 'PUT', url: '/api/v1/admin/trunks/operator', headers: as('bob'), payload: trunk })).statusCode).toBe(403)
