@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { DidRange, EmergencySite } from '@twake/telephony-types'
-import { claimsOf, confirmedOnly, decided, isNumberBlock, merged, statusOf, within, without, type NumberDecisionRecord } from './number-claims.js'
+import { claimsOf, confirmedInUse, confirmedOnly, decided, isNumberBlock, merged, statusOf, within, without, type NumberDecisionRecord } from './number-claims.js'
 
 // Fictional numbers only (ARCEP: 01 99 00 xx xx).
 const n = (last: number) => `+3319900${String(last).padStart(4, '0')}`
@@ -183,5 +183,34 @@ describe('confirmedOnly', () => {
 
   it('hands everything back once all is confirmed', () => {
     expect(confirmedOnly(ACME, set,[confirmed(0, 999)])).toEqual({ ...set, left: [] })
+  })
+})
+
+describe('confirmedInUse', () => {
+  const start = { decidedAt: '2026-12-25T08:00:00.000Z', decidedBy: 'migration' }
+  const claim = (first: number, last = first, tenantId = ACME) => ({ ...range(first, last), tenantId })
+  const inUse = (first: number, last = first, tenantId = ACME): NumberDecisionRecord => ({ ...confirmed(first, last, tenantId), ...start })
+
+  it('confirms what each organisation declares, once, whatever ranges say it twice', () => {
+    const done = confirmedInUse([claim(0, 99), claim(50, 59), claim(200), claim(300, 309, 'other')], [], start)
+    expect(done).toEqual({ decisions: [inUse(0, 99), inUse(200), inUse(300, 309, 'other')], changed: [ACME, 'other'], conflicts: [] })
+    expect(confirmedInUse([claim(0, 99), claim(200)], done.decisions, start)).toEqual({ decisions: done.decisions, changed: [], conflicts: [] })
+  })
+
+  it('gives a number two organisations declare to the first, and says so', () => {
+    const { decisions, changed, conflicts } = confirmedInUse([claim(0, 99, 'first'), claim(90, 109, 'second')], [], start)
+    expect(decisions).toEqual([inUse(0, 99, 'first'), inUse(100, 109, 'second')])
+    expect(changed).toEqual(['first', 'second'])
+    expect(conflicts).toEqual([{ ...range(90, 99), tenantId: 'second', takenBy: 'first' }])
+    expect(statusOf('second', range(90, 109), decisions)).toEqual({ state: 'waiting', confirmed: [range(100, 109)] })
+  })
+
+  it('keeps what was decided before: a refusal stays one, and a confirmation of another organisation holds', () => {
+    const before = [refused(10, 19), confirmed(40, 49, 'other')]
+    const { decisions, changed, conflicts } = confirmedInUse([claim(0, 49), { first: '+abc', last: '+abd', tenantId: ACME }], before, start)
+    expect(decisions).toEqual([...before, inUse(0, 9), inUse(20, 39)])
+    expect(changed).toEqual([ACME])
+    expect(conflicts).toEqual([{ ...range(40, 49), tenantId: ACME, takenBy: 'other' }])
+    expect(statusOf(ACME, range(10, 19), decisions).state).toBe('refused')
   })
 })

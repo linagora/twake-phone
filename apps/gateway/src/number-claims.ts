@@ -121,3 +121,31 @@ export const confirmedOnly = <T extends Pick<Trunk, 'id' | 'defaultNumber'>>(
   })
   return { trunks, dids, sites, left }
 }
+
+/** Numbers in use that stay unconfirmed for `tenantId`: `takenBy` is confirmed for them. */
+export interface NumbersConflict extends NumberBlock {
+  tenantId: string
+  takenBy: string
+}
+
+/**
+ * The decisions once the numbers in use are confirmed, for the day calls start being held back. Each claim is
+ * confirmed for its organisation, in the order given: when two organisations claim a number, the first one keeps it.
+ * What is decided already stays: for the organisation itself, whatever was decided; for another one, a confirmation.
+ * `changed`: the organisations whose decisions differ.
+ */
+export const confirmedInUse = (claims: readonly (NumberBlock & { tenantId: string })[], decisions: readonly NumberDecisionRecord[], by: Pick<NumberDecisionRecord, 'decidedAt' | 'decidedBy'>) => {
+  let all = [...decisions]
+  const changed = new Set<string>()
+  const conflicts: NumbersConflict[] = []
+  for (const { tenantId, first, last } of claims) {
+    if (!isNumberBlock({ first, last })) continue
+    const taken = within(all.filter(d => d.tenantId !== tenantId && d.state === 'confirmed'), [{ first, last }])
+    conflicts.push(...taken.map(t => ({ tenantId, takenBy: t.tenantId, first: t.first, last: t.last })))
+    const free = [...taken, ...all.filter(d => d.tenantId === tenantId)].reduce<NumberBlock[]>((left, hole) => without(left, hole), [{ first, last }])
+    if (!free.length) continue
+    changed.add(tenantId)
+    all = [...all, ...free.map(range => ({ ...range, tenantId, state: 'confirmed' as const, ...by }))]
+  }
+  return { decisions: all, changed: [...changed], conflicts }
+}
