@@ -527,10 +527,10 @@ else
 fi
 
 # OpenSIPS starts without the sockets whose advertised name does not resolve, and looks healthy: refused here, once a
-# DNS that is late at boot has had 30 tries.
+# DNS that is late at boot has had 30 tries. LOCALDOMAIN empty: no search list, as OpenSIPS (dns_use_search_list).
 must_resolve() {
   tries=1
-  until getent ahosts "$2" >/dev/null; do
+  until LOCALDOMAIN='' getent ahosts "$2" >/dev/null; do
     if [ "$tries" -ge 30 ]; then
       echo "$1=$2 does not resolve: OpenSIPS announces this name and cannot listen without its address" >&2; exit 1
     fi

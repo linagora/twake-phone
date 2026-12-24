@@ -126,7 +126,7 @@ Adresses d'OpenSIPS, variables de `docker/opensips/entrypoint.sh` :
 - `LISTEN_IP` : l'adresse où arrivent les navigateurs (WSS, 8089)
 - `WS_LISTEN_IP` : l'adresse du WebSocket sans TLS (8088), `LISTEN_IP` par défaut. Un proxy qui termine le TLS doit pouvoir la joindre, et le réseau doit fermer ce port à l'extérieur. Sans proxy (WSS seul), ou avec un proxy sur la même machine, la mettre à `127.0.0.1`
 - `UDP_LISTEN_IP` : l'adresse du SIP en UDP des téléphones (5060), la boucle locale par défaut : seuls les agents SIP des tests s'en servent. Le trunk, Meet et Wazo ont leurs propres sockets
-- `SIP_ADVERTISE` : le nom d'hôte ou l'adresse IPv4, sans port, qu'OpenSIPS annonce aux téléphones, `SIP_DOMAIN` par défaut. Il doit résoudre au démarrage, sinon OpenSIPS s'arrête. À renseigner quand `SIP_DOMAIN` n'a pas d'enregistrement DNS
+- `SIP_ADVERTISE` : le nom d'hôte ou l'adresse IPv4, sans port, qu'OpenSIPS annonce aux téléphones, `SIP_DOMAIN` par défaut. Il doit résoudre au démarrage tel qu'il est écrit, sans la liste de recherche de `resolv.conf`, sinon OpenSIPS s'arrête. À renseigner quand `SIP_DOMAIN` n'a pas d'enregistrement DNS
 
 OpenSIPS en actif/secours (ADR 0037), variables de `docker/opensips/entrypoint.sh` :
 
