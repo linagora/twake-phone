@@ -232,3 +232,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Crash-- (CTO), 2026-12-24
 - Why: a number belongs to the first organisation that enters it, and the platform does not confirm the numbers yet. An organisation alone on the server takes nobody's calls. The address of a trunk is checked when it is saved, and its name may give another one later.
 - Scope: `apps/gateway` (`admin.ts`, `trunks.ts`, `main.ts`), `docs/CONFIGURATION.md`. Only the organisations with a provider are compared (default choice, not yet confirmed): the numbers of the others carry no call, and one of them could otherwise keep the Gateway from starting. Known limit: two Gateways with a database each on one OpenSIPS server do not see each other here; the server's own database still refuses a number twice.
+
+## 2026-12-24, [Architecture] The Gateway keeps the language of a member from the common settings of the platform
+
+- Decision: with `USER_SETTINGS_EXCHANGE`, the Gateway reads the `user.settings.updated` messages of the common settings, on a queue of its own, and keeps the language of the member who has the email, beside their member record. `GET /me` gives it. Nothing else of the message is kept, and nothing of someone who is no member. The language goes with a member who is deleted.
+- Decided by: rezk2ll (platform team), 2026-12-24, for an app that keeps its own settings where the common settings are not enabled. The rest: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: the messages name a person by email, which the Gateway knows from the member events. The settings read over HTTP are found by the id in the token, which is not the one they are stored under for a member of an organisation.
+- Scope: `apps/gateway` (`user-language.ts`, `platform-queue.ts`, `main.ts`), `docs/CONFIGURATION.md`. Known limit: the language is known after the person's first change of settings.

@@ -1,0 +1,79 @@
+import { afterEach, describe, expect, it } from 'vitest'
+import { buildApp } from './app.js'
+import { DevAuthenticator } from './auth.js'
+import { MemberAccounts } from './member-events.js'
+import type { PlatformQueueClient } from './platform-queue.js'
+import { ProviderRegistry } from './registry.js'
+import { MemoryStore } from './store/memory.js'
+import { UserLanguages, consumeUserSettings } from './user-language.js'
+
+let close: (() => Promise<unknown>) | undefined
+afterEach(async () => {
+  await close?.()
+  close = undefined
+})
+
+const setup = async () => {
+  const store = new MemoryStore()
+  const accounts = new MemberAccounts({ store, reserved: async () => [] })
+  const member = (event: string, organizationId: string, username: string, timestamp: string) =>
+    accounts.apply(`b2b.member.${event}`, { organizationId, username, uuid: username, email: `${username}@${organizationId}.example`, timestamp })
+  await member('created', 'acme', 'alice', '2026-12-24T10:00:00Z')
+  await member('created', 'beta', 'bob', '2026-12-24T10:00:00Z')
+  const languages = new UserLanguages(store, () => ['acme', 'beta'])
+  const said = (email: string, language: unknown, timestamp = 1000) => languages.apply({ source: 'test', nickname: 'x', version: 1, timestamp, payload: { email, language, timezone: 'Europe/Paris' } })
+  const app = await buildApp(new ProviderRegistry([]), { store, auth: new DevAuthenticator(), memberAccounts: accounts, languages })
+  close = () => app.close()
+  const me = async (user: string, tenant: string) => (await app.inject({ url: '/api/v1/me', headers: { 'x-dev-user': user, 'x-dev-tenant': tenant } })).json<{ language?: string }>()
+  return { store, member, languages, said, me }
+}
+
+describe('the language of the common settings', () => {
+  it('is the one of the member who has the email, in their organisation only', async () => {
+    const { said, me } = await setup()
+    await said('Alice@acme.example', 'fr')
+    expect((await me('alice', 'acme')).language).toBe('fr')
+    expect(await me('alice', 'beta')).not.toHaveProperty('language')
+    expect(await me('bob', 'beta')).not.toHaveProperty('language')
+  })
+
+  it('follows the last change, whatever the order the messages come in', async () => {
+    const { said, me } = await setup()
+    await said('alice@acme.example', 'fr', 2000)
+    await said('alice@acme.example', 'en', 1000)
+    expect((await me('alice', 'acme')).language).toBe('fr')
+    await said('alice@acme.example', 'en', 3000)
+    expect((await me('alice', 'acme')).language).toBe('en')
+  })
+
+  it('keeps nothing of someone who is no member, nor of a message without a language', async () => {
+    const { store, languages, said } = await setup()
+    await said('nobody@example.org', 'fr')
+    await said('alice@acme.example', '<fr>')
+    await said('alice@acme.example', undefined)
+    await languages.apply(null)
+    await languages.apply({ timestamp: 1, payload: null })
+    expect([...(await store.listOperatorState('acme', 'language:')), ...(await store.listOperatorState('beta', 'language:'))]).toEqual([])
+  })
+
+  it('goes with the member who is deleted', async () => {
+    const { store, member, said } = await setup()
+    await said('alice@acme.example', 'fr')
+    await member('deleted', 'acme', 'alice', '2026-12-24T11:00:00Z')
+    expect(await store.listOperatorState('acme', 'language:')).toEqual([])
+    await said('alice@acme.example', 'fr', 5000)
+    expect(await store.listOperatorState('acme', 'language:')).toEqual([])
+  })
+
+  it('is read from the exchange of the common settings', async () => {
+    const { languages, me } = await setup()
+    const subscriptions: Parameters<PlatformQueueClient['subscribe']>[] = []
+    const reader = consumeUserSettings({ init: async () => undefined, subscribe: async (...args) => void subscriptions.push(args), close: async () => undefined }, 'settings', languages)
+    await new Promise(resolve => setTimeout(resolve, 5))
+    const [exchange, routingKey, queue, handler] = subscriptions[0]!
+    expect([exchange, routingKey, queue]).toEqual(['settings', 'user.settings.updated', 'twake-phone.user-settings'])
+    await handler({ timestamp: 1, payload: { email: 'bob@beta.example', language: 'en' } }, { exchange, routingKey, headers: {} })
+    expect((await me('bob', 'beta')).language).toBe('en')
+    await reader.close()
+  })
+})

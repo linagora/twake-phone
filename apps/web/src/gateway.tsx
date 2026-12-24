@@ -8,6 +8,8 @@ export interface Me {
   id: string
   displayName: string
   extension?: string
+  /** The one they chose on the platform, when it says it. */
+  language?: string
   /** What this platform offers; absent on an older Gateway. */
   features?: { admin?: boolean; supervision?: boolean; peopleSearch?: boolean }
 }

@@ -27,6 +27,7 @@ import { ENDED_TTL_SEC, MISSED_TTL_SEC, type PushMessage, type WebPush } from '.
 import type { MemberAccounts } from './member-events.js'
 import { MemberNames, type Colleague } from './member-names.js'
 import type { ContactSearch } from './contact-search.js'
+import type { UserLanguages } from './user-language.js'
 import { mergePeople } from './people-search.js'
 import type { Metrics } from './metrics.js'
 import type { ProviderRegistry } from './registry.js'
@@ -232,6 +233,8 @@ export interface BuildOptions {
   pushPurgeGraceMs?: number
   /** Keeps the user ↔ extension mappings from the platform's member events. */
   memberAccounts?: MemberAccounts
+  /** The language each member chose on the platform. Absent: /me says none. */
+  languages?: UserLanguages
   /** The person's contacts (Common Contacts). Absent: /people/search answers 501. */
   contactSearch?: ContactSearch
   /** Who administers the platform. Default: from ADMIN_ROLE and ADMIN_USERS. */
@@ -1884,8 +1887,8 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       // features tells the app what this platform offers, so it never has to probe an endpoint to find out.
       v1.get('/me', async req => {
         const identity = await auth.authenticate(req)
-        const user = await resolve(identity)
-        return { ...user, features: { admin: isAdmin(identity, admin), ...(options.supervision?.(user.tenantId) && isSupervisor(identity, supervisorPolicy, isAdmin(identity, admin)) ? { supervision: true } : {}), ...(options.contactSearch && identity.email ? { peopleSearch: true } : {}) } }
+        const [user, language] = await Promise.all([resolve(identity), options.languages?.of(identity.tenantId, identity.userId)])
+        return { ...user, ...(language ? { language } : {}), features: { admin: isAdmin(identity, admin), ...(options.supervision?.(user.tenantId) && isSupervisor(identity, supervisorPolicy, isAdmin(identity, admin)) ? { supervision: true } : {}), ...(options.contactSearch && identity.email ? { peopleSearch: true } : {}) } }
       })
 
       // POST, though it only reads: a number in the address would stay in the access logs.

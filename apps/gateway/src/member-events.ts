@@ -1,5 +1,5 @@
-import { DeadLetterError, type RabbitMQClient } from '@linagora/rabbitmq-client'
 import { EXTENSION_FORMAT, isReservedNumber } from '@twake/telephony-types'
+import { readPlatformQueue, type PlatformQueueClient, type PlatformQueueOptions } from './platform-queue.js'
 import type { Store, UserMapping } from './store/types.js'
 
 /** `refused`: the member keeps no extension, the one asked for cannot be theirs. */
@@ -31,6 +31,8 @@ export interface MemberRecord {
 }
 
 export const MEMBER = 'member:'
+/** Their language on the platform (`user-language.ts`), beside the record and not in it: the two are written by different queues. */
+export const LANGUAGE = 'language:'
 
 const text = (v: unknown) => (typeof v === 'string' ? v : undefined)
 
@@ -126,6 +128,7 @@ export class MemberAccounts {
     if (moved && extension && this.opts.serves?.(tenantId) === false) log?.warn({ tenantId, userId, extension }, 'member event: extension given in an organisation that no telephony provider serves')
     // Before the mapping: an event given again after a crash in between still finds the mapping to move, and says so.
     await store.putOperatorState(tenantId, key, next)
+    if (next.deleted) await store.deleteOperatorState(tenantId, `${LANGUAGE}${userId}`)
     if (moved || renamed || next.deleted) {
       const waiting = moved && current ? await this.waitingFor(tenantId, current.extension, userId) : undefined
       const { failed } = await store.applyMappings(tenantId, {
@@ -176,50 +179,5 @@ export class MemberAccounts {
   }
 }
 
-export type MemberEventsClient = Pick<RabbitMQClient, 'init' | 'subscribe' | 'close'>
-
-/** PostgreSQL refuses the values themselves (class 22, data exception): it will each time. */
-const isBadData = (err: unknown) => /^22/.test(String((err as { code?: unknown } | null)?.code))
-
-/**
- * One queue, read by one Gateway of the deployment, one message at a time: a member's events apply in the order they
- * happened. A message that cannot be applied (the database down) is tried again until it is, for the same reason.
- */
-export const consumeMemberEvents = (client: MemberEventsClient, accounts: MemberAccounts, { retryMs = 10_000, log }: { retryMs?: number; log?: MemberAccountsOptions['log'] } = {}) => {
-  let closed = false
-  let timer: NodeJS.Timeout | undefined
-  const handle = async (message: unknown, { routingKey }: { routingKey: string }) => {
-    try {
-      await accounts.apply(routingKey, message)
-    } catch (err) {
-      throw isBadData(err) ? new DeadLetterError((err as Error).message) : err
-    }
-  }
-  const connect = async (): Promise<void> => {
-    try {
-      await client.init()
-      await client.subscribe('b2b', 'b2b.member.*', 'twake-phone.members', handle, {
-        deadLetterExchange: 'twake-phone.dlx',
-        passiveExchanges: true,
-        concurrency: 1,
-        maxRetries: Infinity,
-        maxRetryDelay: 60_000,
-        // RabbitMQ 4 drops a message given back 20 times unless told otherwise; 3.13 refuses the -1 that means never.
-        queueArguments: { 'x-single-active-consumer': true, 'x-delivery-limit': 1_000_000 }
-      })
-    } catch (err) {
-      if (closed) return
-      log?.warn({ err }, 'member events: not listening, trying again')
-      timer = setTimeout(() => void connect(), retryMs)
-      timer.unref()
-    }
-  }
-  void connect()
-  return {
-    close: async () => {
-      closed = true
-      clearTimeout(timer)
-      await client.close()
-    }
-  }
-}
+export const consumeMemberEvents = (client: PlatformQueueClient, accounts: MemberAccounts, options?: PlatformQueueOptions) =>
+  readPlatformQueue(client, { exchange: 'b2b', routingKey: 'b2b.member.*', queue: 'twake-phone.members' }, (event, message) => accounts.apply(event, message), options)

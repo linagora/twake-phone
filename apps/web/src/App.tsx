@@ -25,6 +25,7 @@ import { VoicemailPage } from './pages/Voicemail.js'
 import { Recents } from './pages/Recents.js'
 import { Settings } from './pages/Settings.js'
 import { SignIn } from './pages/SignIn.js'
+import { PlatformLanguage } from './platformLanguage.js'
 import { PresenceProvider } from './presence.js'
 import { SoftphoneProvider } from './softphone.js'
 import { BarCalls, BarSignedOut, isBarPage } from './barCalls.js'
@@ -37,6 +38,7 @@ const Gate = ({ config }: { config: AppConfig }) => {
     if (state.status === 'anonymous') return <BarSignedOut allowed={config.barOrigins ?? []} />
     return (
       <GatewayProvider config={config}>
+        <PlatformLanguage />
         <SoftphoneProvider>
           <BarCalls allowed={config.barOrigins ?? []} />
         </SoftphoneProvider>
@@ -47,6 +49,7 @@ const Gate = ({ config }: { config: AppConfig }) => {
   if (state.status === 'anonymous') return <SignIn />
   return (
     <GatewayProvider config={config}>
+      <PlatformLanguage />
       <PresenceProvider>
         <SoftphoneProvider>
           <AlertProvider>
