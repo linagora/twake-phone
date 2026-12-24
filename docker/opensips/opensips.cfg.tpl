@@ -2377,8 +2377,10 @@ route[trunk_in] {
 					cache_store("local", "$var(tt_key)", "|", 10);
 					cache_remove("local", "last$var(tt_key)");
 				} else if (!cache_fetch("local", "last$var(tt_key)", $var(tt_org))) {
+					# The other number never decides for one that was not read: it may be another organisation's.
 					$var(tt_org) = "";
 					$var(tt_unread) = 1;
+					$var(tt_i) = 2;
 				}
 			}
 			$var(tt_id) = $(var(tt_org){s.select,0,|});

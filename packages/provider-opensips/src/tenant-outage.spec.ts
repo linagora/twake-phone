@@ -543,6 +543,14 @@ describe('the organisation of a call from an operator is the one that owns the n
     expect(incoming(['spec-A'], '+33100000101', '', world)).toMatchObject({ replies: [503], tenant: null })
   })
 
+  it('answers 503 when the first number could not be read, whoever has the other', () => {
+    const { world, state } = operator()
+    incoming(['spec-B'], '+33200000101', '', world)
+    state.up = false
+    world.now = 5
+    expect(incoming(['spec-A', 'spec-B'], '+33100000101', '+33200000101', world)).toMatchObject({ replies: [503], tenant: null })
+  })
+
   it('forgets who had a number once the database says nobody has it', () => {
     const { world, state } = operator()
     incoming(['spec-A'], '+33100000101', '', world)
