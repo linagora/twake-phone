@@ -1,6 +1,6 @@
 import { EXTENSION_FORMAT, OPERATOR_NO_ANSWER_MAX_SEC, OPERATOR_NO_ANSWER_MIN_SEC, RESERVED_NUMBER, TRUNK_CODECS, TRUNK_COUNTRY, TRUNK_COUNTRY_EXCLUDED, TRUNK_OUTBOUND_CLASSES, type DidRange, type EmergencySite, type FreeNumber, type NumberBlock, type Trunk, type TrunkAuth, type TrunkCodec, type TrunkNumberFormat, type TrunkOperator, type TrunkOutboundClass } from '@twake/telephony-types'
 import { decrypt, encrypt } from './crypto.js'
-import type { DidRecord, SiteRecord, TrunkRecord } from './store/types.js'
+import type { DidRecord, SiteRecord, Store, TrunkRecord } from './store/types.js'
 
 // The trunks to an operator and their direct numbers (step 6, ADR 0016), as administrators write them: checked here,
 // kept by the store (the password encrypted with SECRETS_KEY), handed whole to the provider (setTrunks), which writes
@@ -204,6 +204,23 @@ const numbersOf = (v: unknown): NumberBlock[] | undefined => {
 
 export const sharesNumbers = (numbers: readonly NumberBlock[], others: readonly TrunkRecord[]): TrunkRecord | undefined =>
   others.find(t => t.config.numbers?.some(a => numbers.some(b => overlap(a, b))))
+
+/**
+ * `tenants`: those with a provider only. The numbers of the others carry no call, and one of them entering a number
+ * that is not its own must not keep the Gateway from starting.
+ */
+export const checkNumbersOnce = async (store: Pick<Store,'listTrunks' | 'listDids'>, tenants: readonly string[]): Promise<void> => {
+  const seen: (NumberBlock & { tenantId: string })[] = []
+  for (const tenantId of tenants) {
+    const [trunks, dids] = await Promise.all([store.listTrunks(tenantId), store.listDids(tenantId)])
+    const own = [...dids, ...trunks.flatMap(t => t.config.numbers ?? [])].map(({ first, last }) => ({ first, last, tenantId }))
+    for (const a of own) {
+      const b = seen.find(o => overlap(a, o))
+      if (b) throw new Error(`${a.first > b.first ? a.first : b.first} was entered by two organisations, ${b.tenantId} and ${tenantId}: remove it from the one that does not have it at its operator`)
+    }
+    seen.push(...own)
+  }
+}
 
 /**
  * The numbers of the trunks that lead nowhere, the first `limit` of them and how many there are: not a direct number,

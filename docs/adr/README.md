@@ -18,7 +18,7 @@ Une décision, un fichier, numéroté dans l'ordre où elle a été prise. Un AD
 | LinTO | transcription des messages vocaux | solution libre de Linagora | message transcrit, texte lu par le titulaire seul | AGPL-3.0 ([source](https://github.com/linto-ai/linto-stt)) | [0023](0023-transcription-linto-bot-matrix.md) |
 | API OVH | renvoi de repli des lignes, relevé des CDR | l'opérateur du pilote | non vérifié contre le vrai OVH | service commercial, sans objet | [0021](0021-provider-ovh.md) |
 
-Limites communes aujourd'hui : le chemin d'appel sépare les organisations par domaine SIP (`use_domain 1`, ADR 0036), mais une base OpenSIPS ne tient les trunks que d'un tenant et un seul tenant est créé chez Wazo. Redondance : un OpenSIPS actif et un secours (ADR 0037), un seul à la fois ; un rtpengine ou une liste, une ou plusieurs passerelles, une base ; les enregistrements `usrloc` sont en mémoire. Pas de mesure de charge : aucune capacité n'est annoncée.
+Limites communes aujourd'hui : le chemin d'appel sépare les organisations par domaine SIP (`use_domain 1`, ADR 0036), mais un seul tenant est créé chez Wazo. Redondance : un OpenSIPS actif et un secours (ADR 0037), un seul à la fois ; un rtpengine ou une liste, une ou plusieurs passerelles, une base ; les enregistrements `usrloc` sont en mémoire. Pas de mesure de charge : aucune capacité n'est annoncée.
 
 | ADR | Décision | État |
 |---|---|---|

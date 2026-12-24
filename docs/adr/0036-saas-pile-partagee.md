@@ -21,11 +21,11 @@ Réglé le 2026-12-16 (journal `packages/provider-opensips/docs/decisions.md`) :
 - Le tenant d'une requête est `$avp(tenant)` (lié à la transaction), gardé avec le dialogue ; un appel de l'opérateur prend celui qui a le numéro appelé, si l'un de ses trunks déclare l'adresse d'où vient l'appel.
 - Chaque requête SQL du script nomme le tenant (`subscriber` : le domaine) ; `tenant-isolation.spec.ts` échoue sur celle qui l'oublie.
 - Plusieurs tenants partagent une base OpenSIPS ; les CDR (`acc`, `missed_calls`) et les événements portent `tenant_id`.
+- Chaque organisation a ses trunks et ses numéros directs dans cette base (2026-12-23) ; un numéro ou un enregistrement chez l'opérateur n'est qu'à une seule.
 
 Propositions, pas encore décidées :
 
 - Source du tenant d'une session : le jeton OIDC de LemonLDAP (attend les faits sur LemonLDAP). `DEFAULT_TENANT` resterait pour le mode dev et une installation à un seul client.
-- Trunks par organisation : chaque requête du script filtre déjà les trunks par tenant, mais une base OpenSIPS ne sert encore qu'un tenant de trunks (`TRUNK_OTHER_TENANT`).
 - Meet et Wazo par organisation : les appels d'une salle et les clics pour appeler restent ceux de l'organisation de `SIP_DOMAIN`.
 - Partage de la capacité : les plafonds par organisation ne bornent que les appels sortants (`route[outbound_limit]`, `opensips.cfg.tpl:1883`). Rien n'empêche encore une organisation de prendre toute la capacité de la pile en appels internes.
 

@@ -44,8 +44,8 @@ CREATE TABLE IF NOT EXISTS sip_domains (
 `
 
 /**
- * The tables keyed by (tenant, extension or number) since ADR 0036, and that key's column besides `tenant_id`. A
- * database from before keys them by extension (or number) alone, `tenant_id` defaulting to '': TENANT_KEYS_SQL moves
+ * The tables keyed by (tenant, extension, number or id) since ADR 0036, and that key's column besides `tenant_id`. A
+ * database from before keys them by that column alone, `tenant_id` defaulting to '': TENANT_KEYS_SQL moves
  * the primary key and drops the default, once (a table already keyed so is only read in the catalog). Each row keeps
  * its tenant.
  */
@@ -56,7 +56,9 @@ export const TENANT_KEYED_TABLES = [
   ['push_targets', 'extension'],
   ['voicemail_boxes', 'extension'],
   ['wazo_lines', 'extension'],
-  ['call_flows', 'number']
+  ['call_flows', 'number'],
+  ['trunks', 'id'],
+  ['dids', 'id']
 ] as const
 
 /** How many of TENANT_KEYED_TABLES ($1) exist without that key, or with the old default of `tenant_id`. */
@@ -320,7 +322,7 @@ export class SubscriberProvisioner implements SecretProvisioner {
     const { rows: unkeyed } = (await this.pool.query(TENANT_KEYS_MISSING, [TENANT_KEYED_TABLES.map(([t]) => t)])) as { rows?: { n: number }[] }
     if ((unkeyed?.[0]?.n ?? 0) > 0) {
       await this.inTransaction(`SET LOCAL lock_timeout = '${ALTER_LOCK_TIMEOUT}';\n${TENANT_KEYS_SQL}`).catch((err: unknown) => {
-        this.problem ??= 'the tables of the extensions are not keyed by tenant (ADR 0036): a second organisation cannot have the same extensions'
+        this.problem ??= 'the tables of the extensions, the trunks and the direct numbers are not all keyed by tenant (ADR 0036): a second organisation cannot have the same extensions or trunks until the Gateway restarts'
         this.log.warn(`OpenSIPS tables: ${this.problem} (${err instanceof Error ? err.message : String(err)})`)
       })
     }

@@ -5,6 +5,7 @@ import { CallGroups } from './call-groups.js'
 import { CallRules } from './call-rules.js'
 import { PushTargets } from './push-targets.js'
 import { SubscriberProvisioner } from './subscriber.js'
+import { TrunkTables } from './trunks.js'
 import { VoicemailBoxes } from './voicemail-boxes.js'
 import { WazoLines } from './wazo-lines.js'
 
@@ -38,6 +39,14 @@ CREATE TABLE wazo_lines (
 CREATE TABLE call_flows (
     number VARCHAR(64) PRIMARY KEY NOT NULL, tenant_id TEXT DEFAULT '' NOT NULL, route TEXT NOT NULL,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL);
+CREATE TABLE trunks (
+    id VARCHAR(32) PRIMARY KEY NOT NULL, tenant_id TEXT DEFAULT '' NOT NULL, setid INTEGER NOT NULL UNIQUE, position INTEGER DEFAULT 0 NOT NULL,
+    domain VARCHAR(128) NOT NULL, number_format VARCHAR(16) DEFAULT 'e164' NOT NULL, assert_identity SMALLINT DEFAULT 0 NOT NULL,
+    auth_username VARCHAR(64) DEFAULT '' NOT NULL, auth_password VARCHAR(64) DEFAULT '' NOT NULL, auth_realm VARCHAR(128) DEFAULT '' NOT NULL,
+    codec_flags VARCHAR(255) DEFAULT '' NOT NULL, default_number VARCHAR(16) NOT NULL, reg_aor VARCHAR(255) DEFAULT '' NOT NULL);
+CREATE TABLE dids (
+    id VARCHAR(64) PRIMARY KEY NOT NULL, tenant_id TEXT DEFAULT '' NOT NULL, trunk_id VARCHAR(32) NOT NULL,
+    first_number VARCHAR(16) NOT NULL, last_number VARCHAR(16) NOT NULL, target VARCHAR(64) DEFAULT '' NOT NULL, suffix_digits SMALLINT DEFAULT 0 NOT NULL);
 `
 
 /** The Gateway's view of one tenant, on `pool`. */
@@ -198,6 +207,8 @@ if (process.env.TEST_DATABASE_URL) {
         INSERT INTO voicemail_boxes (extension, tenant_id, mailbox) VALUES ('101', 'spec-A', '101@ctx-a');
         INSERT INTO wazo_lines (extension, tenant_id) VALUES ('101', 'spec-A');
         INSERT INTO call_flows (number, tenant_id, route) VALUES ('800', 'spec-A', 'queue|g1|90');
+        INSERT INTO trunks (id, tenant_id, setid, domain, default_number) VALUES ('operator', 'spec-A', 1, 'sip.operator.example', '+33199000100');
+        INSERT INTO dids (id, tenant_id, trunk_id, first_number, last_number, target) VALUES ('d1', 'spec-A', 'operator', '+33199000101', '+33199000101', '101');
       `)
       // Twice: a second start finds the tables already as they should be.
       await ready()
@@ -218,6 +229,19 @@ if (process.env.TEST_DATABASE_URL) {
       expect(await a.boxes.list()).toEqual([{ extension: '101', mailbox: '101@ctx-a' }])
       expect(await a.lines.list()).toEqual(['101'])
       expect(await a.flows.list()).toEqual([{ number: '800', route: 'queue|g1|90' }])
+    })
+
+    it('lets a second organisation name its trunk and direct numbers as the first one did', async () => {
+      const trunks = new TrunkTables({ pool, ready, tenantId: 'spec-B' })
+      await trunks.set([{ id: 'operator', auth: 'ip', domain: 'sip.operator.example', codecs: ['PCMA'], numberFormat: 'e164', defaultNumber: '+33199000900' }], [{ id: 'd1', trunkId: 'operator', first: '+33199000901', last: '+33199000901', target: '101' }])
+      expect((await pool.query('SELECT tenant_id, id, setid FROM trunks ORDER BY tenant_id')).rows).toEqual([
+        { tenant_id: 'spec-A', id: 'operator', setid: 1 },
+        { tenant_id: 'spec-B', id: 'operator', setid: 2 }
+      ])
+      expect((await pool.query("SELECT tenant_id, first_number FROM dids WHERE id = 'd1' ORDER BY tenant_id")).rows).toEqual([
+        { tenant_id: 'spec-A', first_number: '+33199000101' },
+        { tenant_id: 'spec-B', first_number: '+33199000901' }
+      ])
     })
 
     it("lets a second organisation have the same extensions and numbers, without touching the first one's", async () => {
