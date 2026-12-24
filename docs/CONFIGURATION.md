@@ -10,7 +10,7 @@ Plusieurs réplicas : plusieurs passerelles peuvent tourner derrière un même S
 
 La passerelle écrit son journal en JSON sur la sortie standard, une ligne par événement. `LOG_LEVEL` règle le niveau (`info` par défaut). Une requête garde l'identifiant de son en-tête `X-Request-Id`, ou en reçoit un.
 
-Avec `SENTRY_DSN`, les lignes `error` et `fatal` et les erreurs non rattrapées partent aussi dans Sentry, sans en-têtes, ni corps de requête, ni paramètres d'URL. `SENTRY_ENVIRONMENT` nomme l'environnement. Sans `SENTRY_DSN`, rien n'est envoyé.
+Avec `SENTRY_DSN`, les lignes `error` et `fatal` et les erreurs non rattrapées partent aussi dans Sentry : le type et le code de l'erreur, sa pile d'appels, le message de la ligne sans ses numéros, et quelques champs comme `tenantId` et `reqId`. Le texte de l'erreur et les autres champs peuvent contenir un nom ou un numéro : ils restent dans le journal. `SENTRY_ENVIRONMENT` nomme l'environnement. Sans `SENTRY_DSN`, rien n'est envoyé.
 
 ## Connexion par le SSO Twake
 

@@ -80,7 +80,7 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 
 ## 2026-12-24, [Architecture] The Gateway logs and reports its errors as every Twake backend does
 
-- Decision: the logger and Sentry come from `@linagora/twake-node-telemetry`. Every part of the Gateway writes through the logger made in `main.ts`, and `instrument.ts` starts Sentry before anything else loads.
-- Decided by: Khaled Ferjani, 2026-12-24.
-- Why: ADR 067 of twake-adr and twake-guidelines (`twake-shared-libraries`) ask every Node backend for it, so that all of them write the same format and mask the same secrets.
-- Scope: `apps/gateway` (`main.ts`, `instrument.ts`, `app.ts`, `store/pg.ts`), `docker/Dockerfile.gateway`. Sentry stays off without `SENTRY_DSN`.
+- Decision: the logger and Sentry come from `@linagora/twake-node-telemetry`. Every part of the Gateway writes through the logger made in `main.ts`, and `instrument.ts` starts Sentry before anything else loads. `sentry-scrub.ts` only lets a list of fields go to Sentry, and never the text of an error. A failure that is tried again on its own is logged as `warn`, which Sentry does not get.
+- Decided by: Khaled Ferjani, 2026-12-24. The list of fields and the `warn` level were asked for by Quentin Valmori in the review of #85.
+- Why: ADR 067 of twake-adr and twake-guidelines (`twake-shared-libraries`) ask every Node backend for it, so that all of them write the same format and mask the same secrets. The text of an error can hold a phone number or a person's name.
+- Scope: `apps/gateway` (`main.ts`, `instrument.ts`, `sentry-scrub.ts`, `app.ts`, `voicemail-transcripts.ts`, `store/pg.ts`), `docker/Dockerfile.gateway`. Sentry stays off without `SENTRY_DSN`.

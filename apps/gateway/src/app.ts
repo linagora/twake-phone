@@ -889,7 +889,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
           if (closing) return
           state.again = true
           const delay = RESTORE_RETRY_MS[Math.min(attempt++, RESTORE_RETRY_MS.length - 1)]!
-          app.log.error({ err, tenantId }, `chosen presences not handed to the provider, retrying in ${delay / 1000} s`)
+          app.log.warn({ err, tenantId }, `chosen presences not handed to the provider, retrying in ${delay / 1000} s`)
           await new Promise(resolve => setTimeout(resolve, delay).unref())
         }
       }
@@ -1214,7 +1214,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
               } else forgetFailing(tenantId, 'flows-failing')
             } catch (err) {
               if (!mayWriteVoicemail(tenantId) || fenced(err)) throw err
-              app.log.error({ err, tenantId }, 'call flows not synchronised with the voicemail server (the SIP server keeps what it had)')
+              app.log.warn({ err, tenantId }, 'call flows not synchronised with the voicemail server (the SIP server keeps what it had)')
               // Flows stored, or routes still told to the SIP server while none is stored (the last flow deleted during the failure).
               if (stored.length || ((await provider.listCallFlowRoutes?.().catch(() => [])) ?? []).length) {
                 state.again = true
@@ -1252,7 +1252,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
           }
           state.again = true
           const delay = voicemailRetryMs[Math.min(attempt++, voicemailRetryMs.length - 1)]!
-          app.log.error({ err, tenantId }, `mailboxes not synchronised with the voicemail server (the SIP server keeps what it had), retrying in ${delay / 1000} s`)
+          app.log.warn({ err, tenantId }, `mailboxes not synchronised with the voicemail server (the SIP server keeps what it had), retrying in ${delay / 1000} s`)
           await failingVoicemail(tenantId, 'sync-failing')
           await withdrawLeftToNobody(tenantId, provider)
           await Promise.race([new Promise(resolve => setTimeout(resolve, delay).unref()), whenClosing])
@@ -1297,7 +1297,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       await provider.withdrawVoicemailBoxes(nobody)
       app.log.warn({ tenantId, extensions: nobody }, 'mailboxes: their synchronisation still fails, the extensions left to nobody withdrawn from the SIP server')
     } catch (err) {
-      app.log.error({ err, tenantId }, 'mailboxes: the extensions left to nobody not withdrawn while the synchronisation fails')
+      app.log.warn({ err, tenantId }, 'mailboxes: the extensions left to nobody not withdrawn while the synchronisation fails')
     }
   }
   /**
@@ -1403,7 +1403,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
                 changeSeen.set(tenantId, at)
                 void syncVoicemail(tenantId, provider)
               })
-              .catch((err: unknown) => app.log.error({ err, tenantId }, 'the changes of the holders of the mailboxes not read'))
+              .catch((err: unknown) => app.log.warn({ err, tenantId }, 'the changes of the holders of the mailboxes not read'))
           }
         }), voicemailChangeEvery)
       : undefined
@@ -1474,7 +1474,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       } catch (err) {
         if (closing) return
         const delay = RESTORE_RETRY_MS[Math.min(attempt, RESTORE_RETRY_MS.length - 1)]!
-        app.log.error({ err, tenantId }, `trunks not handed to the provider, retrying in ${delay / 1000} s`)
+        app.log.warn({ err, tenantId }, `trunks not handed to the provider, retrying in ${delay / 1000} s`)
         await new Promise(resolve => setTimeout(resolve, delay).unref())
       }
     }
@@ -1496,7 +1496,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       } catch (err) {
         if (closing) return
         const delay = RESTORE_RETRY_MS[Math.min(attempt, RESTORE_RETRY_MS.length - 1)]!
-        app.log.error({ err, tenantId }, `outbound rules not handed to the provider, retrying in ${delay / 1000} s`)
+        app.log.warn({ err, tenantId }, `outbound rules not handed to the provider, retrying in ${delay / 1000} s`)
         await new Promise(resolve => setTimeout(resolve, delay).unref())
       }
     }

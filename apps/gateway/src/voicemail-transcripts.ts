@@ -588,7 +588,7 @@ export class VoicemailTranscripts {
           await this.reconcileOnce(tenantId)
         }
       } catch (err) {
-        if (!(err instanceof NotTheWriter)) this.o.log.error({ tenantId, err: brief(err) }, 'voicemail transcriptions: the mailboxes not reconciled, again at the next time')
+        if (!(err instanceof NotTheWriter)) this.o.log.warn({ tenantId, err: brief(err) }, 'voicemail transcriptions: the mailboxes not reconciled, again at the next time')
       } finally {
         this.reconciling.delete(tenantId)
       }
@@ -761,7 +761,7 @@ export class VoicemailTranscripts {
             await this.round(tenantId, l)
           }
         } catch (err) {
-          this.o.log.error({ tenantId, err: brief(err) }, 'voicemail transcriptions: round failed, again at the next one')
+          this.o.log.warn({ tenantId, err: brief(err) }, 'voicemail transcriptions: round failed, again at the next one')
         } finally {
           this.running.delete(k)
         }
@@ -806,7 +806,7 @@ export class VoicemailTranscripts {
             continue
           }
           if (err instanceof Suspended) return
-          this.o.log.error({ tenantId, err: brief(err) }, 'voicemail transcription: a step failed, again at the next round')
+          this.o.log.warn({ tenantId, err: brief(err) }, 'voicemail transcription: a step failed, again at the next round')
         }
       }
     }
@@ -1226,7 +1226,7 @@ export interface TranscriptWatcherOptions {
   listening(tenantId: string, userId: string): boolean
   holderIdFor(tenantId: string, userId: string): Promise<string>
   publish(tenantId: string, userId: string, event: TelephonyEvent): void
-  log: { error(obj: object, msg: string): void }
+  log: { warn(obj: object, msg: string): void }
   /** The language of the texts. */
   lang?: string
   /** How often it looks (2 s by default). */
@@ -1285,7 +1285,7 @@ export class TranscriptWatcher {
         for (const [k, at] of seen) if (at < this.since.get(tenantId)! - 10_000) seen.delete(k)
       }
     } catch (err) {
-      this.o.log.error({ err: brief(err) }, 'voicemail transcriptions: changes not read, again in a moment')
+      this.o.log.warn({ err: brief(err) }, 'voicemail transcriptions: changes not read, again in a moment')
     } finally {
       this.busy = false
     }
