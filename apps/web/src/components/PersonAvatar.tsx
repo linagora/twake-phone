@@ -3,7 +3,6 @@ import { Telephone } from '@linagora/twake-icons'
 
 export interface PersonAvatarProps {
   name?: string
-  /** Gives the person one colour wherever they show, whatever name goes with them. */
   email?: string
   avatarUrl?: string
   size?: AvatarProps['size']
@@ -12,7 +11,8 @@ export interface PersonAvatarProps {
 }
 
 export const PersonAvatar = ({ name = '', email = '', avatarUrl, size = 'm', label }: PersonAvatarProps) => {
-  const known = email.toLowerCase() || name
+  // The name first, as the top bar and the contacts of the platform do: one person, one colour on the page.
+  const known = name || email.toLowerCase()
   return (
     <Avatar size={size} src={avatarUrl} color={nameToColor(known)} {...(label ? { role: 'img', 'aria-label': label } : { 'aria-hidden': true })}>
       {known ? getInitials(name, email) : <SvgIcon component={Telephone} inheritViewBox />}

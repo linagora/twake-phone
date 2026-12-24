@@ -15,7 +15,7 @@ const gateway = { client: { findColleague }, me: { extension: '101' } }
 let phone: object
 vi.mock('../gateway.js', () => ({ useGateway: () => gateway }))
 vi.mock('../softphone.js', () => ({ usePhone: () => phone }))
-const i18n = { t: (key: string) => key }
+const i18n = { t: (key: string, vars?: { who?: string; from?: string }) => [key, vars?.who, vars?.from].filter(Boolean).join(' ') }
 vi.mock('../i18n/useT.js', () => ({ useT: () => i18n }))
 
 const ringing = (from: Partial<SoftCall>): SoftCall => {
@@ -26,15 +26,18 @@ const ringing = (from: Partial<SoftCall>): SoftCall => {
 describe('CallPanel, the picture of the other person', () => {
   let root: Root
   let host: HTMLDivElement
-  const render = (...calls: SoftCall[]) =>
-    act(async () => {
-      phone = { calls, lastEnded: null, tones: {}, rooms: {}, parties: {}, inviting: {}, awaiting: {} }
+  const draw = () =>
+    act(async () =>
       root.render(
         <TwakeMuiThemeProvider mode="light">
           <CallPanel />
         </TwakeMuiThemeProvider>
       )
-    })
+    )
+  const render = (...calls: SoftCall[]) => {
+    phone = { calls, lastEnded: null, tones: {}, rooms: {}, parties: {}, inviting: {}, awaiting: {} }
+    return draw()
+  }
   const avatar = () => host.querySelector<HTMLElement>('.MuiAvatar-root')!
   const picture = () => avatar().querySelector('img')?.getAttribute('src')
 
@@ -61,6 +64,28 @@ describe('CallPanel, the picture of the other person', () => {
   it('names the colleague called, whose name the SIP server does not say', async () => {
     await render(ringing({ direction: 'outbound', remoteName: '' }))
     expect([picture(), host.textContent]).toEqual([PICTURE, expect.stringContaining('Paul Dupont')])
+  })
+
+  it('says how the call ended with the name its window had, at once', async () => {
+    const call = ringing({ direction: 'outbound', remoteName: '' })
+    await render(call)
+    findColleague.mockReturnValue(new Promise(() => undefined))
+    phone = { ...phone, calls: [], lastEnded: { ...call, state: 'ended', endReason: 'rejected' } }
+    await draw()
+    expect(host.querySelector('[data-testid="call-status"]')?.textContent).toBe('call.endedRejected Paul Dupont (201)')
+  })
+
+  it('keeps the call that waits for a consultation to one line, without controls, and names it in the transfer', async () => {
+    const waiting = ringing({ id: 'first', direction: 'outbound', state: 'held', remoteName: '' })
+    const consultation = ringing({ id: 'second', direction: 'outbound', state: 'connected', remoteNumber: '202', remoteName: 'Jean Petit', consultationOf: 'first' })
+    await render(waiting, consultation)
+    const [first, second] = host.querySelectorAll('section')
+    expect(first!.textContent).toContain('call.held Paul Dupont (201)')
+    expect(first!.querySelectorAll('button')).toHaveLength(0)
+    expect(second!.textContent).toContain('call.transferComplete Paul Dupont (201)')
+    expect(second!.querySelector('[aria-label="call.hangup"]')).not.toBeNull()
+    await render(waiting)
+    expect(host.querySelector('[aria-label="call.hangup"]')).not.toBeNull()
   })
 
   it('shows the initials when nobody has the number, or the Gateway does not answer', async () => {
