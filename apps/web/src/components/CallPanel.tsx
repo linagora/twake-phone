@@ -1,6 +1,6 @@
 import { Exchange, PersonAdd, Telephone } from '@linagora/twake-icons'
 import { Alert, Button, Card, CardContent, List, ListItem, Stack, SvgIcon, TextField, Typography, type ButtonBaseProps } from '@linagora/twake-mui'
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref, type SyntheticEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type Ref, type SyntheticEvent } from 'react'
 import type { SoftCall } from '@twake/softphone'
 import { formatNumber, toDialTarget, type CallVisio, type Person } from '@twake/telephony-client'
 import type { ConferenceParticipant } from '@twake/telephony-types'
@@ -678,14 +678,15 @@ const TransferForm = ({ call, onClose, onError }: { call: SoftCall; onClose: () 
       }
     })()
   }
-  const submit = (e: SyntheticEvent<HTMLFormElement>) => {
-    if (!searching) return run(to => call.transfer(to))(e)
-    // As in the dialer: Enter goes to the first person found, and transfers to nobody.
+  // As in the dialer: Enter goes to the first person found, and transfers to nobody. On the key: a browser submits no
+  // form whose submit button is disabled, as it is during a search.
+  const toFirstFound = (e: KeyboardEvent<HTMLElement>) => {
+    if (e.key !== 'Enter' || !searching) return
     e.preventDefault()
-    e.currentTarget.querySelector<HTMLElement>('li [role="button"]')?.focus()
+    form.current?.querySelector<HTMLElement>('li [role="button"]')?.focus()
   }
   return (
-    <form ref={form} tabIndex={-1} id={`transfer-form-${call.id}`} onSubmit={submit} data-testid="transfer-form">
+    <form ref={form} tabIndex={-1} id={`transfer-form-${call.id}`} onSubmit={run(to => call.transfer(to))} data-testid="transfer-form">
       <TextField
         id={`transfer-${call.id}`}
         label={t(searchable ? 'call.transferWho' : 'call.transferTarget')}
@@ -699,6 +700,7 @@ const TransferForm = ({ call, onClose, onError }: { call: SoftCall; onClose: () 
           setTarget(e.target.value)
           setChosen('')
         }}
+        onKeyDown={toFirstFound}
         disabled={busy}
       />
       {searching ? (

@@ -27,7 +27,12 @@ describe('CallPanel, a transfer', () => {
   const field = () => host.querySelector<HTMLInputElement>('#transfer-call')!
   const found = () => host.querySelector<HTMLElement>('li [role="button"]')!
   const click = (el: HTMLElement) => act(async () => el.click())
-  const enter = () => act(async () => form().requestSubmit())
+  // As a browser does: no submission from a form whose submit button is disabled.
+  const enter = () =>
+    act(async () => {
+      const goesOn = field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+      if (goesOn && !form().querySelector<HTMLButtonElement>('[type="submit"]')!.disabled) form().requestSubmit()
+    })
   const type = (text: string) =>
     act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field(), text)
