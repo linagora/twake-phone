@@ -15,6 +15,7 @@ export interface Colleague {
 
 interface Known {
   byNumber: Map<string, Colleague | undefined>
+  byEmail: Map<string, Partial<Colleague> | undefined>
 }
 
 const WORKPLACE = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/i
@@ -47,6 +48,14 @@ export class MemberNames {
     )
   }
 
+  /**
+   * Keyed by the lowercased email. An email several members have is nobody's. Without a name when the platform gave none:
+   * their username is no better than what the asker knows.
+   */
+  async byEmail(tenantId: string): Promise<Known['byEmail']> {
+    return (await this.known(tenantId)).byEmail
+  }
+
   private known(tenantId: string) {
     const kept = this.reads.get(tenantId)
     if (kept && kept.until > this.now()) return kept.known
@@ -63,13 +72,17 @@ export class MemberNames {
     const members = new Map(records.map(({ key, value }) => [key.slice(MEMBER.length), value as MemberRecord]))
     const extensions = new Map(mappings.map(m => [m.userId, m.extension]))
     const byNumber: Known['byNumber'] = new Map()
+    const byEmail: Known['byEmail'] = new Map()
     const hold = (number: string, name: string | undefined, details: Omit<Colleague, 'name'>) => byNumber.set(number, name && !byNumber.has(number) ? { name, ...details } : undefined)
     for (const m of mappings) hold(m.extension, m.displayName, detailsOf(members.get(m.userId) ?? {}, m.extension))
     for (const [userId, member] of members) {
       if (member.disabled || member.deleted) continue
       const number = member.workPhone ? e164Of(member.workPhone) : ''
-      if (number.startsWith('+')) hold(number, nameOf(member), detailsOf(member, extensions.get(userId)))
+      const details = detailsOf(member, extensions.get(userId))
+      if (number.startsWith('+')) hold(number, nameOf(member), details)
+      const { displayName: name } = member
+      if (details.email) byEmail.set(details.email, byEmail.has(details.email) ? undefined : { ...(name ? { name } : {}), ...details })
     }
-    return { byNumber }
+    return { byNumber, byEmail }
   }
 }

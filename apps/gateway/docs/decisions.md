@@ -186,7 +186,7 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 
 ## 2026-12-24, [Architecture] The Gateway searches Common Contacts for the person signed in
 
-- Decision: `POST /people/search` asks the search of Common Contacts with the email of the person's token and a shared secret, and gives 20 contacts at most. It is off without `CONTACTS_SEARCH_URL` and `CONTACTS_SEARCH_SECRET`, and needs `AUTH_MODE=oidc`. It completes the decision that people are searched in Twake Contacts.
+- Decision: `POST /people/search` asks the search of Common Contacts with the email of the person's token and a shared secret, and gives 20 contacts at most. A contact with the email of a colleague comes with their extension and picture. It is off without `CONTACTS_SEARCH_URL` and `CONTACTS_SEARCH_SECRET`, and needs `AUTH_MODE=oidc`. It completes the decision that people are searched in Twake Contacts.
 - Decided by: default choice made while implementing, not yet confirmed by Khaled Ferjani.
 - Why: the secret opens the contacts of anyone, so it stays on the server, and the email it searches with must not be the person's to choose. The other modes do not promise that.
-- Scope: `apps/gateway` (`contact-search.ts`, `app.ts`, `main.ts`). Common Contacts gives no phone number, so neither does the search.
+- Scope: `apps/gateway` (`contact-search.ts`, `app.ts`, `main.ts`). Common Contacts gives no phone number: a contact who is not a colleague cannot be called from the search.

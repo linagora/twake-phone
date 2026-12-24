@@ -113,4 +113,30 @@ describe('MemberNames', () => {
     await member('created', 'bob', { displayName: 'Bob Durand', extension: '201', workPhone: WORK })
     expect((await new MemberNames(store).of('acme', [WORK])).get(WORK)).toEqual({ name: 'Bob Durand' })
   })
+
+  it('finds a colleague by their email, with the extension they really have', async () => {
+    const { store, member } = setup()
+    await member('created', 'alice', { displayName: 'Alice Martin', extension: '201', email: 'alice@acme.test' })
+    await member('created', 'bob', { displayName: 'Bob Durand', extension: '201', email: 'bob@acme.test' })
+    await member('created', 'carol', { email: 'carol@other.test', extension: '202' }, 'other')
+    await member('created', 'dan', { email: 'dan@acme.test', extension: '203' })
+    await member('disabled', 'dan')
+    const byEmail = await new MemberNames(store).byEmail('acme')
+    expect(byEmail).toEqual(
+      new Map([
+        ['alice@acme.test', { name: 'Alice Martin', email: 'alice@acme.test', extension: '201' }],
+        ['bob@acme.test', { name: 'Bob Durand', email: 'bob@acme.test' }]
+      ])
+    )
+  })
+
+  it('finds nobody by an email two members have, and gives no username for a name', async () => {
+    const { store, member } = setup()
+    await member('created', 'alice', { displayName: 'Alice Martin', extension: '201', email: 'team@acme.test' })
+    await member('created', 'bob', { displayName: 'Bob Durand', extension: '202', email: 'Team@acme.test' })
+    await member('created', 'pdupont42', { extension: '203', email: 'paul@acme.test' })
+    const byEmail = await new MemberNames(store).byEmail('acme')
+    expect(byEmail.get('team@acme.test')).toBeUndefined()
+    expect(byEmail.get('paul@acme.test')).toEqual({ email: 'paul@acme.test', extension: '203' })
+  })
 })

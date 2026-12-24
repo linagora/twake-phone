@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { buildApp, type BuildOptions } from './app.js'
 import { DevAuthenticator, type Authenticator } from './auth.js'
 import type { ContactSearch } from './contact-search.js'
+import { MemberAccounts } from './member-events.js'
 import { ProviderRegistry } from './registry.js'
 import { MemoryStore } from './store/memory.js'
 
@@ -33,6 +34,30 @@ describe('POST /people/search', () => {
   it('gives the name and the first email of a contact, or the one it has', async () => {
     const { search } = await setup({ contactSearch: async () => [{ name: 'Paul Dupont', emails: ['paul@example.com', 'p.dupont@example.com'] }, { emails: ['info@example.com'] }, { name: 'Plumber', emails: [] }] })
     expect((await search({ q: 'pa' })).json()).toEqual({ items: [{ name: 'Paul Dupont', email: 'paul@example.com' }, { email: 'info@example.com' }, { name: 'Plumber' }] })
+  })
+
+  describe('with members', () => {
+    const setupMembers = async (contactSearch: ContactSearch) => {
+      const store = new MemoryStore()
+      const accounts = new MemberAccounts({ store, reserved: async () => [] })
+      const member = (organizationId: string, username: string, fields: object) => accounts.apply('b2b.member.created', { organizationId, username, uuid: `uuid-${username}`, ...fields })
+      await member('acme', 'paul', { displayName: 'Paul Dupont', extension: '201', email: 'paul@example.com', workspaceUrl: 'paul.workplace.test' })
+      await member('other', 'carol', { displayName: 'Carol Petit', extension: '301', email: 'carol@example.com' })
+      return { store, ...(await setup({ store, contactSearch })) }
+    }
+
+    it('gives a colleague their extension and their picture, by any of their emails, and nothing of another organisation', async () => {
+      const { search } = await setupMembers(async () => [{ name: 'Dupont P.', emails: ['home@example.com', 'paul@example.com'] }, { name: 'Carol', emails: ['carol@example.com'] }])
+      expect((await search({ q: 'pa' })).json()).toEqual({
+        items: [{ name: 'Paul Dupont', email: 'paul@example.com', extension: '201', avatarUrl: 'https://paul.workplace.test/public/avatar?fallback=404' }, { name: 'Carol', email: 'carol@example.com' }]
+      })
+    })
+
+    it('still gives the contacts when the members cannot be read', async () => {
+      const { search, store } = await setupMembers(async () => [{ name: 'Dupont P.', emails: ['paul@example.com'] }])
+      store.listOperatorState = async () => Promise.reject(new Error('down'))
+      expect((await search({ q: 'pa' })).json()).toEqual({ items: [{ name: 'Dupont P.', email: 'paul@example.com' }] })
+    })
   })
 
   it.each([{}, { q: 12 }, { q: ' a ' }, { q: 'x'.repeat(101) }])('refuses %j', async body => {
