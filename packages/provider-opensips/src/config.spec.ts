@@ -19,7 +19,8 @@ writeFileSync(join(tmp, 'cert.pem'), 'test')
 writeFileSync(join(tmp, 'key.pem'), 'test')
 writeFileSync(join(tmp, 'opensips'), '#!/bin/sh\nexit 0\n')
 chmodSync(join(tmp, 'opensips'), 0o755)
-// The names of the tests, without a DNS: they resolve, but those in UNKNOWN, and LATE from the third try on.
+// The names of the tests, without a DNS: they resolve, but those in UNKNOWN, LATE from the third try on, and SHORT with
+// the search list only (an empty LOCALDOMAIN turns it off, resolv.conf(5)).
 const bin = join(tmp, 'bin')
 mkdirSync(bin)
 writeFileSync(
@@ -27,6 +28,7 @@ writeFileSync(
   `#!/bin/sh
 echo "$2" >> "$CFG_OUT.names"
 case " \${UNKNOWN:-} " in *" $2 "*) exit 2 ;; esac
+if [ "$2" = "\${SHORT:-}" ] && [ -z "\${LOCALDOMAIN-unset}" ]; then exit 2; fi
 [ "$2" != "\${LATE:-}" ] || [ "$(grep -cxF "$2" "$CFG_OUT.names")" -ge 3 ]
 `
 )
@@ -70,6 +72,10 @@ describe.skipIf(!hasEnvsubst)('docker/opensips', () => {
     const late = render({ SIP_DOMAIN: 'sip.example.test', LATE: 'sip.example.test' })
     expect(late.status).toBe(0)
     expect(late.cfg).toContain('as sip.example.test:8089')
+  })
+
+  it('refuses a name that only the search list of resolv.conf completes, since OpenSIPS looks it up as written', () => {
+    expect(render({ SIP_ADVERTISE: 'opensips', SHORT: 'opensips' }).stderr).toMatch(/SIP_ADVERTISE=opensips does not resolve/)
   })
 
   it("gives Wazo's lines a socket of their own, on another address than the mailboxes', and nothing at all when they are off (step 11c-1, ADR 0027)", () => {
