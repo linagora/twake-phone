@@ -330,8 +330,8 @@ describe('OpensipsProvider call rules', () => {
     changed = { dispatcher: false, registrant: false }
     await p.setTrunks([trunk], [])
     expect(reloads()).toHaveLength(3)
-    // Whose numbers they were is forgotten each time, reload or not.
-    expect(sips.requests.filter(r => r.method === 'cache_remove_chunk').map(r => r.params)).toEqual([{ glob: 'did_org:*' }, { glob: 'did_org:*' }])
+    // Whose numbers they were is forgotten each time, reload or not, and with it the copy for when the database is down.
+    expect(sips.requests.filter(r => r.method === 'cache_remove_chunk').map(r => r.params)).toEqual([{ glob: '*did_org:*' }, { glob: '*did_org:*' }])
     // Another server: the dispatcher only, never a registration again for nothing.
     changed = { dispatcher: true, registrant: false }
     await p.setTrunks([{ ...trunk, proxies: ['192.0.2.21'] }], [])

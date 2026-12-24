@@ -201,6 +201,8 @@ export interface BuildOptions {
   /** How long a change to a provider's presences or forwards waits for the one before it, at most. Default 10 s. */
   turnMaxMs?: number
   directory?: UserDirectory
+  /** Changes to its trunks and to its direct numbers an organisation may ask for in a minute. Default: 20 and 60. */
+  trunkWriteLimits?: { trunks: number; dids: number }
   /** Push subscriptions given or removed per user (tests inject a tighter one). Default: 20 a minute. */
   pushSubscriptionLimiter?: RateLimiter
   /** Calls a user's rooms may place (step 8; tests inject a tighter one). Default: 10 a minute. */
@@ -2318,6 +2320,14 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         return provider.setTrunks.bind(provider)
       }
       const notFound = (what: string) => Object.assign(new Error(`No such ${what}`), { statusCode: 404 })
+      const writeLimits = options.trunkWriteLimits ?? { trunks: 20, dids: 60 }
+      const trunkWrites = new RateLimiter(writeLimits.trunks, 60_000, Date.now, store, 'trunk-writes')
+      const didWrites = new RateLimiter(writeLimits.dids, 60_000, Date.now, store, 'did-writes')
+      const trunkWriter = async (req: FastifyRequest, writes: RateLimiter) => {
+        const user = await trunkAdministrator(req)
+        if (!(await writes.allow(user.tenantId))) throw Object.assign(new Error('Too many changes to the trunks or direct numbers: wait a minute'), { statusCode: 429, code: 'TRUNK_RATE' })
+        return user
+      }
       // `sites`: the sites after the change (those the store keeps now when not given); a trunk removed takes its sites.
       const changeTrunks = async (tenantId: string, apply: ReturnType<typeof trunksOf>, trunks: TrunkRecord[], dids: DidRange[], keep: () => Promise<unknown>, sites?: EmergencySite[]) => {
         const before = await trunksFor(tenantId)
@@ -2373,7 +2383,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         return { active: true, ...status, ...(refused.length ? { refused } : {}) }
       })
       v1.put<{ Params: { id: string } }>('/admin/trunks/:id', async (req, reply) => {
-        const user = await trunkAdministrator(req)
+        const user = await trunkWriter(req, trunkWrites)
         const apply = trunksOf(user.tenantId)
         const id = req.params.id
         if (!TRUNK_ID.test(id)) throw Object.assign(new Error('id: lower case letters, digits and dashes, 32 at most'), { statusCode: 400, code: 'TRUNK_INVALID' })
@@ -2459,7 +2469,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
           return (await operatorSync!.removals(tenantId)).filter(r => lines.includes(r.line))
         })
       v1.delete<{ Params: { id: string } }>('/admin/trunks/:id', async (req, reply) => {
-        const user = await trunkAdministrator(req)
+        const user = await trunkWriter(req, trunkWrites)
         const apply = trunksOf(user.tenantId)
         const gone = await inTurn(user.tenantId, async () => {
           const records = await store.listTrunks(user.tenantId)
@@ -2494,7 +2504,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       // whether the trunk asked one still or not (second review n°8: one left there). 200 once the operator has it;
       // 202 with what is owed still, done at the next rounds (n°1).
       v1.delete<{ Params: { id: string } }>('/admin/trunks/:id/operator/fallback', async (req, reply) => {
-        const user = await trunkAdministrator(req)
+        const user = await trunkWriter(req, trunkWrites)
         const apply = trunksOf(user.tenantId)
         if (!operatorSync?.serves(user.tenantId)) throw Object.assign(new Error('No operator is configured for this organisation'), { statusCode: 409, code: 'OPERATOR_NONE' })
         const record = await inTurn(user.tenantId, async () => {
@@ -2697,7 +2707,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         return freeNumbers(await store.listTrunks(user.tenantId), (await store.listDids(user.tenantId)).map(publicDid), limit)
       })
       v1.put<{ Params: { id: string } }>('/admin/dids/:id', async (req, reply) => {
-        const user = await trunkAdministrator(req)
+        const user = await trunkWriter(req, didWrites)
         const provider = providerOf(user.tenantId)
         const apply = trunksOf(user.tenantId)
         const { did, created } = await inTurn(user.tenantId, async () => {
@@ -2718,7 +2728,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         return reply.code(created ? 201 : 200).send(did)
       })
       v1.delete<{ Params: { id: string } }>('/admin/dids/:id', async (req, reply) => {
-        const user = await trunkAdministrator(req)
+        const user = await trunkWriter(req, didWrites)
         const apply = trunksOf(user.tenantId)
         await inTurn(user.tenantId, async () => {
           const dids = (await store.listDids(user.tenantId)).map(publicDid)

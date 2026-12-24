@@ -511,6 +511,7 @@ const GENERAL: Record<string, Key> = {
   TRUNK_RELOAD_FAILED: 'admin.err.reloadFailed',
   OUTBOUND_RELOAD_FAILED: 'admin.err.reloadFailed',
   TRUNK_LIMIT: 'admin.err.trunkLimit',
+  TRUNK_RATE: 'admin.err.trunkRate',
   DID_LIMIT: 'admin.err.didLimit',
   SITE_LIMIT: 'admin.err.siteLimit',
   TRUNK_HAS_SITES: 'admin.err.trunkHasSites',

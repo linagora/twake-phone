@@ -275,7 +275,7 @@ describe('trunkFromEnv', () => {
 const PLATFORM_TOKEN = 'the-token-of-the-platform-service-of-the-tests'
 
 describe('trunk routes', () => {
-  const setup = async (opts: { withTrunks?: boolean; noProvider?: boolean; key?: Buffer | null; store?: MemoryStore; refuse?: (trunks: Trunk[]) => Error | undefined; holds?: (extension: string, userId: string) => boolean; status?: () => Promise<unknown>; statusCacheMs?: number; logged?: unknown[][]; trunkAddresses?: BuildOptions['trunkAddresses'] } = {}) => {
+  const setup = async (opts: { withTrunks?: boolean; noProvider?: boolean; key?: Buffer | null; store?: MemoryStore; refuse?: (trunks: Trunk[]) => Error | undefined; holds?: (extension: string, userId: string) => boolean; status?: () => Promise<unknown>; statusCacheMs?: number; logged?: unknown[][]; trunkAddresses?: BuildOptions['trunkAddresses']; writeLimits?: BuildOptions['trunkWriteLimits'] } = {}) => {
     process.env.AUTH_MODE = 'dev'
     const store = opts.store ?? new MemoryStore()
     // Who holds the extensions the direct numbers ring (tenant A), and its ring group 200.
@@ -318,6 +318,7 @@ describe('trunk routes', () => {
       admin: { adminRole: 'twakephone-admin', adminUsers: new Set(), orgAdminRoles: new Set(['owner', 'admin']), platformToken: PLATFORM_TOKEN },
       ...(key ? { secretsKey: key } : {}),
       ...(opts.trunkAddresses ? { trunkAddresses: opts.trunkAddresses } : {}),
+      ...(opts.writeLimits ? { trunkWriteLimits: opts.writeLimits } : {}),
       ...(opts.statusCacheMs !== undefined ? { trunkStatusCacheMs: opts.statusCacheMs } : {})
     })
     const logged = opts.logged
@@ -358,6 +359,28 @@ describe('trunk routes', () => {
         expect([401, 403], `${method} ${url}`).not.toContain(await status(method, url, headers))
       for (const url of ['users', 'sites', 'groups', 'flows', 'operator', 'voicemail']) expect(await status('GET', url, headers), url).toBe(refused)
     }
+  })
+
+  it('bounds how often an organisation writes its trunks and its direct numbers, whoever writes, refused changes included', async () => {
+    const { app, as, admin, handed } = await setup({ writeLimits: { trunks: 3, dids: 2 }, refuse: trunks => (trunks.some(t => t.name === 'refused') ? Object.assign(new Error('refused'), { statusCode: 409, code: 'NUMBER_OTHER_TENANT' }) : undefined) })
+    const status = async (method: 'PUT' | 'DELETE', url: string, payload?: object, headers: Record<string, string> = admin) => {
+      const r = await app.inject({ method, url: `/api/v1/admin/${url}`, headers, ...(payload ? { payload } : {}) })
+      return r.statusCode === 429 ? `429 ${r.json<{ code: string }>().code}` : r.statusCode
+    }
+    expect(await status('PUT', 'trunks/operator', trunk)).toBe(201)
+    expect(await status('PUT', 'trunks/operator', { ...trunk, name: 'refused' })).toBe(409)
+    expect(await status('DELETE', 'trunks/none')).toBe(404)
+    const before = handed.length
+    expect(await status('PUT', 'trunks/operator', trunk, { ...as('olivia'), 'x-dev-org-role': 'owner' })).toBe('429 TRUNK_RATE')
+    expect(await status('DELETE', 'trunks/operator')).toBe('429 TRUNK_RATE')
+    expect(await status('DELETE', 'trunks/operator/operator/fallback')).toBe('429 TRUNK_RATE')
+    expect(handed).toHaveLength(before)
+    // Counted apart, and for this organisation only.
+    expect(await status('PUT', 'dids/alice', { trunkId: 'operator', first: '+33199000101', target: '101' })).toBe(201)
+    expect(await status('DELETE', 'dids/alice')).toBe(204)
+    expect(await status('DELETE', 'dids/alice')).toBe('429 TRUNK_RATE')
+    expect(await status('PUT', 'trunks/operator', trunk, as('root', 'twakephone-admin', 'B'))).toBe(201)
+    expect((await app.inject({ url: '/api/v1/admin/trunks', headers: admin })).statusCode).toBe(200)
   })
 
   it("lets the platform's service write the trunks of the organisation it names, and nothing else", async () => {

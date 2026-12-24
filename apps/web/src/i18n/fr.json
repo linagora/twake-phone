@@ -299,6 +299,7 @@
   "admin.err.numberOtherTenant": "Une autre organisation de la plateforme a déjà l'un de ces numéros. Vérifiez-les auprès de votre opérateur.",
   "admin.err.registrationOtherTenant": "Une autre organisation de la plateforme utilise déjà ce nom d'utilisateur chez cet opérateur.",
   "admin.err.trunkLimit": "Le nombre maximal de trunks est atteint.",
+  "admin.err.trunkRate": "Trop de modifications en peu de temps : patientez une minute.",
   "admin.err.didLimit": "Le nombre maximal de plages de numéros directs est atteint.",
   "admin.err.profileLimit": "{max} profils au plus : supprimez-en un avant d'en créer un autre.",
   "admin.err.stale": "Un autre administrateur a modifié ces réglages depuis l'ouverture de la page : rien n'a été enregistré, et ce qu'ils sont maintenant vient d'être relu. Vérifiez puis recommencez.",

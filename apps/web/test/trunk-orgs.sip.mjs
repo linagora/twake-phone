@@ -229,7 +229,7 @@ try {
     await acme.tables.set([acme.trunk], [acme.did])
     await beta.tables.set([beta.trunk], [beta.did, second])
     await reload()
-    await mi('cache_remove_chunk', { glob: 'did_org:*' })
+    await mi('cache_remove_chunk', { glob: '*did_org:*' })
     await comesIn(acme.operator, second.first, beta, acme, { ext: '102' })
   })
 
