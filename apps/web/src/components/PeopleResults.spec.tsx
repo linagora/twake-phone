@@ -1,0 +1,75 @@
+// @vitest-environment jsdom
+import { TwakeMuiThemeProvider } from '@linagora/twake-mui'
+import type { Person } from '@twake/telephony-client'
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { PeopleResults, type PeopleResultsProps } from './PeopleResults.js'
+
+const ALICE: Person = { name: 'Alice Martin', email: 'alice@example.com', extension: '201', avatarUrl: 'https://alice.example.com/public/avatar' }
+const BOB: Person = { name: 'Bob Durand', email: 'bob@example.org' }
+
+vi.mock('../gateway.js', () => ({ useGateway: () => ({ me: { extension: '101' } }) }))
+const i18n = { lang: 'en', t: (key: string, vars?: Record<string, string>) => (vars ? `${key} ${Object.values(vars).join(' | ')}` : key) }
+vi.mock('../i18n/useT.js', () => ({ useT: () => i18n }))
+
+describe('PeopleResults', () => {
+  let root: Root
+  let host: HTMLDivElement
+  const onCall = vi.fn<PeopleResultsProps['onCall']>()
+  const show = (props: Partial<PeopleResultsProps>) =>
+    act(() =>
+      root.render(
+        <TwakeMuiThemeProvider>
+          <PeopleResults status="done" people={[]} disabled={false} onCall={onCall} {...props} />
+        </TwakeMuiThemeProvider>
+      )
+    )
+  const texts = () => [...host.querySelectorAll('li .MuiListItemText-root')].map(row => row.textContent)
+  const callable = () => host.querySelectorAll<HTMLElement>('li [role="button"]')
+  const said = () => host.querySelector('[role="status"]')?.textContent
+
+  beforeEach(() => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+    onCall.mockReset()
+    host = document.body.appendChild(document.createElement('div'))
+    root = createRoot(host)
+  })
+  afterEach(() => {
+    act(() => root.unmount())
+    host.remove()
+    vi.unstubAllGlobals()
+  })
+
+  it('calls the extension of the person picked', () => {
+    show({ people: [BOB, ALICE] })
+    expect(texts()).toEqual(['Bob Durandbob@example.org', 'Alice Martinauth.extension 201'])
+    expect(host.querySelector('img')?.src).toBe(ALICE.avatarUrl)
+    expect(callable()).toHaveLength(1)
+    act(() => callable()[0]!.click())
+    expect(onCall.mock.calls).toEqual([['201']])
+  })
+
+  it('has nobody to call among oneself and the contacts without a number', () => {
+    show({ people: [BOB, { ...ALICE, extension: '101' }] })
+    expect(texts()).toHaveLength(2)
+    expect(callable()).toHaveLength(0)
+  })
+
+  it('shows the email of someone without a name, once', () => {
+    show({ people: [{ email: 'carol@example.com' }] })
+    expect(texts()).toEqual(['carol@example.com'])
+  })
+
+  it('says how the search goes', () => {
+    const says = (props: Partial<PeopleResultsProps>) => {
+      show(props)
+      return said()
+    }
+    expect(says({ status: 'searching' })).toBe('people.searching')
+    expect(says({ status: 'failed' })).toBe('people.failed')
+    expect(says({})).toBe('people.none')
+    expect(says({ people: [ALICE] })).toBe('people.foundOne')
+    expect(says({ people: [ALICE, BOB] })).toBe('people.found 2')
+  })
+})
