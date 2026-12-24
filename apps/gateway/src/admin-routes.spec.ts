@@ -36,17 +36,17 @@ describe('admin policy', () => {
     expect(adminPolicyFromEnv({ PLATFORM_TOKEN: `${'x'.repeat(32)}\n` }).platformToken).toBe('x'.repeat(32))
     expect(() => adminPolicyFromEnv({ PLATFORM_TOKEN: 'short' })).toThrow(/PLATFORM_TOKEN/)
   })
-  it('refuses ORG_ADMIN_ROLES where several organisations share a SIP server, and nowhere else', () => {
+  it('refuses ORG_ADMIN_ROLES where several organisations share a SIP server whose numbers nobody confirms, and nowhere else', () => {
     const opensips = storedOpensipsFactory({ store: new MemoryStore() })
     const record = (type: string) => ({ tenantId: 'acme', type, config: {} })
     const start = (env: NodeJS.ProcessEnv, ...records: { tenantId: string; type: string; config: unknown }[]) => () => checkOrgAdminRoles(env, new ProviderRegistry(records, [opensips]))
-    const shared = { MULTI_TENANT: '1', ORG_ADMIN_ROLES: 'owner,admin' }
+    const shared = { ORG_ADMIN_ROLES: 'owner,admin' }
     const beta = (type: string) => ({ ...record(type), tenantId: 'beta' })
     expect(start(shared)).not.toThrow()
     expect(start(shared, record('opensips'))).not.toThrow()
     expect(start(shared, record('opensips'), beta('asterisk'))).not.toThrow()
     expect(start(shared, record('opensips'), beta('opensips'))).toThrow(/ORG_ADMIN_ROLES/)
-    expect(start({ ORG_ADMIN_ROLES: 'owner' }, record('opensips'), beta('opensips'))).toThrow(/ORG_ADMIN_ROLES/)
+    expect(start({ ...shared, MULTI_TENANT: '1' }, record('opensips'), beta('opensips'))).not.toThrow()
     expect(start({ ...shared, ORG_ADMIN_ROLES: ' ,' }, record('opensips'), beta('opensips'))).not.toThrow()
     expect(start({ MULTI_TENANT: '1' }, record('opensips'), beta('opensips'))).not.toThrow()
   })
