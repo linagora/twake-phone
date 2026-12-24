@@ -2,12 +2,24 @@ import pg from 'pg'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { SubscriberProvisioner } from '@twake/provider-opensips'
 import { parseKey } from './crypto.js'
-import { storedOpensipsFactory } from './providers.js'
+import { refuseOwnDatabase, storedOpensipsFactory } from './providers.js'
 import { ProviderRegistry } from './registry.js'
 import { MemoryStore } from './store/memory.js'
 
 const key = parseKey('0'.repeat(64))
 const browser = { id: 'b', type: 'browser' as const, label: 'Browser' }
+
+describe('refuseOwnDatabase', () => {
+  const saved = (tenantId: string, subscriberDbUrlRef: string) => ({ tenantId, type: 'opensips', config: { websocketUrl: 'wss://sip.test/ws', domain: 'sip.test', subscriberDbUrlRef } })
+
+  it('names the organisations whose saved provider reads the SIP accounts with DATABASE_URL', () => {
+    expect(() => refuseOwnDatabase([saved('acme', 'env:DATABASE_URL'), saved('beta', 'env:OPENSIPS_DB_URL'), saved('globex', 'env:DATABASE_URL')])).toThrow(/acme, globex/)
+  })
+
+  it('accepts a saved provider with an address of its own, and one of another type', () => {
+    expect(() => refuseOwnDatabase([saved('acme', 'env:OPENSIPS_DB_URL'), { tenantId: 'beta', type: 'asterisk', config: null }])).not.toThrow()
+  })
+})
 
 describe('storedOpensipsFactory', () => {
   const setup = () => {

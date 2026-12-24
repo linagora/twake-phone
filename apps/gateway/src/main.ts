@@ -10,7 +10,7 @@ import { sweepDialIns, webhookKeyFromEnv } from './conference-sweep.js'
 import { parseKey } from './crypto.js'
 import { StoreDirectory, accessNumberInUse, meetAccessMismatch, reservedInUse } from './directory.js'
 import { PgEventBus } from './events.js'
-import { storedOpensipsFactory, type StoredOpensipsConfig } from './providers.js'
+import { refuseOwnDatabase, storedOpensipsFactory, type StoredOpensipsConfig } from './providers.js'
 import { WebPush, parsePushServices, parseVapidSubject } from './push.js'
 import { ProviderRegistry } from './registry.js'
 import { SERVICE } from './service.js'
@@ -37,11 +37,15 @@ if (env.AUTH_MODE === 'dev' && env.NODE_ENV === 'production' && env.ALLOW_DEV_AU
   throw new Error('AUTH_MODE=dev is refused when NODE_ENV=production (set ALLOW_DEV_AUTH=1 on a throwaway dev stack)')
 }
 
+if (env.OPENSIPS_WS_URL && !env.OPENSIPS_DB_URL) throw new Error('OPENSIPS_DB_URL is required with OPENSIPS_WS_URL: the database OpenSIPS reads its accounts from')
+
 const log = createLogger({ service: SERVICE })
 // Under the 30 s Kubernetes leaves before it kills the process.
 const lifecycle = handleSignals({ log, deadlineMs: 25_000 })
-const store = new PgStore(need('DATABASE_URL'), log)
+// SYSTEM_DATABASE_URL: the same database, with the role that owns the tables; DATABASE_URL then takes one that owns none.
+const store = new PgStore(need('DATABASE_URL'), log, env.SYSTEM_DATABASE_URL || undefined)
 await store.migrate()
+if (env.SYSTEM_DATABASE_URL) refuseOwnDatabase(await store.listProviders())
 // The events reach the screens on every replica (LISTEN/NOTIFY). LISTEN holds one direct connection for its whole
 // life: behind a pooler in transaction mode, EVENTS_DATABASE_URL gives the database's own address.
 const bus = new PgEventBus(env.EVENTS_DATABASE_URL ?? need('DATABASE_URL'), (message, err) => log.error({ err }, `event bus: ${message}`))
@@ -50,7 +54,7 @@ await bus.start()
 // Bootstrap of a single-tenant dev stack from the environment. It never overwrites configuration already in the database.
 const tenant = env.DEFAULT_TENANT ?? 'default'
 // OpenSIPS (step 3): the SIP server the browsers register to. OPENSIPS_WS_URL is public; the accounts live in the
-// `subscriber` table of OPENSIPS_DB_URL (the Gateway's own database when unset); SIP_DOMAIN defaults to the WS host.
+// `subscriber` table of OPENSIPS_DB_URL; SIP_DOMAIN defaults to the WS host.
 // Step 4: OPENSIPS_MI_URL (`udp:host:port` of mi_datagram) is where the Gateway subscribes to the events, delivered
 // to OPENSIPS_EVENTS_LISTEN (`host[:port]`; the loopback and a free port by default), or to OPENSIPS_EVENTS_ADVERTISE
 // (`host[:port]`) when OpenSIPS must be given another address than the listening one (0.0.0.0, a container), and
@@ -63,7 +67,7 @@ if (env.OPENSIPS_WS_URL && !(await store.listProviders()).some(p => p.tenantId =
     websocketUrl: env.OPENSIPS_WS_URL,
     domain: env.SIP_DOMAIN ?? new URL(env.OPENSIPS_WS_URL).hostname,
     ...(env.ICE_SERVERS ? { iceServers: [{ urls: env.ICE_SERVERS.split(',').map(u => u.trim()).filter(Boolean) }] } : {}),
-    subscriberDbUrlRef: env.OPENSIPS_DB_URL ? 'env:OPENSIPS_DB_URL' : 'env:DATABASE_URL',
+    subscriberDbUrlRef: 'env:OPENSIPS_DB_URL',
     ...(env.OPENSIPS_MI_URL
       ? {
           events: {

@@ -54,7 +54,7 @@ describe.skipIf(!url)('a PgStore whose idle connections Postgres closes', () => 
   it('does not crash the process when the connection of a transaction under way is terminated: the call fails, the next one is served', async () => {
     store = new PgStore(url!)
     await store.migrate()
-    const internals = store as unknown as { inTransaction: <T>(tenantId: string | null, run: (client: pg.PoolClient) => Promise<T>) => Promise<T> }
+    const internals = store as unknown as { inTransaction: <T>(tenantId: string, run: (client: pg.PoolClient) => Promise<T>) => Promise<T> }
     const caught = await uncaughtDuring(async () => {
       await expect(internals.inTransaction('acme', async client => {
         await terminateOtherSessions()

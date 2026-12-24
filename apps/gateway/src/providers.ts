@@ -1,7 +1,7 @@
 import { DEFAULT_TRUNK_SOCKET, OpensipsProvider, SubscriberProvisioner, type EventsLogger, type SubscriberProvisionerOptions } from '@twake/provider-opensips'
 import type { ProviderContext, ProviderFactory } from '@twake/telephony-provider-sdk'
 import { SipSecrets } from './sip-secrets.js'
-import type { Store } from './store/types.js'
+import type { ProviderRecord, Store } from './store/types.js'
 
 /** "env:NAME" -> value of the environment variable. A vault scheme would plug in here. */
 export const resolveRef = (ref: string, env: NodeJS.ProcessEnv = process.env): string => {
@@ -49,6 +49,12 @@ export interface OpensipsFactoryDeps {
   provisionerFor?: (opts: SubscriberProvisionerOptions) => SubscriberProvisioner
   /** Where the provider logs what OpenSIPS tells it; the console by default. */
   logger?: EventsLogger
+}
+
+/** For a Gateway with two roles: the one of DATABASE_URL has no right on the SIP server's tables. */
+export const refuseOwnDatabase = (records: ProviderRecord[]) => {
+  const tenants = records.filter(r => r.type === 'opensips' && (r.config as StoredOpensipsConfig).subscriberDbUrlRef === 'env:DATABASE_URL').map(r => r.tenantId)
+  if (tenants.length) throw new Error(`With SYSTEM_DATABASE_URL, a provider cannot reach the SIP server's tables with DATABASE_URL: change subscriberDbUrlRef to env:OPENSIPS_DB_URL for ${tenants.join(', ')} (docs/CONFIGURATION.md)`)
 }
 
 /** Which database a URL names (host, port, database), whoever connects to it. */
