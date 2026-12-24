@@ -1916,6 +1916,21 @@ describe.skipIf(!hasEnvsubst)('docker/opensips', () => {
     expect(section('route[trunk_in_loaded]', 'route[ring]')).toContain('route(rules_next);')
   })
 
+  it('bounds the requests of each address on the trunk socket before it answers any, those no trunk declares by /16, which bounds the counters', () => {
+    const { cfg } = render({ TRUNK_DENSITY: '400' })
+    const main = cfg.slice(cfg.indexOf('\nroute {'))
+    const count = main.indexOf('cache_add("local", "trunk_rate:$var(source)", 1, 2, $var(rate));')
+    expect(count).toBeGreaterThan(0)
+    expect(main.slice(0, count)).toMatch(
+      /if \(\$socket_in\(ip\) == "127\.0\.0\.1" && \$socket_in\(port\) == 5070\) \{\n\t\t\$var\(source\) = \$si;\n\t\tif \(!ds_is_in_list\("\$si", 0\)\)\n\t\t\t\$var\(source\) = "\$\(si\{s\.select,0,\.\}\)\.\$\(si\{s\.select,1,\.\}\)";\s*$/
+    )
+    expect(main.slice(count)).toMatch(/^[^\n]+\n\t\tif \(\$var\(rate\) > 400\) \{[^}]*exit;\n\t\t\}/)
+    expect(count).toBeLessThan(main.indexOf('mf_process_maxfwd_header('))
+    expect(count).toBeLessThan(main.indexOf('send_reply('))
+    expect(render().cfg).toContain('if ($var(rate) > 600) {')
+    for (const v of ['', '59', '100001', '1e3', 'x']) expect(render({ TRUNK_DENSITY: v }).status, v).toBe(v ? 1 : 0)
+  })
+
   it('refuses a PUSH_WAIT_SEC that is no number of seconds from 5 to 120', () => {
     for (const v of ['4', '121', 'abc', '10s', '-5']) {
       const { status, stderr } = render({ PUSH_WAIT_SEC: v })

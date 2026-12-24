@@ -344,9 +344,9 @@ loadmodule "cachedb_local.so"
 
 # Request rate (ADR 0036: one OpenSIPS for every organisation, none may flood it for the others): pike counts the
 # requests of each source address, and one past PIKE_DENSITY requests in 2 s is dropped until it slows down. The
-# phones' sockets only: the operator's servers, LiveKit SIP and Wazo's Asterisk send for everyone (their own
-# sockets, never counted). An office behind one address shares the count: 60 in 2 s is some 15 times what a
-# hundred browsers registering and calling send.
+# phones' sockets only: LiveKit SIP and Wazo's Asterisk send for everyone (their own sockets, never counted), and the
+# trunk socket has a count of its own (TRUNK_DENSITY, at the top of the main route). An office behind one address
+# shares the count: 60 in 2 s is some 15 times what a hundred browsers registering and calling send.
 loadmodule "pike.so"
 modparam("pike", "sampling_time_unit", 2)
 modparam("pike", "reqs_density_per_unit", ${PIKE_DENSITY})
@@ -503,6 +503,21 @@ route[rtp_late_offer] {
 }
 
 route {
+	# Not pike, which has one density for all the sockets: an operator calls every organisation from one address. The
+	# addresses no trunk declares are counted by /16, which bounds the number of counters.
+	if ($socket_in(ip) == "${TRUNK_LISTEN_IP}" && $socket_in(port) == ${TRUNK_PORT}) {
+		$var(source) = $si;
+		if (!ds_is_in_list("$si", 0))
+			$var(source) = "$(si{s.select,0,.}).$(si{s.select,1,.})";
+		cache_add("local", "trunk_rate:$var(source)", 1, 2, $var(rate));
+		if ($var(rate) > ${TRUNK_DENSITY}) {
+			$var(rate) = $var(rate) - ${TRUNK_DENSITY};
+			if ($var(rate) == 1)
+				xlog("L_WARN", "trunk: more than ${TRUNK_DENSITY} requests in 2 s from $var(source), the next ones dropped\n");
+			exit;
+		}
+	}
+
 	if (!mf_process_maxfwd_header(10)) {
 		send_reply(483, "Too Many Hops");
 		exit;

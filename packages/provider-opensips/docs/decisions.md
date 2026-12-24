@@ -51,7 +51,7 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decision: the tenant of a call on the trunk socket is the one that has the number called among its direct numbers, provided one of its own trunks declares the address the call comes from; otherwise 404. The number is the Request-URI's, and the To's only when nobody has that one; the To's first when the Request-URI is the user a trunk of the To's tenant registers. The first number somebody has decides alone. While the database does not answer, the tenant is the one last read for this number; a read that fails without one, of the tenant or of the number's target, is a 503, and the other number is not tried. Replaces "A call from the operator takes the tenant of its trunk" (2026-12-16).
 - Decided by: Crash-- (CTO)
 - Why: two organisations may have the same operator, hence the same addresses, which then no longer say whose call it is. The number alone is not enough either: a trunk could send calls to another organisation's numbers.
-- Scope: route[trunk_in]. Its two queries on `dids` are the only ones without a tenant, since they find it. Known limit: the read is synchronous, on the few processes of the trunk socket (60 s in memory, 10 s for a number of nobody, forgotten when an organisation's trunks or numbers change). `ORG_ADMIN_ROLES` of the Gateway stays empty on a shared stack until the requests of each source are counted there.
+- Scope: route[trunk_in]. Its two queries on `dids` are the only ones without a tenant, since they find it. Known limit: the read is synchronous, on the few processes of the trunk socket (60 s in memory, 10 s for a number of nobody, forgotten when an organisation's trunks or numbers change). The requests of each source are counted there ("The trunk socket counts the requests of each address", below).
 
 ## 2026-12-23, [Architecture] An emergency call falls back on the default trunk of its own organisation
 
@@ -86,3 +86,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Khaled Ferjani. This holds for the whole choice: a credential made for each session, signed with the relay's secret, with the extension in the user name.
 - Why: a brief is not a person, and an entry that names one reads as confirmed when it is not.
 - Scope: this file.
+
+## 2026-12-24, [Architecture] The trunk socket counts the requests of each address
+
+- Decision: an address that sends more than `TRUNK_DENSITY` requests in 2 s to the trunk socket (600 by default) has the next ones dropped until the 2 s end. The addresses that no trunk declares are counted together by /16, which bounds the number of counters. The first one dropped is logged. The count is kept with `cachedb_local`, since `pike` has one density for every socket and the phones' is ten times lower.
+- Decided by: default choice made while implementing trunks per organisation (ADR 0036). Not yet confirmed by Quentin Valmori.
+- Why: every organisation shares this socket, and each one declares the addresses its calls come from.
+- Scope: the top of the main route, entrypoint.sh. An operator that calls every organisation from one address shares one count: raise `TRUNK_DENSITY` past some 100 new calls a second.

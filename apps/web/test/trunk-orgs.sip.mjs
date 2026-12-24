@@ -1,7 +1,8 @@
 // The trunks of several organisations on one SIP stack (ADR 0036), without a browser: acme and beta are customers of the
 // same operator, which calls from one address, and both have an extension 101 and 102; gamma has no trunk. Same stack
-// and variables as trunk.sip.mjs (SIP_UDP, SIP_TRUNK, TRUNK_ADVERTISE, OPENSIPS_DB_URL, OPENSIPS_MI_URL), to run after
-// it, never at the same time. Fictional numbers only. What it writes is removed at the end.
+// and variables as trunk.sip.mjs (SIP_UDP, SIP_TRUNK, TRUNK_ADVERTISE, OPENSIPS_DB_URL, OPENSIPS_MI_URL), and
+// the stack's TRUNK_DENSITY, to run after it, never at the same time. Fictional numbers only. What it writes is
+// removed at the end.
 import { randomBytes } from 'node:crypto'
 import { createSocket } from 'node:dgram'
 import pg from 'pg'
@@ -14,6 +15,7 @@ const SIP_TRUNK = process.env.SIP_TRUNK ?? '127.0.0.1:5070'
 const TRUNK_ADVERTISE = process.env.TRUNK_ADVERTISE ?? ''
 const DB_URL = process.env.OPENSIPS_DB_URL ?? 'postgres://twake:twake@127.0.0.1:54320/twake'
 const [miHost, miPort] = (process.env.OPENSIPS_MI_URL ?? 'udp:127.0.0.1:8880').replace(/^udp:/, '').split(':')
+const TRUNK_DENSITY = Number(process.env.TRUNK_DENSITY ?? 600)
 const PASSWORD = 'not-a-real-password'
 /** timer_route[default_trunk] reads the default trunks every 15 s. */
 const DEFAULT_TRUNK_READ_MS = 17_000
@@ -142,6 +144,43 @@ try {
     await comesIn(acme.operator, beta.did.first, acme, beta, { ruri: acme.did.first })
     await comesIn(acme.operator, acme.did.first, beta, acme, { ruri: beta.did.first })
     await isRefused(betaOnly, beta.did.first, 404, { ruri: acme.did.first })
+  })
+
+  await step(`a server past ${TRUNK_DENSITY} requests in 2 s gets no answer until it slows down, and the operator still reaches the other organisation`, async () => {
+    let answers = 0
+    const sources = await Promise.all(['127.0.0.4', '127.0.0.5', '127.0.0.6'].map(async address => {
+      const source = createSocket('udp4')
+      source.on('message', () => answers++)
+      await new Promise(resolve => source.bind(0, address, resolve))
+      return source
+    }))
+    const [host, port] = SIP_TRUNK.split(':')
+    const options = async (count, from = [sources[0]], maxForwards = 70) => {
+      answers = 0
+      for (let i = 0; i < count; i++) {
+        const id = randomBytes(6).toString('hex')
+        const source = from[i % from.length]
+        const { address, port: sourcePort } = source.address()
+        source.send(`OPTIONS sip:${SIP_TRUNK} SIP/2.0\r\nVia: SIP/2.0/UDP ${address}:${sourcePort};branch=z9hG4bK${id}\r\nMax-Forwards: ${maxForwards}\r\nFrom: <sip:${address}>;tag=${id}\r\nTo: <sip:${SIP_TRUNK}>\r\nCall-ID: ${id}\r\nCSeq: 1 OPTIONS\r\nContent-Length: 0\r\n\r\n`, Number(port), host)
+        // Not faster than the socket is read.
+        if (i % 50 === 49) await sleep(5)
+      }
+      await sleep(200)
+      return answers
+    }
+    try {
+      const first = await options(TRUNK_DENSITY + 200)
+      expect('the answers to the burst', first > 0 && first <= TRUNK_DENSITY, `${first}`)
+      expect('the answers just after', (await options(20)) === 0, `${answers}`)
+      // No trunk declares these two: one count for both.
+      const undeclared = await options(TRUNK_DENSITY + 200, sources.slice(1), 0)
+      expect('the answers to two addresses no trunk declares', undeclared > 0 && undeclared <= TRUNK_DENSITY, `${undeclared}`)
+      await comesIn(acme.operator, acme.did.first, acme, beta)
+      await sleep(2_500)
+      expect('the answers once slowed down', (await options(20)) === 20, `${answers}`)
+    } finally {
+      for (const source of sources) source.close()
+    }
   })
 
   await step("a call out leaves by the trunk of the caller's organisation, with its number", async () => {
