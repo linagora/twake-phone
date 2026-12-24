@@ -93,6 +93,31 @@ describe('trunks and the numbers the platform confirmed', () => {
     await again.app.close()
   })
 
+  it('logs the work number of a member that waits for the platform, then the refusal, and not at each hand-over', async () => {
+    const store = await inUse()
+    const { app, handed, owner, decide, last } = await start(store)
+    await vi.waitFor(() => expect(last('A')).toBeDefined())
+    const left: unknown[] = []
+    const warn = app.log.warn.bind(app.log)
+    app.log.warn = (...args: Parameters<typeof warn>) => {
+      if ((args as unknown[])[1] === 'work numbers of members left out') left.push(args[0])
+      warn(...args)
+    }
+    await store.upsertMapping({ tenantId: 'A', userId: 'alice', extension: '101' })
+    await store.putOperatorState('A', 'member:alice', { workPhone: n(405) })
+    const save = (id: string, first: number) =>
+      app.inject({ method: 'PUT', url: `/api/v1/admin/trunks/${id}`, headers: owner('A'), payload: { auth: 'ip', domain: `${id}.example`, sources: [`192.0.2.${first / 10}`], codecs: ['PCMA'], defaultNumber: n(first), numbers: [{ first: n(first), last: n(first + 9) }] } })
+    expect((await save('new', 400)).statusCode).toBe(201)
+    expect((await save('other', 500)).statusCode).toBe(201)
+    expect(left).toEqual([{ tenantId: 'A', reason: 'waiting for the platform', numbers: [n(405)] }])
+
+    const before = handed.A!.length
+    expect((await decide('A', { first: n(400), last: n(409), state: 'refused', reason: 'not_yours' })).statusCode).toBe(200)
+    await vi.waitFor(() => expect(handed.A!.length).toBeGreaterThan(before), 3000)
+    expect(left.slice(1)).toEqual([{ tenantId: 'A', reason: 'refused by the platform', numbers: [n(405)] }])
+    await app.close()
+  })
+
   it('starts with the same numbers declared by two organisations: one has them, never both, and the other waits', async () => {
     const store = new MemoryStore()
     const block = { first: n(100), last: n(109) }

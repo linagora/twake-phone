@@ -359,3 +359,17 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: the DNS of a name belongs to whoever wrote it, and can give an internal address after the trunk is saved. One refusal alone can be a wrong answer of the DNS, and would cut the calls of an organisation.
 - Scope: `apps/gateway` (`trunk-addresses.ts`, `app.ts`), `apps/web` (the words of the refusal). Known limits: the refusals are kept in memory, so a Gateway that starts hands the trunk over until it has refused it twice. A name that gives a private and a public address in turn may never be refused twice in a row. The SIP server looks the names up itself, and can get another answer than the Gateway between two checks: the firewall of its network stays the protection.
+
+## 2026-12-24, [Tech] A work number that rings nobody is logged with its reason
+
+- Decision: when the trunks of an organisation are handed to the provider, the Gateway logs the work numbers of members it leaves out, with the `tenantId` and the reason:
+  - several members have it
+  - an administrator gave it a target other than the extension of its member
+  - it is the fallback at the operator
+  - no trunk covers it
+  - its trunk is left out, for its address or because the provider refused it
+  - it waits for the platform, or the platform refused it
+- A number is logged again only when its reason changes, or after the Gateway restarts. A member without an extension, or disabled, is not logged.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: the log says why a member is not called on their work number.
+- Scope: `apps/gateway` (`work-numbers.ts`, `app.ts`).

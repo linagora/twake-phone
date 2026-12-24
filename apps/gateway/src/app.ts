@@ -49,7 +49,7 @@ import { VoicemailLeases, voicemailRole, type VoicemailWeight } from './voicemai
 import { TranscriptWatcher, VoicemailTranscripts, publicTranscript, type NoticeSettings, type TranscriptAlert, type TranscriptionSettings } from './voicemail-transcripts.js'
 import { DELIVERY_CURSOR, DELIVERY_ID, MAX_WEBHOOKS, WEBHOOK_ID, WEBHOOK_SECRET_GRACE_MS, WEBHOOK_SENDS_PER_MINUTE, WEBHOOK_TENANT_SENDS_PER_MINUTE, WebhookHub, parseSubscription, publicDelivery, publicSubscription, secretContext, type WebhookHubOptions } from './webhooks.js'
 import { MAX_DIDS, MAX_FREE_NUMBERS, MAX_SITES, MAX_TRUNKS, TRUNK_ID, defaultTrunk, freeNumbers, inDids, parseDid, parseOperatorLines, parseSite, parseTrunk, providerTrunks, publicDid, publicSite, publicTrunk, sharesNumbers, trunkRecord } from './trunks.js'
-import { readWorkNumbers, withWorkNumbers } from './work-numbers.js'
+import { type LeftOutReason, readWorkNumbers, sortWorkNumbers, withWorkNumbers } from './work-numbers.js'
 import { EMPTY_OUTBOUND, PROFILE_ID, outboundVersion, parseOutbound, staleOutbound, type Outbound } from './outbound.js'
 import { MemoryStore } from './store/memory.js'
 import { ALERT_RETENTION_DAYS, clampLimit, isMissed, type AlertRecord, type HistoryEntry, type HistoryQuery, type ReplicaStore, type Store, type StoredAlert, type TrunkRecord, type VisioPerson, type VisioRecord, type UserPresenceRecord, type WebhookDeliveryStatus, type WebhookSubscriptionRecord } from './store/types.js'
@@ -1465,7 +1465,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
   const trunksFor = async (tenantId: string) => {
     const trunks = await store.listTrunks(tenantId)
     const dids = (await store.listDids(tenantId)).map(publicDid)
-    return { trunks: providerTrunks(trunks, options.secretsKey), dids, work: await readWorkNumbers(store, tenantId, { trunks, dids }), sites: (await store.listSites(tenantId)).map(publicSite) }
+    return { trunks: providerTrunks(trunks, options.secretsKey), dids, ...(await sortWorkNumbers(store, tenantId, { trunks, dids })), sites: (await store.listSites(tenantId)).map(publicSite) }
   }
   /**
    * With `confirmNumbers` (several organisations), the numbers in use are confirmed once in the life of the deployment.
@@ -1490,6 +1490,15 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
   const trunkAddressWatch = options.trunkAddresses && new TrunkAddressWatch(options.trunkAddresses, app.log)
   /** The work numbers of its members that each tenant's provider refused: another organisation has them. */
   const workRefused = new Map<string, ReadonlySet<string>>()
+  /** The work numbers each tenant's provider was not handed, and why: each is logged when its reason changes. */
+  const workLeftOut = new Map<string, ReadonlyMap<string, LeftOutReason>>()
+  const logLeftOut = (tenantId: string, leftOut: ReadonlyMap<string, LeftOutReason>) => {
+    const known = workLeftOut.get(tenantId)
+    workLeftOut.set(tenantId, leftOut)
+    const news = new Map<LeftOutReason, string[]>()
+    for (const [number, reason] of leftOut) if (known?.get(number) !== reason) news.set(reason, [...(news.get(reason) ?? []), number])
+    for (const [reason, numbers] of news) app.log.warn({ tenantId, reason, numbers }, 'work numbers of members left out')
+  }
   /**
    * Hands the set to the provider without the trunks it refuses, when they `mayBeLeftOut`: one saved before the
    * provider was there (which alone checks some of it) never keeps the others from their calls. The provider names the
@@ -1497,14 +1506,20 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
    * that another organisation has (`numbers`) is always left out: no trunk goes for it.
    */
   const handTrunks = async (tenantId: string, setTrunks: NonNullable<TelephonyProvider['setTrunks']>, all: Awaited<ReturnType<typeof trunksFor>>, mayBeLeftOut: (trunkId: string) => boolean) => {
-    let set = all
+    let set: Omit<typeof all, 'leftOut'> = all
+    const leftOut = new Map(all.leftOut)
     if (options.confirmNumbers) {
       // A trunk whose number the platform has not confirmed stays out, with its direct numbers, its sites and the work
       // numbers that go through it; so does a number of a trunk that goes, when it is not confirmed itself.
       const decisions = await store.listNumberDecisions(tenantId)
       const kept = confirmedOnly(tenantId, all, decisions)
-      const confirmed = (w: { number: string; trunkId: string }) => kept.trunks.some(t => t.id === w.trunkId) && statusOf(tenantId, { first: w.number, last: w.number }, decisions).state === 'confirmed'
-      set = { ...kept, work: all.work.filter(confirmed) }
+      const work = all.work.filter(w => {
+        const { state } = statusOf(tenantId, { first: w.number, last: w.number }, decisions)
+        if (state === 'confirmed' && kept.trunks.some(t => t.id === w.trunkId)) return true
+        leftOut.set(w.number, state === 'refused' ? 'refused by the platform' : 'waiting for the platform')
+        return false
+      })
+      set = { ...kept, work }
     }
     const refused = trunkAddressWatch?.refusals(tenantId, set.trunks) ?? new Map<string, TrunkRefusal>()
     const without = new Set<string>()
@@ -1515,6 +1530,8 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         await setTrunks(set.trunks.filter(t => !refused.has(t.id)), dids.filter(kept), set.sites.filter(kept))
         trunksRefused.set(tenantId, refused)
         workRefused.set(tenantId, without)
+        for (const w of set.work) if (!kept(w)) leftOut.set(w.number, 'its trunk is left out')
+        logLeftOut(tenantId, leftOut)
         return
       } catch (err) {
         const { trunkId, code, message, numbers } = err as Error & { trunkId?: string; code?: string; numbers?: string[] }
@@ -2469,8 +2486,8 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
           return x.number !== t.config.defaultNumber && !inDids(dids.filter(d => d.trunkId === x.trunkId), x.number)
         })
         if (stale) throw Object.assign(new Error(`The site ${stale.id} presents ${stale.number} for its emergency calls: it is a number of the trunk ${stale.trunkId}, so change the number of the site first`), { statusCode: 409, code: 'SITE_NUMBER_IN_USE' })
-        const work = await readWorkNumbers(store, tenantId, { trunks, dids })
-        await handTrunks(tenantId, apply, { trunks: after, dids, work, sites: kept }, id => !!refusedBefore?.has(id) && same(id)).catch(undo)
+        const work = await sortWorkNumbers(store, tenantId, { trunks, dids })
+        await handTrunks(tenantId, apply, { trunks: after, dids, ...work, sites: kept }, id => !!refusedBefore?.has(id) && same(id)).catch(undo)
         await keep().catch(undo)
         await forgetUndeclaredNumbers(tenantId)
       }

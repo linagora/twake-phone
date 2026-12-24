@@ -579,6 +579,37 @@ describe('trunk routes', () => {
     expect(await call('PUT', 'dids/desk', { trunkId: 'operator', first: taken, target: '200' })).toBe(409)
   })
 
+  it('logs why a work number rings nobody, once for each change of the reason', async () => {
+    const { member, call, logged, handed } = await withMembers()
+    const left = () => logged.flatMap(([, fields, message]) => (message === 'work numbers of members left out' ? [fields] : []))
+    const [first, second, mobile] = ['+33199000101', '+33199000102', '+33639980001']
+    await member('alice', { workPhone: first })
+    await member('jean', { workPhone: mobile })
+    expect(await call('PUT', 'trunks/operator', covering)).toBe(201)
+    expect(left()).toEqual([{ tenantId: 'A', reason: 'no trunk covers it', numbers: [mobile] }])
+    expect(await call('PUT', 'dids/desk', { trunkId: 'operator', first, target: '200' })).toBe(201)
+    expect(await call('PUT', 'dids/desk', { trunkId: 'operator', first, target: '102' })).toBe(200)
+    expect(left().slice(1)).toEqual([{ tenantId: 'A', reason: 'an administrator gave it a target', numbers: [first] }])
+    // Given to the member who has it as their work number: it rings them.
+    expect(await call('PUT', 'dids/desk', { trunkId: 'operator', first, target: '101' })).toBe(200)
+    expect(await call('DELETE', 'dids/desk')).toBe(204)
+    expect(left()).toHaveLength(2)
+    const before = handed.length
+    await Promise.all([member('alice', { workPhone: second }), member('jean', { workPhone: second })])
+    await vi.waitFor(() => expect(handed.length).toBeGreaterThan(before), 3000)
+    expect(left().slice(2)).toEqual([{ tenantId: 'A', reason: 'several members have it', numbers: [second] }])
+  })
+
+  it('logs the work numbers whose trunk is left out', async () => {
+    let refusing = false
+    const { member, call, logged, handed } = await withMembers(trunks => (refusing && trunks.length ? Object.assign(new Error('refused'), { code: 'TRUNK_INVALID', trunkId: 'operator' }) : undefined))
+    expect(await call('PUT', 'trunks/operator', covering)).toBe(201)
+    refusing = true
+    await member('alice', { workPhone: '+33199000101' })
+    await vi.waitFor(() => expect(handed.at(-1)!.trunks).toEqual([]), 3000)
+    expect(logged).toContainEqual(['warn', { tenantId: 'A', reason: 'its trunk is left out', numbers: ['+33199000101'] }, 'work numbers of members left out'])
+  })
+
   it('counts the free numbers of the largest blocks without going through them, direct numbers across their ends included', () => {
     const blocks = Array.from({ length: 20 }, (_, i) => ({ first: `+3319${String(i).padStart(2, '0')}00000`, last: `+3319${String(i).padStart(2, '0')}09999` }))
     const { config, password } = parseTrunk({ ...trunk, defaultNumber: '+33190005000', numbers: blocks })
