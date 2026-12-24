@@ -204,3 +204,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, 2026-12-24. Not yet confirmed by Khaled Ferjani.
 - Why: the organisation is part of the question, so a route has no comparison to write after the answer. For these three lookups, this replaces the comparison described in "No row level security".
 - Scope: `apps/gateway` (`store/`, `app.ts`, `conference-sweep.ts`, `supervision.ts`). The writes (the PIN, the end of a room, the state of a visio) still take the id alone: their callers have read or created the room first. The answers of the API do not change.
+
+## 2026-12-24, [Architecture] The search finds the colleagues too
+
+- Decision: `POST /people/search` adds the members of the person's own organisation whose name or email matches, before the contacts, with one row for each email and 20 rows at most. Those who have an extension come first. Every word typed must be in the name or in the email before the @, whatever the accents, the case, the apostrophes and the hyphens. A whole email works too; a domain alone finds nobody. When only the contacts or only the members can be read, it gives what it has, and 503 when that is nobody.
+- Decided by: rezk2ll (platform team), 2026-12-24, for the colleagues in the search. The way names match: default choice made while implementing, not yet confirmed by Khaled Ferjani.
+- Why: Common Contacts looks in the contacts of the person and in those of their mail domain, where a colleague may not be. Colleagues come first because they have an extension to call.
+- Scope: `apps/gateway` (`people-search.ts`, `app.ts`). A member without an email, or whose email another member has, is not found by name.
