@@ -90,7 +90,7 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 
 ## 2026-12-24, [UI] A person shows with the picture of their Twake Workplace
 
-- Decision: `PersonAvatar` shows the picture the Gateway gives, the initials when there is none or it does not load, and a phone for a number nobody is known to have. The colour comes from the email, so a person keeps it wherever they show. In a search, a contact without a number shows, without a call button.
+- Decision: `PersonAvatar` shows the picture the Gateway gives, the initials when there is none or it does not load, and a phone for a number nobody is known to have. The colour comes from the email, so a person keeps it wherever they show. The people searched are the person's contacts in Common Contacts, which the app asks only through the Gateway (`POST /people/search`). In a search, a contact without a number shows, without a call button.
 - Decided by: default choice made while implementing, not yet confirmed by Khaled Ferjani.
-- Why: the other Twake apps show people that way. A contact left out of a search would look like a contact the person does not have.
+- Why: the other Twake apps show people that way. The search of Common Contacts needs a shared secret, which cannot be in a browser. A contact left out of a search would look like a contact the person does not have.
 - Scope: `apps/web` (`PersonAvatar.tsx`, `usePeopleSearch.ts`). The browser loads a picture only from the origins of `PLATFORM_ORIGINS`.
