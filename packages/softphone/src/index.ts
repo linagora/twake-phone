@@ -19,9 +19,10 @@ export type SoftCallState = 'new' | 'ringing' | 'connected' | 'held' | 'ended'
  * called does not want to be disturbed (and gave no forward); their message, when they left one, is `endMessage`.
  * `answered-elsewhere`: a call ringing here was taken by another phone (a colleague of a ring group, or another
  * device of ours): the CANCEL said so (`Reason: SIP;cause=200`). `refused`: the SIP server does not put this number
- * through to the public network (an emergency number, a premium one...): why is `endRefusal`.
+ * through to the public network (an emergency number, a premium one...): why is `endRefusal`. `no-network`: this
+ * browser found no address to carry the call's sound.
  */
-export type EndReason = 'hangup' | 'rejected' | 'busy' | 'no-answer' | 'unavailable' | 'cancelled' | 'failed' | 'transferred' | 'dnd' | 'answered-elsewhere' | 'refused' | 'conference'
+export type EndReason = 'hangup' | 'rejected' | 'busy' | 'no-answer' | 'unavailable' | 'cancelled' | 'failed' | 'transferred' | 'dnd' | 'answered-elsewhere' | 'refused' | 'conference' | 'no-network'
 
 /**
  * A call a room places (step 8 and 8b, ADR 0018 and 0019), as the SIP server says in ROOM_HEADER (it removes any a
@@ -301,6 +302,9 @@ const mediaOptions = (iceServers: RTCIceServer[], microphone?: MediaStream) => (
 /** How long a test ring from a settings screen lasts. */
 export const RING_TEST_MS = 2_500
 
+/** JsSIP sets no limit of its own: a gathering that never ends would hold the call for ever. */
+const ICE_GATHERING_MS = 5_000
+
 class WebCall implements SoftCall {
   state: SoftCallState = 'new'
   readonly startedAt = new Date()
@@ -332,6 +336,8 @@ class WebCall implements SoftCall {
   private readonly startMuted: boolean
   /** This call became a conference (its far end moved to the room, or we did): its end is that, not a hang-up. */
   becameConference = false
+  private gatheringTimer?: ReturnType<typeof setTimeout>
+  private withoutNetwork = false
 
   constructor(
     readonly id: string,
@@ -362,6 +368,7 @@ class WebCall implements SoftCall {
     const pc = session.connection as unknown as RTCPeerConnection | undefined
     if (pc) this.attachRemoteAudio(pc)
     else session.on('peerconnection', (e: { peerconnection: RTCPeerConnection }) => this.attachRemoteAudio(e.peerconnection))
+    this.limitGathering()
     session.on('progress', () => this.set('ringing'))
     session.on('accepted', (e: { response?: { getHeader?: (name: string) => string | undefined } }) => {
       // Our call answered: who took it (a ring group rings several people), as the SIP server asserts it. The
@@ -409,8 +416,9 @@ class WebCall implements SoftCall {
       if (e.originator === 'remote') this.dtmf(this, e.dtmf.tone)
     })
     const end = (e: EndEvent) => {
+      clearTimeout(this.gatheringTimer)
       this.endedAt = new Date()
-      this.endReason = this.transferred ? 'transferred' : this.becameConference ? 'conference' : toReason(e.cause)
+      this.endReason = this.transferred ? 'transferred' : this.becameConference ? 'conference' : this.withoutNetwork ? 'no-network' : toReason(e.cause)
       // A response (the far end's 404, 480, 486, 603...) carries a status; a request (a BYE) does not.
       const status = e.message && 'status_code' in e.message ? (e.message as { status_code?: unknown }).status_code : undefined
       this.endStatus = typeof status === 'number' ? status : undefined
@@ -454,6 +462,25 @@ class WebCall implements SoftCall {
     session.on('failed', end)
     // An outgoing call is placed as soon as the INVITE leaves; the UI shows it dialing until the far end rings.
     if (direction === 'inbound') this.state = 'ringing'
+  }
+
+  /**
+   * JsSIP says `connecting` once the microphone is there, just before it gathers, and `sdp` (`local`) when the
+   * gathering is over. A call without any candidate could carry no sound, so it ends instead of being sent.
+   */
+  private limitGathering() {
+    let ready: (() => void) | undefined
+    this.session.on('icecandidate', (e: { ready: () => void }) => (ready = e.ready))
+    this.session.on('sdp', (e: { originator: string }) => {
+      if (e.originator === 'local') clearTimeout(this.gatheringTimer)
+    })
+    this.session.on('connecting', () => {
+      this.gatheringTimer = setTimeout(() => {
+        if (ready) return ready()
+        this.withoutNetwork = true
+        this.session.terminate()
+      }, ICE_GATHERING_MS)
+    })
   }
 
   private set(state: SoftCallState) {

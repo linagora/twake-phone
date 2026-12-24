@@ -246,6 +246,7 @@
   "admin.flowInUse": "A menu leads to this flow: change or remove the menu first.",
   "admin.flowKindInvalid": "Choose a type.",
   "call.endedAnsweredElsewhere": "Call from {who} answered on another phone.",
+  "call.endedNoNetwork": "The call with {who} could not start: this browser found no network for it. Check your connection, then try again.",
   "settings.notifications": "Call notifications",
   "settings.notificationsHint": "When no TwakePhone window is open, this browser shows you your calls: click the notification to answer. The browser must stay running.",
   "settings.notificationsOn": "On for this browser.",
