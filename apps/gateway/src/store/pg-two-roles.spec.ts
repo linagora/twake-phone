@@ -34,7 +34,8 @@ describe.skipIf(!system)('a PgStore with a role for the tenants and one for the 
   storeContract('postgres, two roles', async () => {
     const store = await open()
     const { rows } = await owner.query<{ name: string }>("SELECT tablename AS name FROM pg_tables WHERE schemaname = 'public' AND tablename <> 'schema_migrations'")
-    await owner.query(`TRUNCATE ${rows.map(r => r.name).join(', ')} RESTART IDENTITY`)
+    // Not TRUNCATE: it gives each table new files, thousands over the contract, which the next CREATE or DROP DATABASE of the server flushes to the disk.
+    await owner.query(rows.map(r => `DELETE FROM ${r.name}`).join(';'))
     return tenants.watch(store)
   }, async () => tenants.watch(await open()))
 
