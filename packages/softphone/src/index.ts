@@ -206,8 +206,8 @@ export interface SoftCall {
 export type RegistrationState = 'unregistered' | 'registered' | 'failed'
 
 export interface SoftphoneOptions {
-  /** Fetched at each (re)start so a rotated secret is picked up. */
-  getSession(): Promise<SipWebrtcSession>
+  /** Fetched at each (re)start so a rotated secret is picked up. `signal` cancels a request that takes too long. */
+  getSession(signal?: AbortSignal): Promise<SipWebrtcSession>
   /** Where the `<audio>` element of each call goes (one per call, removed when it ends); the document body by default. */
   audioContainer?: HTMLElement
   /** Display name sent with calls (From header); the far end shows it. */
@@ -807,6 +807,9 @@ const JOIN_WAIT_MS = 60_000
 /** How long a call waits for new ICE servers before it goes on with the ones in hand: the person has clicked. */
 const ICE_RENEW_WAIT_MS = 3_000
 
+/** How long the Gateway has to give them. An answer within it serves the next calls; past it, the request is cancelled. */
+const ICE_RENEW_LIMIT_MS = 30_000
+
 /** What links a call to another one of ours. */
 interface CallLinks {
   replacedCallId?: string
@@ -1267,8 +1270,13 @@ export class Softphone {
 
   private async renewIceServers() {
     if (this.stopped || !this.session) return
+    const limit = new AbortController()
+    const timer = setTimeout(() => limit.abort(), ICE_RENEW_LIMIT_MS)
     try {
-      const fresh = await this.options.getSession()
+      const fresh = await Promise.race([
+        this.options.getSession(limit.signal),
+        new Promise<never>((_, reject) => limit.signal.addEventListener('abort', () => reject(new Error('no answer of the Gateway'))))
+      ])
       if (this.stopped || !this.session) return
       this.session = { ...this.session, iceServers: fresh.iceServers, iceServersTtlSec: fresh.iceServersTtlSec }
       this.keepIceServers(fresh)
@@ -1277,6 +1285,8 @@ export class Softphone {
       // The Gateway did not answer: the credentials in hand are kept, and asked again in a minute.
       clearTimeout(this.iceTimer)
       this.iceTimer = setTimeout(() => void this.renewIceServers(), 60_000)
+    } finally {
+      clearTimeout(timer)
     }
   }
 

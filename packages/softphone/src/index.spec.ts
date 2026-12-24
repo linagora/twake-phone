@@ -270,6 +270,56 @@ describe('Softphone', () => {
       }
     })
 
+    it('uses an answer that comes after the call went on, for the next one', async () => {
+      vi.useFakeTimers()
+      try {
+        const getSession = vi.fn().mockResolvedValueOnce(session('first')).mockImplementation(() => new Promise(resolve => setTimeout(() => resolve(session('slow')), 29_000)))
+        const { phone, ua } = await setup({ getSession })
+        vi.setSystemTime(Date.now() + 601_000)
+        const placed = phone.call('102')
+        await vi.advanceTimersByTimeAsync(3_000)
+        await placed
+        expect(ua().call).toHaveBeenLastCalledWith(expect.anything(), relay('first'))
+        ua().lastCall!.emit('ended', { originator: 'remote', cause: 'Terminated' })
+        await vi.advanceTimersByTimeAsync(26_000)
+        await phone.call('103')
+        expect(ua().call).toHaveBeenLastCalledWith(expect.anything(), relay('slow'))
+        expect(getSession).toHaveBeenCalledTimes(2)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it.each(['cancelled', 'not cancelled'])('gives a question up after thirty seconds and asks again for the next call (%s by the app)', async how => {
+      vi.useFakeTimers()
+      try {
+        let asked: AbortSignal | undefined
+        const getSession = vi
+          .fn()
+          .mockResolvedValueOnce(session('first'))
+          .mockImplementationOnce((signal?: AbortSignal) => {
+            asked = signal
+            return new Promise((_, reject) => how === 'cancelled' && signal?.addEventListener('abort', () => reject(new Error('aborted'))))
+          })
+          .mockResolvedValue(session('second'))
+        const { phone, ua } = await setup({ getSession })
+        vi.setSystemTime(Date.now() + 601_000)
+        const placed = phone.call('102')
+        await vi.advanceTimersByTimeAsync(3_000)
+        await placed
+        ua().lastCall!.emit('ended', { originator: 'remote', cause: 'Terminated' })
+        await vi.advanceTimersByTimeAsync(26_999)
+        expect(asked?.aborted).toBe(false)
+        await vi.advanceTimersByTimeAsync(1)
+        expect(asked?.aborted).toBe(true)
+        await phone.call('103')
+        expect(ua().call).toHaveBeenLastCalledWith(expect.anything(), relay('second'))
+        expect(getSession).toHaveBeenCalledTimes(3)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
     it('answers at once with the ones in hand while they hold', async () => {
       const getSession = vi.fn().mockResolvedValue(session('first'))
       const { ua, incoming } = await setup({ getSession })
