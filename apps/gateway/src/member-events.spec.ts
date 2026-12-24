@@ -1,6 +1,7 @@
 import { DeadLetterError } from '@linagora/rabbitmq-client'
 import { describe, expect, it, vi } from 'vitest'
-import { MemberAccounts, consumeMemberEvents, type MemberEventsClient } from './member-events.js'
+import { MemberAccounts, consumeMemberEvents } from './member-events.js'
+import type { PlatformQueueClient } from './platform-queue.js'
 import { MemoryStore } from './store/memory.js'
 
 const setup = (groups: string[] = []) => {
@@ -311,9 +312,9 @@ describe('MemberAccounts', () => {
 describe('consumeMemberEvents', () => {
   const settled = () => new Promise(resolve => setTimeout(resolve, 10))
   const fakeClient = (failures: number) => {
-    const subscriptions: Parameters<MemberEventsClient['subscribe']>[] = []
+    const subscriptions: Parameters<PlatformQueueClient['subscribe']>[] = []
     let attempts = 0
-    const client: MemberEventsClient = {
+    const client: PlatformQueueClient = {
       init: async () => {
         if (attempts++ < failures) throw new Error('unreachable')
       },

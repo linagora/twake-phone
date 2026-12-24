@@ -7,7 +7,7 @@ import { PersonAvatar } from '../components/PersonAvatar.js'
 import type { AppConfig } from '../config.js'
 import { SettingsSection } from '../ds/SettingsSection/SettingsSection.js'
 import { useGateway } from '../gateway.js'
-import { LANGS, type Lang } from '../i18n/index.js'
+import { LANGS, langOf, type Lang } from '../i18n/index.js'
 import { useT } from '../i18n/useT.js'
 import { usePhone } from '../softphone.js'
 import { useColleague } from '../useColleague.js'
@@ -192,23 +192,25 @@ export const Settings = ({ config }: { config: AppConfig }) => {
           <EmergencySiteSettings />
         </>
       ) : null}
-      <SettingsSection id="language" title={t('settings.language')}>
-        <TextField
-          select
-          id="lang"
-          label={t('settings.languageLabel')}
-          value={lang}
-          onChange={e => setLang(e.target.value as Lang)}
-          fullWidth
-          slotProps={{ select: { native: true }, inputLabel: { shrink: true } }}
-        >
-          {LANGS.map(l => (
-            <option key={l} value={l}>
-              {l === 'fr' ? 'Français' : 'English'}
-            </option>
-          ))}
-        </TextField>
-      </SettingsSection>
+      {langOf(me?.language) ? null : (
+        <SettingsSection id="language" title={t('settings.language')}>
+          <TextField
+            select
+            id="lang"
+            label={t('settings.languageLabel')}
+            value={lang}
+            onChange={e => setLang(e.target.value as Lang)}
+            fullWidth
+            slotProps={{ select: { native: true }, inputLabel: { shrink: true } }}
+          >
+            {LANGS.map(l => (
+              <option key={l} value={l}>
+                {l === 'fr' ? 'Français' : 'English'}
+              </option>
+            ))}
+          </TextField>
+        </SettingsSection>
+      )}
       <Typography variant="caption" color="textSecondary" component="p" className="u-mt-1">
         {t('settings.gateway')} <code>{config.gatewayUrl}</code>
       </Typography>

@@ -153,3 +153,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: a transfer cannot be taken back, so choosing the person and transferring the call are two gestures.
 - Scope: `apps/web` (`components/CallPanel.tsx`, `components/PeopleResults.tsx`). Adding a participant to a conference still takes a number.
+
+## 2026-12-24, [UX] The app follows the language of the platform
+
+- Decision: when the Gateway gives the person's language and the app has it, the app shows in it, and the settings no longer offer one. It is kept in the browser, so that the next opening starts in it.
+- Decided by: rezk2ll (platform team), 2026-12-24, for an app that keeps its own settings where the common settings are not enabled. The rest: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: the contacts and the top bar inside the app follow the platform. A choice of the app alone would leave two languages on one page.
+- Scope: `apps/web` (`platformLanguage.tsx`, `pages/Settings.tsx`). A change made in Twake shows at the next opening of the app.

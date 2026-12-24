@@ -18,6 +18,7 @@ import { ProviderRegistry } from './registry.js'
 import { SERVICE } from './service.js'
 import { PgStore } from './store/pg.js'
 import { checkPublicAddresses, type TrunkAddresses } from './trunk-addresses.js'
+import { UserLanguages, consumeUserSettings } from './user-language.js'
 import { checkNumbersOnce, trunkFromEnv, trunkRecord } from './trunks.js'
 import { defaultIntegrations, seedIntegrationsFromEnv } from './tenant-integrations.js'
 import { retentionDaysOf, voicemailMismatch } from './voicemail.js'
@@ -185,6 +186,7 @@ const reserved = async (t: string) => [...(await groupNumbers(t)), ...(conferenc
 // The member events of the platform (RABBITMQ_URL) give the extensions.
 const memberAccounts = env.RABBITMQ_URL ? new MemberAccounts({ store, reserved, serves: t => registry.serves(t), log }) : undefined
 if (!memberAccounts) log.warn('no RABBITMQ_URL: nobody is given an extension')
+const languages = env.RABBITMQ_URL && env.USER_SETTINGS_EXCHANGE ? new UserLanguages(store, () => registry.tenants()) : undefined
 // Webhooks (step 10a, ADR 0020), with SECRETS_KEY: deliveries in https only, on port 443 (80 in http; WEBHOOK_PORTS:
 // others), never to this host or the private networks, unless the operator opens some to one organisation
 // (WEBHOOK_PRIVATE_NETWORKS, `acme=10.20.0.0/16;beta=192.0.2.10`, a bare list for DEFAULT_TENANT: the CRM of that
@@ -244,6 +246,7 @@ const app = await buildApp(registry, {
   bus,
   directory: new StoreDirectory(store),
   ...(memberAccounts ? { memberAccounts } : {}),
+  ...(languages ? { languages } : {}),
   ...(contactSearch ? { contactSearch } : {}),
   ...(hstsMaxAge !== undefined ? { security: { hstsMaxAge, hstsIncludeSubDomains: env.HSTS_INCLUDE_SUBDOMAINS === '1' } } : {}),
   auth: authenticatorFromEnv(env, oidc),
@@ -265,6 +268,10 @@ registry.startAll(message => log.warn(message))
 if (memberAccounts) {
   const memberEvents = consumeMemberEvents(new RabbitMQClient({ url: need('RABBITMQ_URL'), logger: log }), memberAccounts, { log })
   app.addHook('onClose', memberEvents.close)
+}
+if (languages) {
+  const userSettings = consumeUserSettings(new RabbitMQClient({ url: need('RABBITMQ_URL'), logger: log }), need('USER_SETTINGS_EXCHANGE'), languages, { log })
+  app.addHook('onClose', userSettings.close)
 }
 // Extensions and groups kept from before step 6a that are emergency numbers (or other short numbers of the French
 // plan): a call to them goes to the operator, never to whoever has them. Said at each start until changed.

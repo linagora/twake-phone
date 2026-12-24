@@ -68,6 +68,14 @@ Les postes viennent des événements `b2b.member.*` de la plateforme Twake, lus 
 - Un poste donné dans une organisation sans téléphonie configurée est signalé dans le journal.
 - À réserver à un déploiement neuf : ailleurs, l'historique, les présences et les messageries sont rangés sous l'ancien identifiant des personnes, et aucune reprise n'existe encore.
 
+## Langue de la plateforme
+
+Avec `USER_SETTINGS_EXCHANGE`, l'exchange où les réglages communs de Twake publient `user.settings.updated` (`settings`), l'app s'ouvre dans la langue que la personne a choisie dans Twake, et Phone ne propose plus la sienne. Sans cette variable, ou pour une langue que l'app n'a pas, chacun garde son choix dans Phone, puis la langue du navigateur.
+
+- Il faut aussi `RABBITMQ_URL`. L'exchange doit exister, et le compte RabbitMQ de la passerelle le lit seulement : elle croit l'e-mail du message.
+- La file `twake-phone.user-settings` est déclarée au premier démarrage, avec les mêmes arguments que `twake-phone.members`.
+- Le message porte tous les réglages de la personne. La passerelle ne garde que la langue, et seulement pour un membre d'une organisation qui a la téléphonie, reconnu à son e-mail. Elle ne la connaît qu'après un premier changement dans Twake.
+
 ## Recherche de contacts
 
 La passerelle cherche parmi les membres de l'organisation et dans les contacts de la personne (Common Contacts, l'API `POST /api/people/search` du side service du calendrier) avec deux variables, à renseigner ensemble. Sans elles, l'app n'a pas de recherche.

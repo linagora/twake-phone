@@ -424,7 +424,7 @@ export class TelephonyClient {
   }
 
   getMe() {
-    return this.request<{ id: string; displayName: string; extension?: string; features?: { admin?: boolean; supervision?: boolean; peopleSearch?: boolean } }>('/me')
+    return this.request<{ id: string; displayName: string; extension?: string; language?: string; features?: { admin?: boolean; supervision?: boolean; peopleSearch?: boolean } }>('/me')
   }
 
   /** The person's contacts that match, 20 at most (`features.peopleSearch` of getMe says whether the platform has the search). */

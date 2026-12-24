@@ -11,6 +11,12 @@ export const LANGS: Lang[] = ['fr', 'en']
 
 const isLang = (lang?: string | null): lang is Lang => LANGS.some(l => l === lang)
 
+/** The app's language for a tag (`fr`, `fr-FR`), if it has it. */
+export const langOf = (tag?: string): Lang | undefined => {
+  const lang = tag?.toLowerCase().split(/[-_]/)[0]
+  return isLang(lang) ? lang : undefined
+}
+
 /** The person's choice, the browser's language, then French: the first deployments are French administrations. */
 export const detectLang = (navigatorLang = typeof navigator === 'undefined' ? 'fr' : navigator.language, stored?: string | null): Lang => {
   if (isLang(stored)) return stored
