@@ -864,6 +864,22 @@ describe('the mailboxes (step 11a)', () => {
     await app.close()
   })
 
+  it('names a colleague who left a message as the platform does, in the list and in the news, whatever name the call gave', async () => {
+    const { app, as, wazo, sip, heard, store } = await setup()
+    await until('the mailboxes', () => sip.given.length === 2)
+    await store.upsertMapping({ tenantId: 'A', userId: 'alice', extension: '101', displayName: 'Alice Martin' })
+    await store.putOperatorState('A', 'member:bob', { displayName: 'Bob Durand', workPhone: '+33199000101' })
+    const left = [message('m1', { fromName: 'The Boss' }), message('m2', { from: '0199000101', fromName: 'PARIS' }), message('m3', { from: '0612345678', fromName: 'Carol' })]
+    wazo.messages.get('102')!.push(...left)
+    const list = await app.inject({ url: '/api/v1/voicemails', headers: as('jean') })
+    expect(list.json().items.map((v: Voicemail) => [v.id, v.from, v.fromName])).toEqual([['m1', '101', 'Alice Martin'], ['m2', '0199000101', 'Bob Durand'], ['m3', '0612345678', 'Carol']])
+    const jean = heard('jean')
+    for (const type of ['voicemail.created', 'voicemail.updated'] as const) wazo.emit({ extension: '102', event: { type, timestamp: '2026-10-18T02:12:07.000Z', payload: { voicemail: left[0]! } } })
+    await until('the news', () => jean.length === 2)
+    expect(jean.map(e => [e.type, (e.payload as { voicemail: Voicemail }).voicemail.fromName])).toEqual([['voicemail.created', 'Alice Martin'], ['voicemail.updated', 'Alice Martin']])
+    await app.close()
+  })
+
   it('answers 502 with a code the app translates when the voicemail server is down, and the Gateway stays ready, degraded', async () => {
     const { app, as, wazo, sip } = await setup()
     await until('the mailboxes', () => sip.given.length === 2)

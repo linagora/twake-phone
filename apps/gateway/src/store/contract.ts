@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { OperatorCdr } from '@twake/telephony-types'
-import { WEBHOOK_STATE_ROLE, type FencedLease, type HistoryEntry, type HistoryNearQuery, type NewTranscript, type RecordingRecord, RecordingUnderWay, type Store, type WebhookDeliveryRecord, type WebhookSubscriptionRecord } from './types.js'
+import { WEBHOOK_STATE_ROLE, type FencedLease, type HistoryEntry, type HistoryNearQuery, type NewTranscript, type RecordingRecord, RecordingUnderWay, type Store, type TicketIdentity, type WebhookDeliveryRecord, type WebhookSubscriptionRecord } from './types.js'
 import { EMPTY_OUTBOUND, outboundVersion } from '../outbound.js'
 
 const entry = (over: Partial<HistoryEntry>): HistoryEntry => ({
@@ -15,9 +15,9 @@ const entry = (over: Partial<HistoryEntry>): HistoryEntry => ({
  */
 export interface SharedStore extends Store {
   /** Keeps the identity a WebSocket ticket stands for, `ttlMs` from now on the store's clock. */
-  putTicket(ticket: string, identity: { tenantId: string; userId: string }, ttlMs: number): Promise<void>
+  putTicket(ticket: string, identity: TicketIdentity, ttlMs: number): Promise<void>
   /** The identity of the ticket, once: whichever Gateway asks, the ticket is burnt either way; null if unknown, used or late. */
-  takeTicket(ticket: string): Promise<{ tenantId: string; userId: string } | null>
+  takeTicket(ticket: string): Promise<TicketIdentity | null>
   /** A session the SSO ended, refused by every Gateway until `expiresAt`. */
   revokeSession(sessionId: string, expiresAt: Date): Promise<void>
   isSessionRevoked(sessionId: string): Promise<boolean>
@@ -1783,6 +1783,7 @@ export const storeContract = (name: string, make: () => Promise<Store>, replica:
       expect(await s.getRecordingUnderWay('A', '1792479546.12')).toMatchObject({ id: R1, userId: 'bdurand', displayName: 'Bob Durand' })
       expect(await s.getRecordingUnderWay('A', '1792479546.99')).toBeNull()
       expect((await s.listRecordingsUnderWay('A')).map(r => r.id)).toEqual([R1])
+      expect((await s.listRecordingsUnderWay()).map(r => r.id).sort()).toEqual([R1, R2].sort())
       expect(await s.getRecording('B', R1)).toBeNull()
       // Closing: only from the state it is in; a second closing, or one of a recording erased meanwhile, changes nothing.
       expect(await s.updateRecording('B', R1, ['recording'], { state: 'ready' })).toBeNull()
@@ -1901,6 +1902,14 @@ export const storeContract = (name: string, make: () => Promise<Store>, replica:
         await a.revokeSession('s1', new Date(Date.now() + 90_000))
         await a.revokeSession('past', new Date(Date.now() - 1_000))
         expect([await b.isSessionRevoked('s1'), await b.isSessionRevoked('s2'), await b.isSessionRevoked('past')]).toEqual([true, false, false])
+        await close()
+      })
+
+      it('keeps the SSO session a ticket was asked in', async () => {
+        const { a, b, close } = await two()
+        const identity = { tenantId: 'A', userId: 'alice', session: { id: 's1', expiresAt: new Date('2027-01-01T00:00:00.000Z') } }
+        await a.putTicket('ts', identity, 30_000)
+        expect(await b.takeTicket('ts')).toEqual(identity)
         await close()
       })
 

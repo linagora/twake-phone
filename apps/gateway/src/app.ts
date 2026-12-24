@@ -15,7 +15,7 @@ import { createLogger, genReqId } from '@linagora/twake-node-telemetry'
 import { LiveKitError, PIN_DIGITS, maskNumber, splitParticipantId, verifyWebhook, type LiveKitConferenceBridge, type MeetApi, type MeetRoom, type ParticipantCall } from '@twake/conference-livekit'
 import { OUTBOUND_ALLOWED, REPLACES, classify, countryAllowed } from '@twake/provider-opensips'
 import type { DialedParticipant, MediaProvider, OperatorProvider, RoomCallGrantToken, SupervisionProvider, TelephonyProvider, VoicemailBox, VoicemailProvider, VoicemailSync } from '@twake/telephony-provider-sdk'
-import { EXTENSION_FORMAT, FRAUD_DEFAULTS, OUTBOUND_CAP_DEFAULTS, isReservedNumber, type CallDirection, type DidRange, type EmergencySite, type Endpoint, type ForwardingRules, type HistoryErasure, type Presence, type PresenceStatus, type RingGroup, type TelephonyEvent, type TrunkStatus, type User } from '@twake/telephony-types'
+import { EXTENSION_FORMAT, FRAUD_DEFAULTS, OUTBOUND_CAP_DEFAULTS, isReservedNumber, type CallDirection, type DidRange, type EmergencySite, type Endpoint, type ForwardingRules, type HistoryErasure, type Presence, type PresenceStatus, type RingGroup, type TelephonyEvent, type TrunkStatus, type User, type Voicemail } from '@twake/telephony-types'
 import { adminPolicyFromEnv, isAdmin, isTrunkAdmin, platformOrganization, type AdminPolicy } from './admin.js'
 import { authenticatorFromEnv, TicketStore, type Authenticator, type Identity } from './auth.js'
 import { RateLimiter } from './rate-limiter.js'
@@ -25,6 +25,7 @@ import { EventBus, PgEventBus } from './events.js'
 import { historyEntryFor } from './history.js'
 import { ENDED_TTL_SEC, MISSED_TTL_SEC, type PushMessage, type WebPush } from './push.js'
 import type { MemberAccounts } from './member-events.js'
+import { MemberNames } from './member-names.js'
 import type { Metrics } from './metrics.js'
 import type { ProviderRegistry } from './registry.js'
 import { securityHeadersFor, type SecurityOptions } from './security.js'
@@ -119,6 +120,8 @@ const DIRECTIONS: CallDirection[] = ['inbound', 'outbound']
 const HISTORY_STATUS = ['missed', 'declined', 'answered', 'failed']
 /** How long recording a call in the history may take before the pump moves on (a database that hangs). */
 const HISTORY_WRITE_MS = 5_000
+/** How long a name may hold up what it goes with (a ringing, a message). */
+const NAMES_MS = 1_000
 const BROWSER_ENDPOINT: Endpoint = { id: 'browser', type: 'browser', label: 'Twake Phone' }
 /** The statuses a person may give an end and a message to: the others last until they change them. */
 const TIMED_STATUSES: PresenceStatus[] = ['away', 'dnd']
@@ -236,6 +239,8 @@ export interface BuildOptions {
   /** AUTH_MODE=oidc: serves the route where the SSO announces the sessions it ends (back-channel logout). */
   oidc?: Oidc
   tickets?: TicketStore
+  /** How often an open event stream checks that its SSO session lasts. Default: every 30 s. */
+  sessionCheckMs?: number
   /**
    * Web Push (ADR 0015): a person's browsers are told of a call while no window of the app is open, when the
    * provider can hold a call for them (capability `push`). Absent: the endpoints say it is not available.
@@ -520,10 +525,11 @@ export const parseGroup = async (number: string, body: unknown, isExtension: (ex
   return { number, name, members }
 }
 
-const publicEntry = (e: HistoryEntry) => ({
+const publicEntry = (e: HistoryEntry, remoteName: string | undefined) => ({
   id: e.callId,
   direction: e.direction,
   remoteNumber: e.remoteNumber,
+  ...(remoteName ? { remoteName } : {}),
   startedAt: e.startedAt,
   ...(e.endedAt ? { endedAt: e.endedAt } : {}),
   durationSec: e.durationSec,
@@ -723,6 +729,18 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
     clearTimeout(settling.get(k)?.timer)
     settling.delete(k)
   }
+  const memberNames = new MemberNames(store)
+  /** Never rejects: what the names go with is shown without them. */
+  const namesOf = (tenantId: string, numbers: Iterable<string | undefined>): Promise<Map<string, string>> =>
+    within(memberNames.of(tenantId, numbers), Math.min(NAMES_MS, historyWriteMs), 'names').catch((err: unknown) => {
+      app.log.warn({ err, tenantId }, 'names of the members not read')
+      return new Map<string, string>()
+    })
+  /** The name the call gave is the caller's to choose: the platform's replaces it for a colleague. */
+  const named = (names: Map<string, string>, v: Voicemail): Voicemail => {
+    const name = v.from && names.get(v.from)
+    return name ? { ...v, fromName: name } : v
+  }
   // Pump provider events to the Twake users they concern, and keep the history of finished calls. A presence is
   // everyone's business in the tenant; a call is its two parties' only. One event that
   // fails (the database down a moment) is logged and skipped: the stream goes on.
@@ -752,7 +770,8 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       if (event.type === 'voicemail.deleted') void transcripts.deleted(tenantId, userId, event.payload.id).catch((err: unknown) => app.log.error({ err, tenantId }, 'voicemail transcription not erased'))
       // Every Gateway hears the voicemail server: each tells the screens it holds, never through the shared bus.
       if (event.type !== 'voicemail.created') {
-        bus.publishHere(tenantId, userId, event)
+        const told = event.type === 'voicemail.deleted' ? event : { ...event, payload: { voicemail: named(await namesOf(tenantId, [event.payload.voicemail.from]), event.payload.voicemail) } }
+        bus.publishHere(tenantId, userId, told)
         return
       }
       // A new message (step 11b): its screens told its transcription is on its way, the subscribers told of it (once,
@@ -760,7 +779,8 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       // mailboxes.
       const v = event.payload.voicemail
       const transcript = transcripts.initial(v)
-      bus.publishHere(tenantId, userId, transcript ? { ...event, payload: { voicemail: { ...v, transcript } } } : event)
+      const shown = named(await namesOf(tenantId, [v.from]), v)
+      bus.publishHere(tenantId, userId, { ...event, payload: { voicemail: transcript ? { ...shown, transcript } : shown } })
       void publish(tenantId, {
         id: eventId(tenantId, 'voicemail.created', v.id, userId),
         type: 'voicemail.created',
@@ -1556,7 +1576,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
   type Shown = Omit<Extract<PushMessage, { type: 'call' }>, 'type' | 'until'>
   const woken = new Map<string, { shown: Shown; sent: boolean; over: boolean; chain: Promise<void> }>()
   const wokenKey = (tenantId: string, userId: string, callId: string) => `${tenantId}\u0000${userId}\u0000${callId}`
-  const nameOf = async (tenantId: string, extension: string) => (await within(store.getMappingByExtension(tenantId, extension), historyWriteMs, 'name').catch(() => null))?.displayName?.slice(0, 64)
+  const nameOf = async (tenantId: string, number: string) => (await namesOf(tenantId, [number])).get(number)?.slice(0, 64)
   const wake = (tenantId: string, userId: string, { call, waitSec, group }: Extract<TelephonyEvent, { type: 'call.wake' }>['payload']) => {
     if (!push) return
     const k = wokenKey(tenantId, userId, call.id)
@@ -2095,7 +2115,10 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       v1.get<{ Querystring: Record<string, string | undefined> }>('/calls/history', async req => {
         const user = await whoIs(req)
         const page = await store.listHistory(user.tenantId, user.id, parseHistoryQuery(req.query))
-        return { items: page.items.map(publicEntry), ...(page.next ? { next: page.next } : {}) }
+        // A short number only the operator knows is not one of our extensions.
+        const nameable = (e: HistoryEntry) => !e.operatorOnly || e164Of(e.remoteNumber).startsWith('+')
+        const names = await namesOf(user.tenantId, page.items.filter(nameable).map(e => e.remoteNumber))
+        return { items: page.items.map(e => publicEntry(e, nameable(e) ? names.get(e.remoteNumber) : undefined)), ...(page.next ? { next: page.next } : {}) }
       })
 
       const administrator = async (req: FastifyRequest) => {
@@ -3023,7 +3046,9 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       v1.get('/voicemails', async req => {
         const { vm, tenantId, owner } = await mailboxOf(req)
         if (!owner) return { items: [] }
-        const items = await vm.listMessages(owner).catch(unreachable)
+        const messages = await vm.listMessages(owner).catch(unreachable)
+        const names = await namesOf(tenantId, messages.map(v => v.from))
+        const items = messages.map(v => named(names, v))
         if (!items.length) return { items }
         // Each one's transcription (step 11b): this holder's only, as the store keeps it; one the table has no row of
         // is on its way (the reconciliation catches it up) or too old for it (`untracked`).
@@ -3778,8 +3803,9 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       // old room; the person's own call and the old room end only when no one else is left in it (a person who could not be
       // called again, or who was added meanwhile, is never left alone): otherwise it says who stays. Replayable.
       v1.post<{ Params: { id: string } }>('/conferences/:id/visio/leave', async (req, reply) => {
+        const asker = await whoIs(req)
         const old = await store.getConference(req.params.id)
-        if (!old) return reply.code(204).send()
+        if (!old || old.tenantId !== asker.tenantId) return reply.code(204).send()
         const { user, bridge, record } = await owned(req, req.params.id)
         const visio = await store.getVisio(record.meetingId)
         if (!visio) return reply.code(404).send({ statusCode: 404, code: 'VISIO_NONE', error: 'Not Found', message: 'This conference is not going to video' })
@@ -3887,13 +3913,20 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       v1.get<{ Querystring: { ticket?: string } }>('/ws', { websocket: true }, async (socket, req) => {
         const ticketed = req.query.ticket ? await tickets.consume(req.query.ticket) : null
         const identity = ticketed ?? (await auth.authenticate(req).catch(() => null))
-        if (!identity) return socket.close(1008, 'Unauthenticated')
+        const { session } = identity ?? {}
+        const ended = async () => !!session && (session.expiresAt.getTime() <= Date.now() || (await store.isSessionRevoked(session.id)))
+        if (!identity || (await ended())) return socket.close(1008, 'Unauthenticated')
         const user = await resolve(identity)
+        if (socket.readyState !== socket.OPEN) return
         const send = (event: TelephonyEvent) => socket.send(JSON.stringify(event))
         const unsubscribe = bus.subscribe(user.tenantId, user.id, send)
         const unsubscribeTenant = bus.subscribeTenant(user.tenantId, send)
+        // A database that does not answer proves nothing: the stream stays, the next check decides.
+        const check = () => void ended().then(over => over && socket.close(1008, 'Session ended'), () => undefined)
+        const sessionTimer = session && setInterval(check, options.sessionCheckMs ?? 30_000)
         metrics?.socketOpened()
         socket.on('close', () => {
+          clearInterval(sessionTimer)
           metrics?.socketClosed()
           unsubscribe()
           unsubscribeTenant()

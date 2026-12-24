@@ -76,6 +76,8 @@ export interface HistoryItem {
   id: string
   direction: 'inbound' | 'outbound'
   remoteNumber: string
+  /** The colleague who has that number now (their extension or their work number). */
+  remoteName?: string
   startedAt: string
   endedAt?: string
   durationSec: number

@@ -107,6 +107,22 @@ describe('settingsFromEnv', () => {
     expect(s.policy).toEqual({ connectSrc: [], platformOrigins })
     for (const bad of ['https:', '*.a.example.org', 'http://a.example.org', "'self'"]) expect(() => settingsFromEnv({ ...base, PLATFORM_ORIGINS: bad }), bad).toThrow(/platformOrigins/)
   })
+  it('gives the origins of the Workplace app to the app only, https only', () => {
+    const s = settingsFromEnv({ ...base, WORKPLACE_APP_ORIGINS: 'https://*-phone.example.org' })
+    expect(s.config).toMatchObject({ workplaceApps: ['https://*-phone.example.org'] })
+    expect(s.policy).toEqual({ connectSrc: [] })
+    for (const bad of ['https:', '*-phone.example.org', 'http://*-phone.example.org', 'https://*-phone.example.org/x', 'https://*-phone.example.org:443']) expect(() => settingsFromEnv({ ...base, WORKPLACE_APP_ORIGINS: bad }), bad).toThrow(/WORKPLACE_APP_ORIGINS/)
+  })
+  it('refuses a * in the domain of the Workplace app, which would take in domains of anyone', () => {
+    for (const bad of ['https://*', 'https://*.com', 'https://*.*', 'https://a-phone.*.org', 'https://*-phone.org:8443']) expect(() => settingsFromEnv({ ...base, WORKPLACE_APP_ORIGINS: bad }), bad).toThrow(/in its domain/)
+    for (const good of ['https://phone.example.org', 'https://phone.*.example.org', 'https://*-phone.example.org:8443']) expect(settingsFromEnv({ ...base, WORKPLACE_APP_ORIGINS: good }).config.workplaceApps, good).toEqual([good])
+  })
+  it('says when any page that frames the app can give it orders', () => {
+    const FRAME_ANCESTORS = 'https://*.example.org'
+    expect(settingsFromEnv(base).anyFrameCommands).toBe(false)
+    expect(settingsFromEnv({ ...base, FRAME_ANCESTORS }).anyFrameCommands).toBe(true)
+    expect(settingsFromEnv({ ...base, FRAME_ANCESTORS, WORKPLACE_APP_ORIGINS: 'https://*-phone.example.org' }).anyFrameCommands).toBe(false)
+  })
   it('names the missing value, and refuses a bad HSTS age', () => {
     expect(() => settingsFromEnv({})).toThrow(/GATEWAY_URL is required/)
     expect(() => settingsFromEnv({ GATEWAY_URL: 'x' })).toThrow(/OIDC_AUTHORITY is required/)

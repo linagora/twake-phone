@@ -129,3 +129,38 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Khaled Ferjani, 2026-12-24. The same checks, `active`, the error in the log and the trunk left out alone were asked for by Quentin Valmori.
 - Why: the administrators configure their trunk in the admin panel, and the free numbers for the members come from it. Neither has to wait for the SIP server.
 - Scope: `apps/gateway` (`app.ts`). A provider that cannot have trunks still answers 501. Known limits: what only the provider checks is checked when it starts, not in the form, and the app shows the state of a trunk left out as unknown; a number is unique within an organisation only: two organisations can save the same one, with or without a provider; a trunk saved through a Gateway that does not have the provider yet reaches it at its next start; a direct number cannot lead to a ring group yet, since groups belong to the provider; the platform's service gets an empty list, not a 404, for an organisation that does not exist.
+
+## 2026-12-24, [Architecture] An event stream lasts as long as its SSO session
+
+- Decision: with `AUTH_MODE=oidc`, a WebSocket ticket keeps the SSO session it was asked in. `/ws` refuses a session that ended, and checks an open stream every 30 s: it closes with 1008 once the session is ended at the SSO or the token it was opened with expires. The app then asks for a new ticket. A database that does not answer closes nothing, the next check decides. This replaces the limit on open streams and tickets in "The tokens of the Twake SSO are checked by the shared library".
+- Decided by: default choice made while implementing, not yet confirmed by Khaled Ferjani.
+- Why: a sign-out ends access to the API at once, and the calls and presences of the event stream follow the same rule. A check on each replica needs no message between them.
+- Scope: `apps/gateway` (`app.ts`, `auth.ts`, `store/`, migration 030). An open stream may last 30 s after the sign-out. The SIP secret of the extension still does not change.
+
+## 2026-12-24, [Architecture] The store names the organisation in each transaction
+
+- Decision: a method of `PgStore` that works for one organisation runs in a transaction that starts with `set_config('app.org_id', <tenant>, true)`. The column stays `tenant_id`. This differs from ADR 067 of twake-adr, which opens one transaction for each request: here it is one for each call to the store. The methods that work across organisations (periodic jobs, the webhook queue, lookups by a key unique in the deployment) are listed in `store.spec.ts`, whose test fails when the list and the store differ.
+- Decided by: default choice made while implementing, not yet confirmed by Khaled Ferjani.
+- Why: ADR 067 asks for row level security, and its policies read this setting. A transaction open for a whole request would hold a database connection while the Gateway waits for the SIP server.
+- Scope: `apps/gateway` (`store/pg.ts`). The schema does not change. A read of one statement makes three round trips to the database instead of one, and holds its connection for the three: accepted because the database is next to the Gateway, not yet confirmed. Measured on four common reads (median): 0.1 to 0.4 ms before and after with the database on the same machine; with 1 ms added each way, about 3 ms before and 7 ms after, and with 50 callers at once 1900 to 3900 reads per second before, 1000 to 1400 after.
+
+## 2026-12-24, [Product] A number of a colleague goes with their name
+
+- Decision: the history, the messages of the mailbox and the push notifications name the member who has the number, by their extension or their work number, from what the `b2b.member.*` events said. A number that two members have names nobody. In the mailbox, that name replaces the one the call gave, which the caller chooses.
+- Decided by: default choice made while implementing, 2026-12-24. Not yet confirmed by Khaled Ferjani.
+- Why: the Gateway already has these names, so it asks no other app for them (ADR 067 of twake-adr).
+- Scope: `apps/gateway` (`member-names.ts`, `app.ts`), `packages/telephony-client` (`HistoryItem.remoteName`), `apps/web` (Récents). Known limits: the name is that of whoever has the number now, so an old call from an extension given to someone else since shows the new holder; a caller from outside can forge the number they show, so a name always comes with its number; national numbers are read as French ones (`e164.ts`); a change of name or number shows within 10 seconds; a push for a caller from outside the organisation shows the number alone; the notices in Chat keep the name the call gave.
+
+## 2026-12-24, [Architecture] The store can use two database roles
+
+- Decision: `SYSTEM_DATABASE_URL` gives the store a second address of the same database, with the role that owns the tables. It applies the migrations and runs the methods that work across organisations, listed in `SYSTEM_METHODS` (`store/pg.ts`). `DATABASE_URL` then takes a role that owns no table, for everything done for one organisation. The Gateway gives that role its rights on each start, after the migrations, on the tables listed in `TENANT_TABLES`. Without `SYSTEM_DATABASE_URL`, one role does it all, as before.
+- Decided by: default choice made while implementing, not yet confirmed by Khaled Ferjani.
+- Why: the owner role must see every row, for the migrations and the periodic jobs, so row level security can only apply to another role. A role with `BYPASSRLS` is not needed. The tables are named one by one because the SIP server's tables, in the same schema when it shares the database, have a `tenant_id` too.
+- Scope: `apps/gateway` (`main.ts`, `store/pg.ts`). With two roles, a Gateway opens up to 10 connections for each, plus the one of its lease. A migration that adds a table with a `tenant_id` adds it to `TENANT_TABLES`: a test fails otherwise. The role of `DATABASE_URL` needs the use of the schema, or the Gateway does not start. It gets no right on the SIP server's tables: with two roles, `OPENSIPS_DB_URL` must be set, and a provider already saved with `env:DATABASE_URL` must be given another reference.
+
+## 2026-12-24, [Architecture] The Gateway checks its database roles when it starts
+
+- Decision: with `SYSTEM_DATABASE_URL`, the Gateway does not start when the role of `DATABASE_URL` is a superuser, has `BYPASSRLS`, owns a table of `TENANT_TABLES`, or is a member of a role that does, directly or through another one. Nor when a saved provider reaches the SIP server's tables with `env:DATABASE_URL`. With one role or two, `OPENSIPS_DB_URL` is required with `OPENSIPS_WS_URL`: it no longer defaults to `DATABASE_URL`.
+- Decided by: Quentin Valmori, 2026-12-24, for the check of the role and for the start refused without `OPENSIPS_DB_URL` with two roles. The members of a role, the saved providers, and `OPENSIPS_DB_URL` required with one role too: default choice made while implementing, not yet confirmed by Khaled Ferjani.
+- Why: row level security does not hold such a role, and nothing else says so. The role of `DATABASE_URL` has no right on the SIP server's tables: the old default would fail when the Gateway writes there, not when it starts.
+- Scope: `apps/gateway` (`main.ts`, `providers.ts`, `store/pg.ts`), `docker/pilot`. An install with `OPENSIPS_WS_URL` alone sets `OPENSIPS_DB_URL` before its update. With one role, a provider saved with `env:DATABASE_URL` still works. The role is read at the start only: a right given later is seen at the next start.

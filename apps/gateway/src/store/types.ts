@@ -1147,12 +1147,19 @@ export interface Store {
   close(): Promise<void>
 }
 
+/** Who a WebSocket ticket stands for, with the SSO session it was asked in (AUTH_MODE=oidc). */
+export interface TicketIdentity {
+  tenantId: string
+  userId: string
+  session?: { id: string; expiresAt: Date }
+}
+
 /** What the Gateway replicas of one deployment share through the store (HA): tickets, periodic jobs, rate limits. */
 export interface ReplicaStore extends Store {
   /** Keeps the identity a WebSocket ticket stands for, `ttlMs` from now: any Gateway of the deployment takes it. */
-  putTicket(ticket: string, identity: { tenantId: string; userId: string }, ttlMs: number): Promise<void>
+  putTicket(ticket: string, identity: TicketIdentity, ttlMs: number): Promise<void>
   /** The identity of the ticket, once, whichever Gateway asks: the ticket is burnt either way; null if unknown, used or late. */
-  takeTicket(ticket: string): Promise<{ tenantId: string; userId: string } | null>
+  takeTicket(ticket: string): Promise<TicketIdentity | null>
   /** The SSO ended this session: every Gateway refuses its tokens, until `expiresAt` (none of them lives longer). */
   revokeSession(sessionId: string, expiresAt: Date): Promise<void>
   isSessionRevoked(sessionId: string): Promise<boolean>

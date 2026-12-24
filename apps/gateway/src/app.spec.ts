@@ -210,6 +210,29 @@ describe('history, tenants and tickets', () => {
     expect(other.json().items.map((e: { id: string }) => e.id)).toEqual(['other-tenant'])
   })
 
+  it('names the colleagues of the history, never someone of another tenant, and still answers without the names', async () => {
+    const { app, store, as, entry } = await setup()
+    await store.upsertMapping({ tenantId: 'A', userId: 'jean', extension: '102', displayName: 'Jean Dupont' })
+    await store.upsertMapping({ tenantId: 'B', userId: 'carol', extension: '103', displayName: 'Carol Petit' })
+    await store.putOperatorState('A', 'member:bob', { displayName: 'Bob Durand', workPhone: '+33199000101' })
+    await store.addHistory(entry({ callId: 'extension' }))
+    await store.addHistory(entry({ callId: 'work', remoteNumber: '+33199000101' }))
+    await store.addHistory(entry({ callId: 'elsewhere', remoteNumber: '103' }))
+    await store.addHistory(entry({ callId: 'operator-short', operator: 'ovh', operatorOnly: true }))
+    await store.addHistory(entry({ callId: 'operator-work', operator: 'ovh', operatorOnly: true, remoteNumber: '+33199000101' }))
+    const named = async () => {
+      const res = await app.inject({ url: '/api/v1/calls/history', headers: as('alice') })
+      expect(res.statusCode).toBe(200)
+      return Object.fromEntries(res.json().items.map((e: { id: string; remoteName?: string }) => [e.id, e.remoteName]))
+    }
+    const listMappings = store.listMappings.bind(store)
+    store.listMappings = async () => Promise.reject(new Error('down'))
+    expect(Object.values(await named())).toEqual(Array(5).fill(undefined))
+    store.listMappings = listMappings
+    expect(await named()).toEqual({ extension: 'Jean Dupont', work: 'Bob Durand', elsewhere: undefined, 'operator-short': undefined, 'operator-work': 'Bob Durand' })
+    await app.close()
+  })
+
   it('cannot be pointed at someone else through the query string', async () => {
     const { app, store, as, entry } = await setup()
     await store.addHistory(entry({ callId: 'bobs', userId: 'bob' }))
