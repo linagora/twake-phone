@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { I18n as TwakeI18n } from 'twake-i18n'
 import { detectLang, readStoredLang, storeLang, translate, type Key, type Lang } from './index.js'
 
 interface I18n {
@@ -21,7 +22,14 @@ export const I18nProvider = ({ children }: { children: ReactNode }) => {
   }, [lang])
   const t = useCallback((key: Key, params?: Record<string, string | number>) => translate(lang, key, params), [lang])
   const value = useMemo(() => ({ lang, setLang, t }), [lang, setLang, t])
-  return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>
+  return (
+    <I18nContext.Provider value={value}>
+      {/* The platform's bar brings its own strings, and reads the language here. */}
+      <TwakeI18n lang={lang} dictRequire={() => ({})} polyglot={null} context={null}>
+        {children}
+      </TwakeI18n>
+    </I18nContext.Provider>
+  )
 }
 
 export const useT = (): I18n => {

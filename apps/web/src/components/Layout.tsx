@@ -1,10 +1,9 @@
-import { Eye, Gear, History, Logout, Shield, Sound, Telephone } from '@linagora/twake-icons'
-import { AppBar, Button, Chip, Container, IconButton, Link, SvgIcon, Content, Layout as TwakeLayout, Main, Nav, NavIcon, NavItem, NavText, Sidebar, Stack, Toolbar, Tooltip, Typography, type ChipProps } from '@linagora/twake-mui'
+import { Eye, Gear, History, Shield, Sound, Telephone } from '@linagora/twake-icons'
+import { Container, Content, Layout as TwakeLayout, Main, Nav, NavIcon, NavItem, NavText, Sidebar, Stack } from '@linagora/twake-mui'
 import { useEffect, useMemo, useRef } from 'react'
-import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
+import { Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { adminSectionOf } from '../admin/sections.js'
 import { useAuth } from '../auth/AuthProvider.js'
-import { displayNameFor } from '../auth/oidc.js'
 import { useGateway } from '../gateway.js'
 import type { Key } from '../i18n/index.js'
 import { useT } from '../i18n/useT.js'
@@ -14,6 +13,7 @@ import { useVoicemailTab } from '../voicemailTab.js'
 import { NavRouteLink } from '../ds/NavRouteLink/NavRouteLink.js'
 import { SkipLink } from '../ds/SkipLink/SkipLink.js'
 import { CallPanel } from './CallPanel.js'
+import { TopBar } from './TopBar.js'
 
 const LINKS: [string, Key, typeof Telephone][] = [
   ['/', 'nav.dialer', Telephone],
@@ -24,17 +24,13 @@ const LINKS: [string, Key, typeof Telephone][] = [
   ['/admin', 'nav.admin', Shield]
 ]
 
-/** The softphone's registration, coloured by what it means for calls. */
-const PHONE_STATE_COLOR: Record<string, ChipProps['color']> = { registered: 'success', failed: 'error', unregistered: 'error' }
-
 export const Layout = () => {
   const { t } = useT()
-  const { state, signOut } = useAuth()
+  const { signOut } = useAuth()
   const { me, client, onConnected, onEvent } = useGateway()
   const phone = usePhone()
   const push = useMemo(() => browserPush(), [])
   const navigate = useNavigate()
-  const name = displayNameFor(me, state.status === 'signed-in' ? state.user : null)
   // The mailbox (step 11a) shows only where the platform has one for this person (capability `voicemail`), with the
   // number of messages not listened to, said in the link's name.
   const voicemail = useVoicemailTab(client, me?.extension, onConnected, onEvent)
@@ -90,44 +86,7 @@ export const Layout = () => {
   return (
     <Stack className="u-h-100">
       <SkipLink href="#main">{t('app.skip')}</SkipLink>
-      <AppBar position="static" color="inherit" elevation={0}>
-        <Toolbar className="u-flex-wrap" variant="dense">
-          <Link component={NavLink} to="/" variant="h6" color="textPrimary" underline="none" className="u-flex-grow-1">
-            {t('app.name')}
-          </Link>
-          <Stack direction="row" spacing={1.5} useFlexGap className="u-flex-items-center u-flex-wrap">
-            <Typography variant="body2" color="textSecondary" data-testid="who">
-              <strong>{name}</strong>
-              {me ? <span> · {me.extension ? t('auth.extension', { extension: me.extension }) : t('auth.noExtension')}</span> : null}
-            </Typography>
-            {phone.state !== 'off' ? (
-              <Chip
-                size="small"
-                variant="outlined"
-                color={PHONE_STATE_COLOR[phone.state]}
-                role="status"
-                data-testid="phone-state"
-                title={phone.detail ?? undefined}
-                label={t(`phone.${phone.state}`)}
-              />
-            ) : null}
-            {phone.soundBlocked ? (
-              // The browser wants a gesture before any sound (ringtone, voice): this click is one.
-              <Stack role="status" direction="row" spacing={1} className="u-flex-items-center">
-                <Typography variant="body2">{t('phone.soundBlocked')} </Typography>
-                <Button size="small" onClick={() => void phone.unblockAudio()}>
-                  {t('phone.enableSound')}
-                </Button>
-              </Stack>
-            ) : null}
-            <Tooltip title={t('auth.signout')}>
-              <IconButton onClick={() => void signOutHere()} aria-label={t('auth.signout')}>
-                <SvgIcon component={Logout} inheritViewBox />
-              </IconButton>
-            </Tooltip>
-          </Stack>
-        </Toolbar>
-      </AppBar>
+      <TopBar onSignOut={() => void signOutHere()} />
       <CallPanel />
       <TwakeLayout withTopBar={false} className="u-flex-grow-1">
         <Sidebar aria-label={t('nav.label')}>

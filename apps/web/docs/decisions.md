@@ -38,3 +38,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: rezk2ll (platform team), request that the app sign in as the other Twake apps do, 2026-12-24
 - Why: a person signed in to Twake is signed in to every app of it. No refresh token, hence no consent page for `offline_access`, and no token in the browser's storage.
 - Scope: `apps/web`, `packages/telephony-client`
+
+## 2026-12-24, [UI] The app has the top bar of the Twake apps
+
+- Decision: the header is `@linagora/twake-bar`, with the extension and the state of the phone beside the account; signing out is in the account menu. Framed, the app shows no bar: the page around it has one. The bar has no home button and no menu of apps, which need the person's Twake platform. The icon and the text logo in `public/` are provisional.
+- Decided by: rezk2ll (platform team), request that the app look like the other Twake apps, 2026-12-24
+- Why: a person moves between the Twake apps, and finds their account at the same place in each.
+- Scope: `apps/web`

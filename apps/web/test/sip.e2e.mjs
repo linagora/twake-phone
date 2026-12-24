@@ -713,7 +713,8 @@ const ringerPlaying = async (page, playing) => {
 const ringerSink = page => page.evaluate(() => document.querySelector('[data-testid=ringer]')?.sinkId ?? '')
 /** Signs out from this page (unregisters its softphone first) and closes its context. */
 const signOut = async who => {
-  await who.page.getByRole('button', { name: 'Se déconnecter' }).click()
+  await who.page.getByRole('button', { name: 'Compte' }).click()
+  await who.page.getByRole('menuitem', { name: 'Se déconnecter' }).click()
   await who.page.waitForURL(`${oidc.issuer}/session/end**`)
   await who.page.getByRole('button', { name: /yes, sign me out/i }).click()
   await who.page.locator('input[name=login]').waitFor()
