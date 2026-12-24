@@ -150,6 +150,18 @@ describe('projectTrunks', () => {
     expect(() => new TrunkTables({ pool: { query: async () => ({}) }, socket: 'udp:0.0.0.0' })).toThrow(/udp:IPv4:PORT/)
   })
 
+  it('names the trunk at fault in its refusals, for the Gateway to hand the others over without it', () => {
+    const backup = { ...OPERATOR, id: 'backup' }
+    const site = { id: 'paris', name: 'Paris', address: '1 rue de Rivoli', trunkId: 'backup', number: '0199000101', members: [] }
+    const refusals: [string, () => unknown][] = [
+      ['a trunk', () => projectTrunks([OPERATOR, { ...backup, domain: 'a b' }], [], DEFAULT_TRUNK_SOCKET)],
+      ['its fallback', () => projectTrunks([OPERATOR, { ...backup, fallbackTarget: '112' }], [], DEFAULT_TRUNK_SOCKET)],
+      ['a direct number', () => projectTrunks([OPERATOR, backup], [{ ...DIDS[1]!, trunkId: 'backup', target: 'a b' }], DEFAULT_TRUNK_SOCKET)],
+      ['a site', () => projectSites([site], [OPERATOR, backup])]
+    ]
+    for (const [what, refused] of refusals) expect(refused, what).toThrow(expect.objectContaining({ statusCode: 400, trunkId: 'backup' }))
+  })
+
   it('keeps the trunk side of rtpengine to the codecs chosen and DTMF events', () => {
     expect(codecFlags(['G722'])).toBe('codec-strip-all codec-except-G722 codec-except-telephone-event')
   })

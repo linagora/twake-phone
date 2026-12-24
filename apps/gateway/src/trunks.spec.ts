@@ -275,7 +275,7 @@ describe('trunkFromEnv', () => {
 const PLATFORM_TOKEN = 'the-token-of-the-platform-service-of-the-tests'
 
 describe('trunk routes', () => {
-  const setup = async (opts: { withTrunks?: boolean; key?: Buffer | null; store?: MemoryStore; refuse?: boolean; holds?: (extension: string, userId: string) => boolean; status?: () => Promise<unknown>; statusCacheMs?: number; logged?: unknown[][]; trunkAddresses?: BuildOptions['trunkAddresses'] } = {}) => {
+  const setup = async (opts: { withTrunks?: boolean; noProvider?: boolean; key?: Buffer | null; store?: MemoryStore; refuse?: (trunks: Trunk[]) => Error | undefined; holds?: (extension: string, userId: string) => boolean; status?: () => Promise<unknown>; statusCacheMs?: number; logged?: unknown[][]; trunkAddresses?: BuildOptions['trunkAddresses'] } = {}) => {
     process.env.AUTH_MODE = 'dev'
     const store = opts.store ?? new MemoryStore()
     // Who holds the extensions the direct numbers ring (tenant A), and its ring group 200.
@@ -296,7 +296,8 @@ describe('trunk routes', () => {
       ...(opts.withTrunks !== false
         ? {
             setTrunks: async (trunks: (Trunk & { password?: string })[], dids: DidRange[], sites: EmergencySite[] = []) => {
-              if (opts.refuse) throw Object.assign(new Error('refused by the SIP server'), { statusCode: 400 })
+              const refusal = opts.refuse?.(trunks)
+              if (refusal) throw refusal
               handed.push({ trunks, dids })
               handedSites.push(structuredClone(sites))
               const fail = control.fail
@@ -307,7 +308,7 @@ describe('trunk routes', () => {
         : {})
     }
     const factory: ProviderFactory<unknown> = { type: 'recording', create: () => provider as unknown as TelephonyProvider }
-    const registry = new ProviderRegistry([{ tenantId: 'A', type: 'recording', config: {} }, { tenantId: 'B', type: 'recording', config: {} }], [factory])
+    const registry = new ProviderRegistry(opts.noProvider ? [] : ['A', 'B'].map(tenantId => ({ tenantId, type: 'recording', config: {} })), [factory])
     const key = opts.key === null ? undefined : (opts.key ?? randomBytes(32))
     const app = await buildApp(registry, {
       store,
@@ -321,7 +322,7 @@ describe('trunk routes', () => {
     })
     const logged = opts.logged
     if (logged) {
-      for (const level of ['warn', 'info'] as const) {
+      for (const level of ['error', 'warn', 'info'] as const) {
         const write = app.log[level].bind(app.log)
         app.log[level] = (...args: Parameters<typeof write>) => {
           logged.push([level, ...args])
@@ -366,9 +367,89 @@ describe('trunk routes', () => {
     expect((await store.listTrunks('B')).map(t => t.id)).toEqual(['operator'])
     expect(await store.listTrunks('A')).toEqual([])
     expect((await app.inject({ url: '/api/v1/admin/trunks', headers: platform() })).json()).toMatchObject({ code: 'ORGANIZATION_REQUIRED' })
-    expect((await app.inject({ url: '/api/v1/admin/trunks', headers: platform('nobody') })).statusCode).toBe(404)
     expect((await app.inject({ url: '/api/v1/admin/trunks', headers: platform('B', `${PLATFORM_TOKEN}x`) })).statusCode).toBe(401)
     expect((await app.inject({ url: '/api/v1/admin/sites', headers: platform('B') })).statusCode).toBe(401)
+  })
+
+  it('keeps the trunks and numbers of an organisation without a provider, and hands them to the one it gets', async () => {
+    const store = new MemoryStore()
+    const key = randomBytes(32)
+    const { app, admin } = await setup({ store, key, noProvider: true })
+    const call = (method: 'GET' | 'PUT' | 'DELETE', url: string, payload?: object) => app.inject({ method, url: `/api/v1/admin/${url}`, headers: admin, ...(payload ? { payload } : {}) })
+    expect((await call('GET', 'trunks')).json()).toEqual({ items: [] })
+    expect((await call('PUT', 'trunks/operator', { ...trunk, numbers: [{ first: '+33199000101', last: '+33199000102' }] })).statusCode).toBe(201)
+    expect((await call('PUT', 'trunks/spare', { ...trunk, defaultNumber: '+33199000200' })).statusCode).toBe(201)
+    expect((await call('DELETE', 'trunks/spare')).statusCode).toBe(204)
+    expect((await call('PUT', 'dids/alice', { trunkId: 'operator', first: '+33199000101', target: '101' })).statusCode).toBe(201)
+    expect((await call('PUT', 'dids/nobody', { trunkId: 'operator', first: '+33199000102', target: '999' })).json()).toMatchObject({ code: 'DID_TARGET' })
+    expect((await call('GET', 'trunks')).json().items).toMatchObject([{ id: 'operator', hasPassword: true }])
+    expect((await call('GET', 'trunks/status')).json()).toEqual({ available: false, active: false, items: [] })
+    expect((await call('GET', 'numbers/free')).json()).toEqual({ items: [{ number: '+33199000102', trunkId: 'operator' }], total: 1 })
+
+    // Two Gateways started on the same store: each hands the whole set over, once, and the store does not change. That
+    // the second one writes nothing is the provider's own (« nothing when they hold already », provider-opensips).
+    for (const { handed } of await Promise.all([setup({ store, key }), setup({ store, key })]))
+      await vi.waitFor(() => expect(handed.filter(set => set.trunks.length)).toMatchObject([{ trunks: [{ id: 'operator', password: 'not-a-real-one' }], dids: [{ id: 'alice' }] }]))
+    expect(await store.listTrunks('A')).toHaveLength(1)
+    expect(await store.listDids('A')).toHaveLength(1)
+  })
+
+  it('checks a trunk without a provider as it does with one', async () => {
+    // The documentation addresses are refused too: only the internal one is given to the check.
+    const { app, as, admin, store } = await setup({ noProvider: true, trunkAddresses: async t => (t.proxies?.includes('10.0.0.1') ? checkPublicAddresses(t, parseNetworks('')) : undefined) })
+    const put = async (id: string, change: Record<string, unknown>, headers: Record<string, string> = admin) => (await app.inject({ method: 'PUT', url: `/api/v1/admin/trunks/${id}`, headers, payload: { ...trunk, domain: '203.0.113.20', proxies: ['203.0.113.20'], ...change } })).json()
+    expect(await put('operator', { proxies: ['10.0.0.1'] })).toMatchObject({ code: 'TRUNK_ADDRESS' })
+    expect(await put('operator', { numbers: [{ first: '+33199000101' }] })).toMatchObject({ id: 'operator' })
+    expect(await put('operator', { proxies: ['203.0.113.21'], password: undefined })).toMatchObject({ code: 'TRUNK_INVALID' })
+    expect(await put('spare', { numbers: [{ first: '+33199000101' }] })).toMatchObject({ code: 'NUMBERS_OVERLAP' })
+    expect((await app.inject({ url: '/api/v1/admin/trunks', headers: as('root', 'twakephone-admin', 'B') })).json()).toEqual({ items: [] })
+    expect(await store.listTrunks('A')).toHaveLength(1)
+  })
+
+  it('says that the trunks are not active, and logs an error, while the provider does not take them', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const logged: unknown[][] = []
+      const { app, admin } = await setup({ refuse: () => new Error('the database is late'), logged })
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(logged.filter(([level]) => level === 'error')).toEqual([])
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(logged.filter(([level]) => level === 'error').map(([, fields]) => (fields as { tenantId: string }).tenantId)).toEqual(['A', 'B'])
+      expect((await app.inject({ url: '/api/v1/admin/trunks/status', headers: admin })).json()).toEqual({ available: false, active: false, items: [] })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('hands the other trunks over without those the provider refuses, and lets each of them be corrected', async () => {
+    const store = new MemoryStore()
+    const key = randomBytes(32)
+    const saved = await setup({ store, key, noProvider: true })
+    const write = (app: typeof saved.app, id: string, change: object) => app.inject({ method: 'PUT', url: `/api/v1/admin/trunks/${id}`, headers: saved.admin, payload: { ...trunk, ...change } })
+    const [good, bad, worse] = ['+33199000100', '+33199000200', '+33199000300'].map(defaultNumber => ({ defaultNumber }))
+    for (const [id, change] of [['good', good], ['bad', { ...bad, name: 'refused' }], ['worse', { ...worse, name: 'refused' }]] as const) expect((await write(saved.app, id, change!)).statusCode).toBe(201)
+    for (const [id, trunkId, first] of [['alice', 'good', '+33199000101'], ['jean', 'bad', '+33199000201']]) expect((await saved.app.inject({ method: 'PUT', url: `/api/v1/admin/dids/${id}`, headers: saved.admin, payload: { trunkId, first, target: '101' } })).statusCode).toBe(201)
+
+    const logged: unknown[][] = []
+    const refuse = (trunks: Trunk[]) => {
+      const t = trunks.find(x => x.name === 'refused')
+      return t && Object.assign(new Error(`Trunk ${t.id}: refused`), { statusCode: 400, trunkId: t.id })
+    }
+    const { app, admin, handed } = await setup({ store, key, refuse, logged })
+    await vi.waitFor(() => expect(handed.filter(set => set.trunks.length)).toMatchObject([{ trunks: [{ id: 'good' }], dids: [{ id: 'alice' }] }]))
+    expect((await app.inject({ url: '/api/v1/admin/trunks/status', headers: admin })).json().active).toBe(true)
+    expect(logged.filter(([level]) => level === 'error').map(([, fields]) => (fields as { trunkId: string }).trunkId)).toEqual(['bad', 'worse'])
+
+    // The other one still refused keeps neither a change nor a correction from being made; a trunk refused as it is
+    // being saved is not left out in silence.
+    expect((await write(app, 'good', { ...good, name: 'Renamed' })).statusCode).toBe(200)
+    expect(handed.at(-1)!.trunks.map(t => t.id)).toEqual(['good'])
+    expect((await write(app, 'bad', { ...bad, name: 'refused', domain: 'other.example' })).statusCode).toBe(400)
+    expect((await write(app, 'good', { ...good, name: 'refused' })).statusCode).toBe(400)
+    expect((await write(app, 'bad', { ...bad, name: 'Corrected' })).statusCode).toBe(200)
+    expect(handed.at(-1)).toMatchObject({ trunks: [{ id: 'good', name: 'Renamed' }, { id: 'bad' }], dids: [{ id: 'alice' }, { id: 'jean' }] })
+    expect((await app.inject({ method: 'DELETE', url: '/api/v1/admin/trunks/worse', headers: admin })).statusCode).toBe(204)
+    expect(logged.filter(([level]) => level === 'error')).toHaveLength(2)
   })
 
   it('lists the numbers of the trunks that lead nowhere, and keeps the blocks a change does not say', async () => {
@@ -565,18 +646,18 @@ describe('trunk routes', () => {
     let answer: () => Promise<unknown> = async () => said
     const { app, admin, as } = await setup({ status: () => answer(), statusCacheMs: 0 })
     expect((await app.inject({ url: '/api/v1/admin/trunks/status', headers: as('bob') })).statusCode).toBe(403)
-    expect((await app.inject({ url: '/api/v1/admin/trunks/status', headers: admin })).json()).toEqual({ available: true, items: said })
+    expect((await app.inject({ url: '/api/v1/admin/trunks/status', headers: admin })).json()).toEqual({ available: true, active: true, items: said })
     // No control channel: unknown; no answer: unknown too, never an error page for a status.
     answer = async () => undefined
-    expect((await app.inject({ url: '/api/v1/admin/trunks/status', headers: admin })).json()).toEqual({ available: false, items: [] })
+    expect((await app.inject({ url: '/api/v1/admin/trunks/status', headers: admin })).json()).toEqual({ available: false, active: true, items: [] })
     answer = async () => {
       throw new Error('MI timeout')
     }
     const failed = await app.inject({ url: '/api/v1/admin/trunks/status', headers: admin })
     expect(failed.statusCode).toBe(200)
-    expect(failed.json()).toEqual({ available: false, items: [] })
+    expect(failed.json()).toEqual({ available: false, active: true, items: [] })
     // A provider that cannot say at all, and one without trunks.
-    expect((await (await setup()).app.inject({ url: '/api/v1/admin/trunks/status', headers: admin })).json()).toEqual({ available: false, items: [] })
+    expect((await (await setup()).app.inject({ url: '/api/v1/admin/trunks/status', headers: admin })).json()).toEqual({ available: false, active: true, items: [] })
     expect((await (await setup({ withTrunks: false })).app.inject({ url: '/api/v1/admin/trunks/status', headers: admin })).statusCode).toBe(501)
   })
 
@@ -614,7 +695,7 @@ describe('trunk routes', () => {
 
     const { app: failing, admin: root } = await setup({ logged, statusCacheMs: 0, status: async () => (fail ? Promise.reject(new Error('MI timeout')) : []) })
     fail = true
-    for (let i = 0; i < 4; i++) expect((await failing.inject({ url: '/api/v1/admin/trunks/status', headers: root })).json()).toEqual({ available: false, items: [] })
+    for (let i = 0; i < 4; i++) expect((await failing.inject({ url: '/api/v1/admin/trunks/status', headers: root })).json()).toEqual({ available: false, active: true, items: [] })
     const about = () => logged.filter(l => typeof l[2] === 'string' && l[2].startsWith('trunks: the SIP server')).map(l => l[0])
     expect(about()).toEqual(['warn'])
     fail = false
@@ -648,7 +729,7 @@ describe('trunk routes', () => {
   })
 
   it('keeps nothing the provider refused, nor an invalid trunk, and says 501 where trunks are not available', async () => {
-    const refused = await setup({ refuse: true })
+    const refused = await setup({ refuse: () => Object.assign(new Error('refused by the SIP server'), { statusCode: 400 }) })
     expect((await refused.app.inject({ method: 'PUT', url: '/api/v1/admin/trunks/operator', headers: refused.admin, payload: trunk })).statusCode).toBe(400)
     expect(await refused.store.listTrunks('A')).toEqual([])
     const { app, admin, store } = await setup()

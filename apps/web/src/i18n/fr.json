@@ -315,6 +315,7 @@
   "admin.trunk.isDefault": "trunk par défaut",
   "admin.trunk.status": "État",
   "admin.trunk.statusUnknown": "État inconnu pour l'instant.",
+  "admin.trunk.notActive": "Enregistré, pas encore actif : aucun appel n'y passe pour l'instant.",
   "admin.trunk.registration": "Enregistrement",
   "admin.trunk.reg.registered": "Enregistré",
   "admin.trunk.reg.registering": "Enregistrement en cours",
