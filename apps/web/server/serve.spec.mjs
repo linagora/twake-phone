@@ -90,4 +90,25 @@ describe('serveApp', () => {
     expect(await nonceOf()).not.toBe(await nonceOf())
     expect((await get('/static/app.abc123.js')).headers.get('content-security-policy')).not.toContain("'nonce-")
   })
+
+  it('lets the top bar of another app frame the page of the calls and the return of its sign-in, and no other page', async () => {
+    const ancestors = async path => /frame-ancestors ([^;]*)/.exec((await get(path)).headers.get('content-security-policy'))[1]
+    for (const path of ['/embed/call', '/callback', '/']) expect(await ancestors(path), path).toBe("'self' https://chat.example.org")
+
+    const dir = await mkdtemp(join(tmpdir(), 'twakephone-web-'))
+    await writeFile(join(dir, 'index.html'), '<!doctype html><head><title>TwakePhone</title></head>')
+    const config = { gatewayUrl: 'http://127.0.0.1:8080', oidc: { authority: 'http://127.0.0.1:9000', clientId: 'x' } }
+    const bar = await serveApp({ dir, port: 0, config, policy: { barOrigins: ['https://*.workplace.example.org'] } })
+    try {
+      const framing = async path => {
+        const { headers } = await fetch(`${bar.origin}${path}`)
+        return [/frame-ancestors ([^;]*)/.exec(headers.get('content-security-policy'))[1], headers.get('x-frame-options')]
+      }
+      expect(await framing('/embed/call')).toEqual(["'self' https://*.workplace.example.org", null])
+      expect(await framing('/callback?code=x')).toEqual(["'self' https://*.workplace.example.org", null])
+      for (const path of ['/', '/settings', '/embed/call/', '/embed/calls', '/embed/call/../../', '/config.json']) expect(await framing(path), path).toEqual(["'self'", 'SAMEORIGIN'])
+    } finally {
+      await bar.stop()
+    }
+  })
 })

@@ -2,8 +2,20 @@
 // content (a call shows more or fewer controls as it goes) and keeps the corner it was put in.
 import { Expand, Narrow } from '@linagora/twake-icons'
 import { IconButton, Paper, SIDEBAR_MOBILE_HEIGHT, styled, SvgIcon, Tooltip, Typography } from '@linagora/twake-mui'
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
 import { fit, parseCorner, START, type Corner, type Size } from './corner.js'
+
+/**
+ * The window in a frame of its own size, which the page around places: it fills the frame, says how high it is, and
+ * how far the person drags it.
+ */
+export interface CallWindowDock {
+  /** The height the window takes, in px; 0 once it shows nothing. */
+  onSize(height: number): void
+  /** A move to the right and down, in px of the screen. */
+  onMove(dx: number, dy: number): void
+}
+export const CallWindowDockContext = createContext<CallWindowDock | null>(null)
 
 const STORAGE_KEY = 'twakephone.callWindow'
 const TOP_BAR = 48
@@ -34,8 +46,8 @@ const keep = (corner: Corner) => {
   }
 }
 
-const Frame = styled(Paper, { shouldForwardProp: prop => prop !== 'expanded' && prop !== 'quiet' })<{ expanded: boolean; quiet: boolean }>(({ theme, expanded, quiet }) => ({
-  position: 'fixed',
+const Frame = styled(Paper, { shouldForwardProp: prop => prop !== 'expanded' && prop !== 'quiet' && prop !== 'docked' })<{ expanded: boolean; quiet: boolean; docked: boolean }>(({ theme, expanded, quiet, docked }) => ({
+  position: docked ? 'static' : 'fixed',
   // Under the dialogs of the page, which ask something of the person.
   zIndex: theme.zIndex.modal - 1,
   display: 'flex',
@@ -44,7 +56,9 @@ const Frame = styled(Paper, { shouldForwardProp: prop => prop !== 'expanded' && 
   color: theme.vars.palette.text.primary,
   backgroundColor: theme.vars.palette.background.default,
   backgroundImage: 'none',
-  ...(expanded
+  ...(docked
+    ? { width: '100%', borderRadius: 0 }
+    : expanded
     ? { top: TOP_BAR, left: 0, right: 0, bottom: 0, borderRadius: 0 }
     : {
         width: 'min(360px, 100vw)',
@@ -98,7 +112,8 @@ export const CallWindow = ({ title, labels, quiet = false, children }: { title: 
   const [chosen, setChosen] = useState(kept)
   const [bounds, setBounds] = useState<ReturnType<typeof measure> | null>(null)
   const [large, setExpanded] = useState(false)
-  const expanded = large && !quiet
+  const dock = useContext(CallWindowDockContext)
+  const expanded = large && !quiet && !dock
   const drag = useRef<{ x: number; y: number; from: Corner; to?: Corner } | null>(null)
 
   const place = (next: Corner) => (bounds ? fit(next, bounds.size, bounds.area) : next)
@@ -106,7 +121,20 @@ export const CallWindow = ({ title, labels, quiet = false, children }: { title: 
 
   useLayoutEffect(() => {
     const el = frame.current
-    if (!el || expanded) return
+    if (!el || !dock) return
+    const tell = () => dock.onSize(Math.ceil(el.getBoundingClientRect().height))
+    tell()
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(tell)
+    observer?.observe(el)
+    return () => {
+      observer?.disconnect()
+      dock.onSize(0)
+    }
+  }, [dock])
+
+  useLayoutEffect(() => {
+    const el = frame.current
+    if (!el || expanded || dock) return
     const update = () => setBounds(measure(el))
     update()
     window.addEventListener('resize', update)
@@ -116,16 +144,22 @@ export const CallWindow = ({ title, labels, quiet = false, children }: { title: 
       window.removeEventListener('resize', update)
       observer?.disconnect()
     }
-  }, [expanded])
+  }, [expanded, dock])
 
   const start = (e: PointerEvent<HTMLElement>) => {
     if (e.button !== 0) return
     e.currentTarget.setPointerCapture(e.pointerId)
-    drag.current = { x: e.clientX, y: e.clientY, from: corner }
+    // Docked, the frame moves under the pointer: only the screen says how far the pointer went.
+    drag.current = dock ? { x: e.screenX, y: e.screenY, from: corner } : { x: e.clientX, y: e.clientY, from: corner }
   }
   const move = (e: PointerEvent<HTMLElement>) => {
     if (!drag.current) return
     const { x, y, from } = drag.current
+    if (dock) {
+      dock.onMove(e.screenX - x, e.screenY - y)
+      drag.current = { x: e.screenX, y: e.screenY, from }
+      return
+    }
     drag.current.to = place({ right: from.right + x - e.clientX, bottom: from.bottom + y - e.clientY })
     setChosen(drag.current.to)
   }
@@ -138,6 +172,7 @@ export const CallWindow = ({ title, labels, quiet = false, children }: { title: 
     const by = ARROWS[e.key]
     if (!by) return
     e.preventDefault()
+    if (dock) return dock.onMove(-by[0], -by[1])
     const next = place({ right: corner.right + by[0], bottom: corner.bottom + by[1] })
     setChosen(next)
     keep(next)
@@ -158,7 +193,7 @@ export const CallWindow = ({ title, labels, quiet = false, children }: { title: 
     </Typography>
   )
   return (
-    <Frame ref={frame} data-theme="dark" elevation={8} expanded={expanded} quiet={quiet} role="region" aria-label={title} data-testid="call-window" {...(expanded ? {} : { style: corner })}>
+    <Frame ref={frame} data-theme="dark" elevation={8} expanded={expanded} quiet={quiet} docked={!!dock} role="region" aria-label={title} data-testid="call-window" {...(expanded || dock ? {} : { style: corner })}>
       {quiet ? null : (
         <Header>
           {expanded ? (
@@ -168,11 +203,13 @@ export const CallWindow = ({ title, labels, quiet = false, children }: { title: 
               {heading}
             </Handle>
           )}
-          <Tooltip title={size}>
-            <IconButton size="small" aria-label={size} onClick={() => setExpanded(v => !v)}>
-              <SvgIcon component={expanded ? Narrow : Expand} inheritViewBox fontSize="small" />
-            </IconButton>
-          </Tooltip>
+          {dock ? null : (
+            <Tooltip title={size}>
+              <IconButton size="small" aria-label={size} onClick={() => setExpanded(v => !v)}>
+                <SvgIcon component={expanded ? Narrow : Expand} inheritViewBox fontSize="small" />
+              </IconButton>
+            </Tooltip>
+          )}
         </Header>
       )}
       <Body expanded={expanded}>{children}</Body>

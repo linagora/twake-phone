@@ -29,15 +29,22 @@ const TYPES = {
   '.map': 'application/json'
 }
 
+const BAR_PATHS = ['/embed/call', '/callback']
+
 /**
- * `dir`: the build; `config`: what config.json says; `policy`: frameAncestors, connectSrc, hstsMaxAge.
+ * `dir`: the build; `config`: what config.json says; `policy`: frameAncestors, barOrigins, connectSrc, hstsMaxAge.
  * Resolves with the origin and a stop function once listening.
  */
 export const serveApp = ({ dir, port, host = '127.0.0.1', config, policy = {} }) => {
   const root = resolve(dir)
-  const cspWith = styleNonce => contentSecurityPolicy({ gatewayUrl: config.gatewayUrl, oidcAuthority: config.oidc.authority, ...policy, styleNonce })
+  const cspWith = (styleNonce, frameAncestors = policy.frameAncestors) => contentSecurityPolicy({ gatewayUrl: config.gatewayUrl, oidcAuthority: config.oidc.authority, ...policy, frameAncestors, styleNonce })
   const csp = cspWith()
   const headers = securityHeaders({ csp, ...policy })
+  // The top bar of another Twake app frames the page of the calls, and the sign-in that page does returns in that
+  // frame: these two paths, and no other page of the app.
+  const barOrigins = policy.barOrigins ?? []
+  const forBar = [...(policy.frameAncestors ?? []), ...barOrigins]
+  const inBar = pathname => barOrigins.length > 0 && BAR_PATHS.includes(pathname)
   const configBody = JSON.stringify(config)
   const index = join(root, 'index.html')
   const handle = async (req, res) => {
@@ -86,7 +93,10 @@ export const serveApp = ({ dir, port, host = '127.0.0.1', config, policy = {} })
     if (file === index) {
       // The page gets a nonce of its own, in its CSP and in a <meta> the app hands to Emotion for its <style> tags.
       const nonce = randomBytes(16).toString('base64')
-      res.setHeader('content-security-policy', cspWith(nonce))
+      if (inBar(url.pathname)) {
+        res.setHeader('content-security-policy', cspWith(nonce, forBar))
+        res.removeHeader('x-frame-options')
+      } else res.setHeader('content-security-policy', cspWith(nonce))
       // The CSP the build wrote in the page is for a host that sends none: both would apply, and it names no workplace.
       const page = body.toString('utf8').replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/i, '')
       body = Buffer.from(page.replace(/<head>/i, `<head><meta name="csp-nonce" content="${nonce}">`))

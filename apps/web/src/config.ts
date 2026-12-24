@@ -11,6 +11,8 @@ export interface AppConfig {
   contactsUrl?: string
   /** The Twake Workplaces the top bar may read, as CSP sources: `https://*.workplace.example.org`. */
   platformOrigins?: string[]
+  /** The origins of the Twake apps whose top bar frames `/embed/call`; `*` stands for one part of a host name. */
+  barOrigins?: string[]
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null
@@ -39,7 +41,8 @@ export const parseConfig = (raw: unknown): AppConfig => {
       ...(typeof oidc.scope === 'string' ? { scope: oidc.scope } : {})
     },
     ...(contactsUrl ? { contactsUrl } : {}),
-    ...(platformOrigins ? { platformOrigins } : {})
+    ...(platformOrigins ? { platformOrigins } : {}),
+    ...(Array.isArray(raw.barOrigins) && raw.barOrigins.every((o): o is string => typeof o === 'string') ? { barOrigins: raw.barOrigins } : {})
   }
 }
 

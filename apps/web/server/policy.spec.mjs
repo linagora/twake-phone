@@ -117,4 +117,11 @@ describe('settingsFromEnv', () => {
     expect(settingsFromEnv({ ...base, HSTS_MAX_AGE: '0' }).policy).toMatchObject({ hstsMaxAge: 0 })
     expect(settingsFromEnv(base).policy).toEqual({ connectSrc: [] })
   })
+  it('gives the origins of the top bars to the app and to the policy, apart from who may frame the whole app', () => {
+    const s = settingsFromEnv({ ...base, FRAME_ANCESTORS: 'https://chat.example.org', BAR_ORIGINS: 'https://*.workplace.example.org, https://mail.example.org' })
+    expect(s.config.barOrigins).toEqual(['https://*.workplace.example.org', 'https://mail.example.org'])
+    expect(s.policy).toEqual({ frameAncestors: ['https://chat.example.org'], barOrigins: ['https://*.workplace.example.org', 'https://mail.example.org'], connectSrc: [] })
+    expect(settingsFromEnv(base).config).not.toHaveProperty('barOrigins')
+    expect(() => settingsFromEnv({ ...base, BAR_ORIGINS: 'https://a; script-src *' })).toThrow(/frameAncestors/)
+  })
 })
