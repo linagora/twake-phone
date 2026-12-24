@@ -20,8 +20,8 @@ export const numberToCall = (numbers: readonly CallNumber[], can: (number: strin
 
 /**
  * The contacts of Twake Contacts, in its own page (`url`, CONTACTS_URL). A click on call there calls from here: the
- * message is taken from that frame, at that origin, and from nobody else. The page that frames Phone can only fill the
- * keypad (ADR 0031).
+ * message is taken from that frame, at that origin, and from nobody else. A link (`?dial=`) can only fill the keypad
+ * (ADR 0031).
  */
 export const ContactsFrame = ({ url }: { url: string }) => {
   const { t } = useT()
