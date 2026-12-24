@@ -429,8 +429,10 @@ export class TrunkTables {
       await q.query('BEGIN')
       // One writer at a time: two tenants writing at once never take the same set, number or registration.
       await q.query('LOCK TABLE trunks IN SHARE ROW EXCLUSIVE MODE')
+      // Checked before any set is taken: a value of the sequence is never given back, even by a ROLLBACK.
+      const checked = projectTrunks(trunks, dids, this.socket, this.advertise)
+      await this.checkOthers(q, trunks, dids, checked.trunks.map(r => ({ trunkId: String(r[0]), aor: String(r[11]) })))
       const wanted = projectTrunks(trunks, dids, this.socket, this.advertise, await this.allocate(q, trunks))
-      await this.checkOthers(q, trunks, dids, wanted.trunks.map(r => ({ trunkId: String(r[0]), aor: String(r[11]) })))
       // Whose trunk a server is, for OpenSIPS (ADR 0036, route[trunk_in]).
       wanted.dispatcher = wanted.dispatcher.map(r => [...r.slice(0, 7), `tenant=${this.tenantId}`, ...r.slice(8)])
       wanted.dids.sort((a, b) => String(a[2]).localeCompare(String(b[2])) || String(a[0]).localeCompare(String(b[0])))

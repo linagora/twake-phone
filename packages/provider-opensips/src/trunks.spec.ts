@@ -328,6 +328,22 @@ if (process.env.TEST_DATABASE_URL) {
       }
     })
 
+    it('takes no set for trunks it refuses', async () => {
+      const a = new TrunkTables({ pool, ready, tenantId: 'spec-A' })
+      const b = new TrunkTables({ pool, ready, tenantId: 'spec-B' })
+      try {
+        await a.set([OPERATOR], [])
+        for (let i = 0; i < 3; i++) {
+          await expect(b.set([{ ...OPERATOR_B, defaultNumber: OPERATOR.defaultNumber }], [])).rejects.toMatchObject({ statusCode: 409 })
+          await expect(b.set([{ ...OPERATOR_B, defaultNumber: '12' }], [])).rejects.toThrow()
+        }
+        await b.set([OPERATOR_B], [])
+        expect((await b.sets()).map(s => s.setid)).toEqual([2])
+      } finally {
+        for (const t of [a, b]) await t.set([], [])
+      }
+    })
+
     it('passes over the sets given before they were counted', async () => {
       const a = new TrunkTables({ pool, ready, tenantId: 'spec-A' })
       const b = new TrunkTables({ pool, ready, tenantId: 'spec-B' })
