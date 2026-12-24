@@ -27,8 +27,8 @@ export const FrameMain = styled(Main)(({ theme }) => ({
   [theme.breakpoints.down('lg')]: { height: 'auto' }
 }))
 
-/** What scrolls: it takes the focus on a new page, so that the keyboard scrolls it. */
-export const FrameContent = styled(Content)({ height: 'auto', minHeight: 0 })
+/** What scrolls: it takes the focus on a new page, so that the keyboard scrolls it. Nobody tabs to it: no ring around the page. */
+export const FrameContent = styled(Content)({ height: 'auto', minHeight: 0, '&:focus-visible': { outline: 'none' } })
 
 /** The Container of a page made of a FillGrid: on a wide screen, at least as high as the frame. */
 export const FillContainer = styled(Container)(({ theme }) => ({

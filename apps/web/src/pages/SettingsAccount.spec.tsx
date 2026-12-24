@@ -11,7 +11,7 @@ const findColleague = vi.fn(async () => ({ name: 'Alice Martin', extension: '101
 const gateway = { client: { findColleague }, me: { name: 'Alice Martin', extension: '101' } }
 vi.mock('../gateway.js', () => ({ useGateway: () => gateway }))
 vi.mock('../softphone.js', () => ({ usePhone: () => ({ state: 'off', devices: {}, devicesVersion: 0 }) }))
-vi.mock('../auth/AuthProvider.js', () => ({ useAuth: () => ({ state: { status: 'signed-in', user: { name: 'Alice Martin' } } }) }))
+vi.mock('../auth/AuthProvider.js', () => ({ useAuth: () => ({ state: { status: 'signed-in', user: { name: 'Alice Martin', email: 'alice@example.com' } } }) }))
 vi.mock('./CallRulesSettings.js', () => ({ EmergencySiteSettings: () => null, ForwardingSettings: () => null, PresenceSettings: () => null }))
 vi.mock('./NotificationSettings.js', () => ({ NotificationSettings: () => null }))
 const i18n = { t: (key: string) => key, lang: 'en', setLang: () => undefined }
@@ -29,6 +29,7 @@ it('shows the picture of the person in their account', async () => {
     )
   )
   expect(host.querySelector('.MuiAvatar-root img')?.getAttribute('src')).toBe(PICTURE)
+  expect([...host.querySelectorAll('#account p, [aria-labelledby="account"] p')].map(p => p.textContent)).toEqual(expect.arrayContaining(['alice@example.com', 'auth.extension']))
   expect(findColleague).toHaveBeenCalledExactlyOnceWith('101')
   act(() => root.unmount())
   host.remove()
