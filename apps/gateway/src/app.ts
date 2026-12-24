@@ -47,6 +47,7 @@ import { VoicemailLeases, voicemailRole, type VoicemailWeight } from './voicemai
 import { TranscriptWatcher, VoicemailTranscripts, publicTranscript, type NoticeSettings, type TranscriptAlert, type TranscriptionSettings } from './voicemail-transcripts.js'
 import { DELIVERY_CURSOR, DELIVERY_ID, MAX_WEBHOOKS, WEBHOOK_ID, WEBHOOK_SECRET_GRACE_MS, WEBHOOK_SENDS_PER_MINUTE, WEBHOOK_TENANT_SENDS_PER_MINUTE, WebhookHub, parseSubscription, publicDelivery, publicSubscription, secretContext, type WebhookHubOptions } from './webhooks.js'
 import { MAX_DIDS, MAX_FREE_NUMBERS, MAX_SITES, MAX_TRUNKS, TRUNK_ID, defaultTrunk, freeNumbers, inDids, parseDid, parseOperatorLines, parseSite, parseTrunk, providerTrunks, publicDid, publicSite, publicTrunk, sharesNumbers, trunkRecord } from './trunks.js'
+import { readWorkNumbers, withWorkNumbers } from './work-numbers.js'
 import { EMPTY_OUTBOUND, PROFILE_ID, outboundVersion, parseOutbound, staleOutbound, type Outbound } from './outbound.js'
 import { MemoryStore } from './store/memory.js'
 import { ALERT_RETENTION_DAYS, clampLimit, isMissed, type AlertRecord, type HistoryEntry, type HistoryQuery, type ReplicaStore, type Store, type StoredAlert, type TrunkRecord, type VisioPerson, type VisioRecord, type UserPresenceRecord, type WebhookDeliveryStatus, type WebhookSubscriptionRecord } from './store/types.js'
@@ -91,8 +92,9 @@ export const restoreRefusalOf =
   (store: Store) =>
   async (tenantId: string, number: string, trunkId?: string): Promise<OperatorRestoreRefusal | undefined> => {
     const n = e164Of(number)
-    if (inDids((await store.listDids(tenantId)).map(publicDid), n)) return 'loop'
+    const dids = (await store.listDids(tenantId)).map(publicDid)
     const trunks = await store.listTrunks(tenantId)
+    if (inDids(withWorkNumbers(dids, await readWorkNumbers(store, tenantId, { trunks, dids })), n)) return 'loop'
     if (trunks.some(t => [...(t.config.operator?.lines ?? []), ...(t.config.defaultNumber ? [t.config.defaultNumber] : [])].some(l => e164Of(l) === n))) return 'loop'
     const trunk = trunks.find(t => t.id === trunkId)
     const kind = classify(n)
@@ -136,6 +138,8 @@ const PRESENCE_MAX_MS = 366 * 86_400_000
 const NOANSWER_DELAY = { min: 5, max: 120, default: 20 }
 /** Waits between two attempts at handing a provider the presences kept in the store (its database may be late). */
 const RESTORE_RETRY_MS = [1_000, 5_000, 15_000, 30_000]
+/** How long the changes of work numbers are gathered before the provider is handed them. */
+const WORK_NUMBERS_MS = 1_000
 /**
  * What the synchronisation of the mailboxes held back, and an administrator's word that it is
  * meant, in the store (every Gateway reads them; the one that leads honours the word).
@@ -1452,40 +1456,63 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
   if (voicemailEnabled) voicemailLeases.start()
   // The trunks and direct numbers the store keeps (step 6, ADR 0016): handed to the provider when it starts, in the
   // tenant's turn, retried until it holds (its database may be late). What it already has is not written again.
-  const trunksFor = async (tenantId: string) => ({ trunks: providerTrunks(await store.listTrunks(tenantId), options.secretsKey), dids: (await store.listDids(tenantId)).map(publicDid), sites: (await store.listSites(tenantId)).map(publicSite) })
+  const trunksFor = async (tenantId: string) => {
+    const trunks = await store.listTrunks(tenantId)
+    const dids = (await store.listDids(tenantId)).map(publicDid)
+    return { trunks: providerTrunks(trunks, options.secretsKey), dids, work: await readWorkNumbers(store, tenantId, { trunks, dids }), sites: (await store.listSites(tenantId)).map(publicSite) }
+  }
   /** The tenants whose provider has their trunks: the others' are saved and carry no call (GET /admin/trunks/status). */
   const trunksHanded = new Set<string>()
   /** The trunks each tenant's provider refused as they are kept: the others are handed over without them. */
   const trunksRefused = new Map<string, ReadonlyMap<string, TrunkRefusal>>()
+  /** The work numbers of its members that each tenant's provider refused: another organisation has them. */
+  const workRefused = new Map<string, ReadonlySet<string>>()
   /**
    * Hands the set to the provider without the trunks it refuses, when they `mayBeLeftOut`: one saved before the
    * provider was there (which alone checks some of it) never keeps the others from their calls. The provider names the
-   * trunk at fault (`trunkId`) and has written nothing then; any other failure is thrown.
+   * trunk at fault (`trunkId`) and has written nothing then; any other failure is thrown. The work number of a member
+   * that another organisation has (`numbers`) is always left out: no trunk goes for it.
    */
   const handTrunks = async (tenantId: string, setTrunks: NonNullable<TelephonyProvider['setTrunks']>, set: Awaited<ReturnType<typeof trunksFor>>, mayBeLeftOut: (trunkId: string) => boolean) => {
     const refused = new Map<string, TrunkRefusal>()
+    const without = new Set<string>()
     const kept = (x: { trunkId: string }) => !refused.has(x.trunkId)
     for (;;) {
       try {
-        await setTrunks(set.trunks.filter(t => !refused.has(t.id)), set.dids.filter(kept), set.sites.filter(kept))
+        const dids = withWorkNumbers(set.dids, set.work.filter(w => !without.has(w.number)))
+        await setTrunks(set.trunks.filter(t => !refused.has(t.id)), dids.filter(kept), set.sites.filter(kept))
         trunksRefused.set(tenantId, refused)
+        workRefused.set(tenantId, without)
         return
       } catch (err) {
-        const { trunkId, code, message } = err as Error & { trunkId?: string; code?: string }
+        const { trunkId, code, message, numbers } = err as Error & { trunkId?: string; code?: string; numbers?: string[] }
+        const taken = set.work.filter(w => numbers?.includes(w.number) && !without.has(w.number)).map(w => w.number)
+        if (taken.length) {
+          for (const number of taken) without.add(number)
+          const news = taken.filter(number => !workRefused.get(tenantId)?.has(number))
+          if (news.length) app.log.warn({ tenantId, numbers: news }, 'work numbers of members left out: another organisation has them')
+          continue
+        }
         if (!trunkId || refused.has(trunkId) || !set.trunks.some(t => t.id === trunkId) || !mayBeLeftOut(trunkId)) throw err
         refused.set(trunkId, { id: trunkId, code, message })
         if (!trunksRefused.get(tenantId)?.has(trunkId)) app.log.error({ err, tenantId, trunkId }, 'trunk refused by the provider: left out, with its numbers, until it is changed')
       }
     }
   }
+  /** The tenants whose trunks wait to be handed over, or to be tried again: a change heard meanwhile goes with them. */
+  const trunksDue = new Set<string>()
   const restoreTrunks = async (tenantId: string, provider: TelephonyProvider) => {
     if (!provider.setTrunks) return
     for (let attempt = 0; !closing; attempt++) {
       try {
-        await inTurn(tenantId, async () => handTrunks(tenantId, provider.setTrunks!.bind(provider), await trunksFor(tenantId), () => true))
+        await inTurn(tenantId, async () => {
+          trunksDue.delete(tenantId)
+          await handTrunks(tenantId, provider.setTrunks!.bind(provider), await trunksFor(tenantId), () => true)
+        })
         trunksHanded.add(tenantId)
         return
       } catch (err) {
+        trunksDue.add(tenantId)
         if (closing) return
         const delay = RESTORE_RETRY_MS[Math.min(attempt, RESTORE_RETRY_MS.length - 1)]!
         // An error once, when the short waits are over: a late database is not one.
@@ -1639,6 +1666,13 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
     void checkedPresences(tenantId).catch((err: unknown) => app.log.error({ err, tenantId }, 'presences not checked against the mappings'))
   }
   options.memberAccounts?.onChange(extensionsMoved)
+  // Gathered, since each handover writes every direct number of the tenant again.
+  options.memberAccounts?.onNumbersChange(tenantId => {
+    const provider = started.get(tenantId)
+    if (!provider || trunksDue.has(tenantId)) return
+    trunksDue.add(tenantId)
+    setTimeout(() => void restoreTrunks(tenantId, provider), WORK_NUMBERS_MS).unref()
+  })
   options.memberAccounts?.useTurns(inTurn)
   /** The tenants whose provider this Gateway listens to now. */
   const listened = new Set<string>()
@@ -2353,7 +2387,8 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
           return x.number !== t.config.defaultNumber && !inDids(dids.filter(d => d.trunkId === x.trunkId), x.number)
         })
         if (stale) throw Object.assign(new Error(`The site ${stale.id} presents ${stale.number} for its emergency calls: it is a number of the trunk ${stale.trunkId}, so change the number of the site first`), { statusCode: 409, code: 'SITE_NUMBER_IN_USE' })
-        await handTrunks(tenantId, apply, { trunks: after, dids, sites: kept }, id => !!refusedBefore?.has(id) && same(id)).catch(undo)
+        const work = await readWorkNumbers(store, tenantId, { trunks, dids })
+        await handTrunks(tenantId, apply, { trunks: after, dids, work, sites: kept }, id => !!refusedBefore?.has(id) && same(id)).catch(undo)
         await keep().catch(undo)
       }
       // A number rings an extension someone holds, or a ring group of the tenant: nothing else; so does a fallback. A
@@ -2420,6 +2455,13 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
           const own = [...others, { config: parsed.config }].flatMap(t => [...(t.config.operator?.lines ?? []).map(e164Of), ...(t.config.defaultNumber ? [e164Of(t.config.defaultNumber)] : [])])
           if (atOperator?.number && own.includes(e164Of(atOperator.number)))
             throw Object.assign(new Error(`operator.fallback.number: ${atOperator.number} is a line or the number of a trunk of this platform`), { statusCode: 409, code: 'OPERATOR_FALLBACK_LOOP' })
+          // Nor the work number of a member. One kept already stays: a member given it later never stops the trunk from being saved.
+          if (atOperator?.number && atOperator.number !== current?.config.operator?.fallback?.number) {
+            const { operator: _operator, ...config } = parsed.config
+            const work = await readWorkNumbers(store, user.tenantId, { trunks: [...others, { tenantId: user.tenantId, id, config }], dids })
+            if (work.some(w => w.number === atOperator.number))
+              throw Object.assign(new Error(`operator.fallback.number: ${atOperator.number} is the work number of a member`), { statusCode: 409, code: 'OPERATOR_FALLBACK_LOOP' })
+          }
           // The other way round (second review 10b, n°7): its lines and its number are never the fallback another trunk keeps.
           const mine = [...(parsed.config.operator?.lines ?? []).map(e164Of), ...(parsed.config.defaultNumber ? [e164Of(parsed.config.defaultNumber)] : [])]
           const looping = others.find(t => t.config.operator?.fallback?.number && mine.includes(e164Of(t.config.operator.fallback.number)))
@@ -2704,7 +2746,9 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         trunksOf(user.tenantId)
         const limit = req.query.limit ? Number(req.query.limit) : 100
         if (!Number.isInteger(limit) || limit < 1 || limit > MAX_FREE_NUMBERS) throw bad(`limit: from 1 to ${MAX_FREE_NUMBERS}`)
-        return freeNumbers(await store.listTrunks(user.tenantId), (await store.listDids(user.tenantId)).map(publicDid), limit)
+        const trunks = await store.listTrunks(user.tenantId)
+        const dids = (await store.listDids(user.tenantId)).map(publicDid)
+        return freeNumbers(trunks, withWorkNumbers(dids, await readWorkNumbers(store, user.tenantId, { trunks, dids })), limit)
       })
       v1.put<{ Params: { id: string } }>('/admin/dids/:id', async (req, reply) => {
         const user = await trunkWriter(req, didWrites)
@@ -2757,7 +2801,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
           if (!current && sites.length >= MAX_SITES) throw Object.assign(new Error(`At most ${MAX_SITES} sites`), { statusCode: 409, code: 'SITE_LIMIT' })
           const site = parseSite(req.params.id, req.body, records, dids)
           // The number must ring someone of the site: a direct number of the trunk that leads to an extension or a group.
-          const covering = dids.filter(d => d.trunkId === site.trunkId && inDids([d], site.number))
+          const covering = withWorkNumbers(dids, await readWorkNumbers(store, user.tenantId, { trunks: records, dids })).filter(d => d.trunkId === site.trunkId && inDids([d], site.number))
           const rings = async (d: DidRange) => {
             if (d.suffixDigits) return !!(await store.getMappingByExtension(user.tenantId, site.number.slice(-d.suffixDigits)))
             if (!d.target) return false

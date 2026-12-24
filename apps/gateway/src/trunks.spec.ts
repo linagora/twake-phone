@@ -7,6 +7,7 @@ import { TicketStore } from './auth.js'
 import { decrypt } from './crypto.js'
 import { StoreDirectory } from './directory.js'
 import { EventBus } from './events.js'
+import { MemberAccounts } from './member-events.js'
 import { ProviderRegistry } from './registry.js'
 import { MemoryStore } from './store/memory.js'
 import { checkPublicAddresses } from './trunk-addresses.js'
@@ -275,7 +276,7 @@ describe('trunkFromEnv', () => {
 const PLATFORM_TOKEN = 'the-token-of-the-platform-service-of-the-tests'
 
 describe('trunk routes', () => {
-  const setup = async (opts: { withTrunks?: boolean; noProvider?: boolean; key?: Buffer | null; store?: MemoryStore; refuse?: (trunks: Trunk[]) => Error | undefined; holds?: (extension: string, userId: string) => boolean; status?: () => Promise<unknown>; statusCacheMs?: number; logged?: unknown[][]; trunkAddresses?: BuildOptions['trunkAddresses']; writeLimits?: BuildOptions['trunkWriteLimits'] } = {}) => {
+  const setup = async (opts: { withTrunks?: boolean; noProvider?: boolean; key?: Buffer | null; store?: MemoryStore; refuse?: (trunks: Trunk[], dids: DidRange[]) => Error | undefined; memberAccounts?: MemberAccounts; holds?: (extension: string, userId: string) => boolean; status?: () => Promise<unknown>; statusCacheMs?: number; logged?: unknown[][]; trunkAddresses?: BuildOptions['trunkAddresses']; writeLimits?: BuildOptions['trunkWriteLimits'] } = {}) => {
     process.env.AUTH_MODE = 'dev'
     const store = opts.store ?? new MemoryStore()
     // Who holds the extensions the direct numbers ring (tenant A), and its ring group 200.
@@ -296,7 +297,7 @@ describe('trunk routes', () => {
       ...(opts.withTrunks !== false
         ? {
             setTrunks: async (trunks: (Trunk & { password?: string })[], dids: DidRange[], sites: EmergencySite[] = []) => {
-              const refusal = opts.refuse?.(trunks)
+              const refusal = opts.refuse?.(trunks, dids)
               if (refusal) throw refusal
               handed.push({ trunks, dids })
               handedSites.push(structuredClone(sites))
@@ -317,6 +318,7 @@ describe('trunk routes', () => {
       tickets: new TicketStore(),
       admin: { adminRole: 'twakephone-admin', adminUsers: new Set(), orgAdminRoles: new Set(['owner', 'admin']), platformToken: PLATFORM_TOKEN },
       ...(key ? { secretsKey: key } : {}),
+      ...(opts.memberAccounts ? { memberAccounts: opts.memberAccounts } : {}),
       ...(opts.trunkAddresses ? { trunkAddresses: opts.trunkAddresses } : {}),
       ...(opts.writeLimits ? { trunkWriteLimits: opts.writeLimits } : {}),
       ...(opts.statusCacheMs !== undefined ? { trunkStatusCacheMs: opts.statusCacheMs } : {})
@@ -498,6 +500,70 @@ describe('trunk routes', () => {
     expect((await put('trunks/second', { ...trunk, defaultNumber: '+33199000200', numbers: [{ first: '+33199000104' }] })).json()).toMatchObject({ code: 'NUMBERS_OVERLAP' })
     expect((await put('trunks/operator', { ...trunk, numbers: null })).json().numbers).toBeUndefined()
     expect(await free()).toEqual({ items: [], total: 0 })
+  })
+
+  const withMembers = async (refuse?: (trunks: Trunk[], dids: DidRange[]) => Error | undefined) => {
+    const store = new MemoryStore()
+    const memberAccounts = new MemberAccounts({ store, reserved: async () => [] })
+    const logged: unknown[][] = []
+    const s = await setup({ store, memberAccounts, logged, ...(refuse ? { refuse } : {}) })
+    const member = (username: string, fields: object, event = 'updated') => memberAccounts.apply(`b2b.member.${event}`, { organizationId: 'A', username, uuid: username, ...fields })
+    const call = async (method: 'PUT' | 'DELETE', url: string, payload?: object) => (await s.app.inject({ method, url: `/api/v1/admin/${url}`, headers: s.admin, ...(payload ? { payload } : {}) })).statusCode
+    const rings = () => Object.fromEntries((s.handed.at(-1)?.dids ?? []).filter(d => d.target).map(d => [d.first, d.target]))
+    return { ...s, logged, member, call, rings }
+  }
+  const covering = { ...trunk, numbers: [{ first: '+33199000101', last: '+33199000102' }] }
+
+  it('makes the work number of a member ring their extension as soon as it is known, and says it is not free', async () => {
+    const { app, admin, handed, member, call, rings } = await withMembers()
+    expect(await call('PUT', 'trunks/operator', covering)).toBe(201)
+    await member('alice', { workPhone: '+33199000101' })
+    await vi.waitFor(() => expect(rings()).toEqual({ '+33199000101': '101' }), 3000)
+    expect((await app.inject({ url: '/api/v1/admin/numbers/free', headers: admin })).json()).toEqual({ items: [{ number: '+33199000102', trunkId: 'operator' }], total: 1 })
+    expect((await app.inject({ url: '/api/v1/admin/dids', headers: admin })).json()).toEqual({ items: [] })
+
+    // Several members in a row: the provider is handed the set once.
+    const before = handed.length
+    await Promise.all([member('alice', { workPhone: '' }), member('jean', { workPhone: '+33199000102' })])
+    await vi.waitFor(() => expect(rings()).toEqual({ '+33199000102': '102' }), 3000)
+    expect(handed.length).toBe(before + 1)
+  })
+
+  it("lets the administrator's entry win over the work number of a member, which comes back once it is removed", async () => {
+    const { member, call, rings } = await withMembers()
+    await member('alice', { workPhone: '+33199000101' })
+    expect(await call('PUT', 'trunks/operator', covering)).toBe(201)
+    expect(rings()).toEqual({ '+33199000101': '101' })
+    expect(await call('PUT', 'dids/desk', { trunkId: 'operator', first: '+33199000101', target: '200' })).toBe(201)
+    expect(rings()).toEqual({ '+33199000101': '200' })
+    expect(await call('DELETE', 'dids/desk')).toBe(204)
+    expect(rings()).toEqual({ '+33199000101': '101' })
+  })
+
+  it('takes for a site the number of a range that rings a member by their work number, whoever has its last digits', async () => {
+    const { member, call } = await withMembers()
+    expect(await call('PUT', 'trunks/operator', trunk)).toBe(201)
+    expect(await call('PUT', 'dids/team', { trunkId: 'operator', first: '+33199000150', last: '+33199000159', suffixDigits: 3 })).toBe(201)
+    const site = { name: 'Paris', address: '1 rue de Rivoli, 75001 Paris', trunkId: 'operator', number: '+33199000155', members: [] }
+    expect(await call('PUT', 'sites/paris', site)).toBe(400)
+    await member('alice', { workPhone: '+33199000155' })
+    expect(await call('PUT', 'sites/paris', site)).toBe(201)
+  })
+
+  it('goes without the work numbers another organisation has, and keeps the trunk and the others', async () => {
+    const taken = '+33199000101'
+    const { member, call, handed, logged, rings } = await withMembers((_trunks, dids) => {
+      const d = dids.find(x => x.first <= taken && taken <= x.last)
+      return d && Object.assign(new Error(`${taken}: another organisation has some of these numbers`), { statusCode: 409, code: 'NUMBER_OTHER_TENANT', trunkId: d.trunkId, numbers: [d.first] })
+    })
+    await member('alice', { workPhone: taken })
+    await member('jean', { workPhone: '+33199000102' })
+    expect(await call('PUT', 'trunks/operator', covering)).toBe(201)
+    expect(rings()).toEqual({ '+33199000102': '102' })
+    expect(handed.at(-1)!.trunks.map(t => t.id)).toEqual(['operator'])
+    expect(logged.filter(([, , message]) => /work number/.test(String(message)))).toHaveLength(1)
+    // The same number entered by an administrator is refused to them.
+    expect(await call('PUT', 'dids/desk', { trunkId: 'operator', first: taken, target: '200' })).toBe(409)
   })
 
   it('counts the free numbers of the largest blocks without going through them, direct numbers across their ends included', () => {

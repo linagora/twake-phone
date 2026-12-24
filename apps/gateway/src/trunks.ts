@@ -8,7 +8,7 @@ import type { DidRecord, SiteRecord, Store, TrunkRecord } from './store/types.js
 
 export const TRUNK_ID = /^[a-z0-9][a-z0-9-]{0,31}$/
 // A French number written with its trunk prefix after +33 ("+33 (0)1 99...", review 7, n°4) is no number at all.
-const E164 = /^\+(?!330)[1-9][0-9]{6,14}$/
+export const E164 = /^\+(?!330)[1-9][0-9]{6,14}$/
 /** A host name (labels of letters, digits and dashes). */
 const HOST = /^(?=.{1,253}$)[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$/
 // IPv4 only, as OpenSIPS's trunk socket (TRUNK_LISTEN_IP of entrypoint.sh): an IPv6 address could never reach it.

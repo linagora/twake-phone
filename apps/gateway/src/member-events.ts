@@ -74,6 +74,7 @@ const follow = (event: string, before: MemberRecord, message: Record<string, unk
 /** The user ↔ extension mappings, kept from the member events of the platform (ADR 081 of twake-adr). */
 export class MemberAccounts {
   private readonly listeners: ((tenantId: string, extensions: string[]) => void)[] = []
+  private readonly numbersListeners: ((tenantId: string) => void)[] = []
 
   private inTurn = <T>(_tenantId: string, run: () => Promise<T>): Promise<T> => run()
 
@@ -93,6 +94,11 @@ export class MemberAccounts {
   /** Called with the extensions that passed to someone else or to nobody; with none when a holder's name changed. */
   onChange(listener: (tenantId: string, extensions: string[]) => void) {
     this.listeners.push(listener)
+  }
+
+  /** Called when the extension a work number rings may have changed (readWorkNumbers). */
+  onNumbersChange(listener: (tenantId: string) => void) {
+    this.numbersListeners.push(listener)
   }
 
   /** Applying an event again changes nothing. Rejects when the store fails: the event is to be given again. */
@@ -126,6 +132,7 @@ export class MemberAccounts {
     const name = nameOf(next)
     const renamed = current?.source === 'event' && !!name && name !== current.displayName
     if (moved && extension && this.opts.serves?.(tenantId) === false) log?.warn({ tenantId, userId, extension }, 'member event: extension given in an organisation that no telephony provider serves')
+    const numbersMoved = before.workPhone !== next.workPhone || before.disabled !== next.disabled
     // Before the mapping: an event given again after a crash in between still finds the mapping to move, and says so.
     await store.putOperatorState(tenantId, key, next)
     if (next.deleted) await store.deleteOperatorState(tenantId, `${LANGUAGE}${userId}`)
@@ -136,9 +143,11 @@ export class MemberAccounts {
         write: [...(extension ? [this.mapping(tenantId, userId, extension, name)] : []), ...(waiting ? [waiting] : [])]
       })
       // Even with a write refused: the removals are done, and the event given again would not see them.
-      if (moved || renamed) this.tell(tenantId, moved ? [current?.extension, extension].filter((e): e is string => !!e).sort() : [])
+      if (moved || renamed) this.tell(this.listeners, tenantId, moved ? [current?.extension, extension].filter((e): e is string => !!e).sort() : [])
+      if (moved) this.tell(this.numbersListeners, tenantId)
       if (failed[0]) throw failed[0].err
     }
+    if (!moved && numbersMoved) this.tell(this.numbersListeners, tenantId)
     return refusal ? 'refused' : moved || renamed ? 'applied' : 'unchanged'
   }
 
@@ -168,10 +177,10 @@ export class MemberAccounts {
     return holder && holder.userId !== userId ? 'taken' : undefined
   }
 
-  private tell(tenantId: string, extensions: string[]) {
-    for (const listener of this.listeners) {
+  private tell<A extends unknown[]>(listeners: ((...args: A) => void)[], ...args: A) {
+    for (const listener of listeners) {
       try {
-        listener(tenantId, extensions)
+        listener(...args)
       } catch (err) {
         this.opts.log?.error({ err }, 'member event: a listener failed')
       }

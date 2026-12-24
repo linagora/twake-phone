@@ -1109,7 +1109,7 @@ describe('the routes of the operator', () => {
   })
 
   it('refuses a fallback before the inside one ends, without its number, to a number of the platform, on a line another trunk keeps another one on, or without an operator', async () => {
-    const { app, admin } = await setup()
+    const { app, admin, store } = await setup()
     const refused = async (operator: unknown, id = 'main', over: Partial<TrunkInput> = {}) => {
       const r = await app.inject({ method: 'PUT', url: `/api/v1/admin/trunks/${id}`, headers: admin, payload: { ...trunk, ...over, operator } })
       return [r.statusCode, r.json().code, r.json().message.split(':')[0]]
@@ -1126,6 +1126,10 @@ describe('the routes of the operator', () => {
     expect((await app.inject({ method: 'PUT', url: '/api/v1/admin/trunks/main', headers: admin, payload: trunk })).statusCode).toBe(201)
     expect((await app.inject({ method: 'PUT', url: '/api/v1/admin/dids/desk', headers: admin, payload: { trunkId: 'main', first: '+33199000101', target: '101' } })).statusCode).toBe(201)
     expect(await refused({ lines: [LINE], fallback: { number: '+33199000101', onUnavailable: true } })).toEqual([409, 'OPERATOR_FALLBACK_LOOP', 'operator.fallback.number'])
+    // Nor the work number of a member, which its blocks cover.
+    const userId = (await store.getMappingByExtension('A', '101'))!.userId
+    await store.putOperatorState('A', `member:${userId}`, { workPhone: '+33199000105' })
+    expect(await refused({ lines: [LINE], fallback: { number: '+33199000105', onUnavailable: true } }, 'main', { numbers: [{ first: '+33199000105', last: '+33199000105' }] })).toEqual([409, 'OPERATOR_FALLBACK_LOOP', 'operator.fallback.number'])
     // Nor a line of a trunk, nor the number a trunk presents (review 10b, n°26).
     expect(await refused({ lines: [LINE, LINE2], fallback: { number: '+33199000200', onUnavailable: true } })).toEqual([409, 'OPERATOR_FALLBACK_LOOP', 'operator.fallback.number'])
     expect(await refused({ lines: [LINE2], fallback: { number: '+33199000100', onUnavailable: true } })).toEqual([409, 'OPERATOR_FALLBACK_LOOP', 'operator.fallback.number'])
