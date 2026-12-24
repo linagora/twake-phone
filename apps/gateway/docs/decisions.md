@@ -190,3 +190,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Khaled Ferjani.
 - Why: the secret opens the contacts of anyone, so it stays on the server, and the email it searches with must not be the person's to choose. The other modes do not promise that.
 - Scope: `apps/gateway` (`contact-search.ts`, `app.ts`, `main.ts`). Common Contacts gives no phone number: a contact who is not a colleague cannot be called from the search.
+
+## 2026-12-24, [Architecture] The store no longer names the organisation in each transaction
+
+- Decision: the store no longer sets `app.org_id`. This replaces "The store names the organisation in each transaction", and answers the open question of "No row level security": the second database role stays.
+- Decided by: Crash-- (CTO), 2026-12-24.
+- Why: only the policies of row level security would read this setting, and the store does not use row level security. The store keeps the organisations apart in its own code.
+- Scope: `apps/gateway` (`store/pg.ts`). The schema does not change: no migration had added a policy. A method of one statement runs it in one round trip, without a transaction around it, and a deadlock still runs it again once. Two checks move from `store.spec.ts` to `pg-two-roles.spec.ts`: the list of the methods that work across organisations, now by the database role they use, and the call in `isolation.spec.ts` for each method that reaches a table with a `tenant_id`.
