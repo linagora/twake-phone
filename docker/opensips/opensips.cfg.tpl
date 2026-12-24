@@ -232,6 +232,9 @@ loadmodule "cfgutils.so"
 modparam("cfgutils", "shvset", "no4c_until=i:0")
 # The table of step 5 (`push_targets`) likewise: when the database says it is missing, nobody is woken for 30 s.
 modparam("cfgutils", "shvset", "no5_until=i:0")
+# The BYEs of the trunk made to wait this second (the main route).
+modparam("cfgutils", "shvset", "bye_second=i:0")
+modparam("cfgutils", "shvset", "bye_waits=i:0")
 # The last organisation whose numbers timer_route[default_trunk] read: the next run begins with the one after it.
 modparam("cfgutils", "shvset", "dt_last=s:0")
 # Whether the phone access of Meet's rooms is on (step 8, ADR 0018): MEET_SIP set (entrypoint.sh); and its access
@@ -606,6 +609,29 @@ route {
 			}
 			t_relay();
 			exit;
+		}
+		# acc attaches the CDR to the dialog just after the 200 left: a BYE another process handles meanwhile would end
+		# the dialog before, without a CDR. One this early waits a moment ($DLG_lifetime, in whole seconds), unless the
+		# dialog is over already ($DLG_status 5: a BYE sent again). The wait holds this process: on the trunk's socket,
+		# five a second at most (two processes for the calls of everyone).
+		if (is_method("BYE") && load_dialog_ctx($ci, "callid")) {
+			$var(age) = $DLG_lifetime;
+			$var(state) = $DLG_status;
+			unload_dialog_ctx();
+			if ($var(age) < 2 && $var(state) < 5) {
+				$var(wait) = 1;
+				if ($socket_in(ip) == "${TRUNK_LISTEN_IP}" && $socket_in(port) == ${TRUNK_PORT}) {
+					if ($shv(bye_second) != $Ts) {
+						$shv(bye_second) = $Ts;
+						$shv(bye_waits) = 0;
+					}
+					$shv(bye_waits) = $shv(bye_waits) + 1;
+					if ($shv(bye_waits) > 5)
+						$var(wait) = 0;
+				}
+				if ($var(wait) == 1)
+					usleep(20000);
+			}
 		}
 		if (!loose_route()) {
 			if ($var(stranger) == 1)

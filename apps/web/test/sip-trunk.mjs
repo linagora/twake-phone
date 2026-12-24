@@ -108,6 +108,7 @@ const media = async () => {
   })
   let timer
   let target
+  let stopped = false
   /** What is said instead of the tone (step 11b: a phrase), 20 ms at a time, then silence; until then, the tone. */
   const said = []
   let quiet = false
@@ -117,9 +118,9 @@ const media = async () => {
   return {
     port: socket.address().port,
     stats,
-    /** Sends to `to` from now on (a new answer moves it). */
+    /** Sends to `to` from now on (a new answer moves it); nothing once stopped (a BYE may come before the answer). */
     start(to) {
-      if (!to) return
+      if (!to || stopped) return
       target = to
       if (timer) return
       timer = setInterval(() => {
@@ -173,6 +174,7 @@ const media = async () => {
       }
     },
     stop() {
+      stopped = true
       clearInterval(timer)
       timer = undefined
       try {

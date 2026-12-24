@@ -107,3 +107,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: LiveKit SIP and Wazo call the address of a socket, which names no organisation, and extension 101 exists in several.
 - Scope: the main route. The grant is still checked and taken in `route[meet_source]`. LiveKit SIP keeps one account for the whole stack. Completes ADR 0018, 0033 and 0036.
+
+## 2026-12-24, [Tech] The BYE of a call just answered waits 20 ms
+
+- Decision: OpenSIPS holds the BYE of a call answered less than 2 seconds ago for 20 ms, before the dialog sees it. On the trunk's socket, five BYEs a second at most wait.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: acc attaches the CDR to the dialog just after the 200 leaves, and another process may handle the BYE meanwhile. The wait holds one SIP process, which is why older calls do not wait. The trunk's socket has two processes for the calls of every organisation.
+- Scope: the main route (`docker/opensips/opensips.cfg.tpl`).

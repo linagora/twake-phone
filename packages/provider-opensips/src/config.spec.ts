@@ -741,6 +741,15 @@ describe.skipIf(!hasEnvsubst)('docker/opensips', () => {
     expect(defaults).toContain('modparam("cfgutils", "shvset", "meet_max_sec=i:7200")')
   })
 
+  it("makes the BYE of a call just answered wait before the dialog sees it, five a second at most on the trunk's socket", () => {
+    const { cfg } = render()
+    const inDialog = cfg.slice(cfg.indexOf('\tif (has_totag()) {'), cfg.indexOf('if (!loose_route()) {'))
+    expect(inDialog).toContain('if ($var(age) < 2 && $var(state) < 5) {')
+    expect(inDialog).toContain('if ($shv(bye_waits) > 5)\n\t\t\t\t\t\t$var(wait) = 0;')
+    expect(inDialog).toContain('usleep(20000);')
+    expect(cfg.match(/usleep\(/g)).toHaveLength(1)
+  })
+
   it('announces a call once nothing can refuse it without a transaction: after lookup and rtpengine, just before the relay', () => {
     const { cfg } = render()
     const section = (name: string, next: string) => cfg.slice(cfg.indexOf(`\n${name} {`), cfg.indexOf(`\n${next} {`))
