@@ -1,3 +1,4 @@
+import '../test/own-database.mjs'
 import { describe, expect, it } from 'vitest'
 import { SubscriberProvisioner } from '@twake/provider-opensips'
 import type { MediaProvider, TelephonyProvider } from '@twake/telephony-provider-sdk'
@@ -8,6 +9,8 @@ import type { PlatformQueueClient } from './platform-queue.js'
 import { storedOpensipsFactory, type StoredOpensipsConfig } from './providers.js'
 import { ProviderRegistry } from './registry.js'
 import { MemoryStore } from './store/memory.js'
+import { PgStore } from './store/pg.js'
+import type { Store } from './store/types.js'
 
 const deployment: StoredOpensipsConfig = {
   websocketUrl: 'wss://sip.example.test/ws',
@@ -20,9 +23,8 @@ const browser = { id: 'b', type: 'browser' as const, label: 'Browser' }
 const versions = { rows: [{ table_name: 'subscriber', table_version: 8 }, { table_name: 'acc', table_version: 7 }, { table_name: 'missed_calls', table_version: 5 }] }
 const mediaOf = (registry: ProviderRegistry, tenantId: string) => registry.forTenant(tenantId) as TelephonyProvider & MediaProvider
 
-const setup = async (mainDomain = 'sip.example.test') => {
+const setup = async (mainDomain = 'sip.example.test', store: Store = new MemoryStore()) => {
   const main = { ...withoutEvents, domain: mainDomain }
-  const store = new MemoryStore()
   const queries: [string, unknown[]][] = []
   const pool = {
     query: async (text: string, params?: unknown[]) => {
@@ -135,6 +137,26 @@ describe('OrganisationPhones', () => {
     expect(await seats('acme', 5, '2026-12-24T11:00:00.000Z')).toBe('unchanged')
     expect(registry.serves('acme')).toBe(false)
     await registry.closeAll()
+  })
+
+  const stores: [string, () => Promise<Store & { close?: () => Promise<void> }>][] = [['memory', async () => new MemoryStore()]]
+  if (process.env.TEST_DATABASE_URL) {
+    stores.push(['PostgreSQL', async () => {
+      const store = new PgStore(process.env.TEST_DATABASE_URL!)
+      await store.migrate()
+      return store
+    }])
+  }
+  it.each(stores)('counts an event dated after now as said now: what is said later is followed (%s)', async (_, open) => {
+    const store = await open()
+    const { registry, seats, providerOf, warnings } = await setup(undefined, store)
+    expect(await seats('acme', 5, '2099-01-01T00:00:00.000Z')).toBe('applied')
+    expect(warnings).toEqual(['organisation event: dated after now, counted as said now'])
+    expect(await seats('acme', 0, new Date(Date.now() + 5_000).toISOString())).toBe('applied')
+    expect((await providerOf('acme'))?.suspended).toBe(true)
+    expect(warnings).toHaveLength(1)
+    await registry.closeAll()
+    await store.close?.()
   })
 
   it('keeps the extension of a member told of before the organisation got its seats: it works once it has them', async () => {
