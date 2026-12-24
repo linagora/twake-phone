@@ -15,6 +15,8 @@ export interface OrganisationPhonesOptions {
 }
 
 const ORGANISATION = 'organisation'
+/** How far the platform's clock may be ahead of this one before the date of an event is no longer believed. */
+const CLOCK_TOLERANCE_MS = 60_000
 /** The account table of OpenSIPS takes no longer domain. */
 const DOMAIN_MAX = 64
 
@@ -55,8 +57,13 @@ export class OrganisationPhones {
     // An update that says nothing of the seats is about something else.
     const seats = event === 'b2b.organization.deleted' ? 0 : event === 'b2b.organization.updated' && typeof body.phoneSeats === 'number' ? body.phoneSeats : undefined
     if (!tenantId || seats === undefined) return 'ignored'
-    // Without a valid time it counts as the oldest, as a member event does.
-    const at = (typeof body.timestamp === 'string' && Date.parse(body.timestamp)) || 0
+    // Without a valid time it counts as the oldest, as a member event does. One dated after now would keep the later
+    // ones out: said now.
+    const said = (typeof body.timestamp === 'string' && Date.parse(body.timestamp)) || 0
+    const now = Date.now()
+    const ahead = said > now + CLOCK_TOLERANCE_MS
+    const at = ahead ? now : said
+    if (ahead) log?.warn({ tenantId, event }, 'organisation event: dated after now, counted as said now')
     const known = (await store.getOperatorState(tenantId, ORGANISATION)) as { at?: number } | undefined
     if (at < (known?.at ?? 0)) return 'unchanged'
     // Before the rest: an event given again after a crash in between is not older than itself, and does it again.

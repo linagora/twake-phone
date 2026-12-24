@@ -389,3 +389,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: the person who saves the trunk corrects the same thing in both cases, the host they wrote.
 - Scope: `apps/gateway` (`trunk-addresses.ts`), the save of a trunk and `GET /admin/trunks/status`.
+
+## 2026-12-24, [Tech] An organisation event dated after now counts as said now
+
+- Decision: an organisation event whose date is more than a minute after the time it is received is kept with the time it is received, and a warning is logged. A member event already does so.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: the events said later about the organisation are still followed.
+- Scope: `apps/gateway` (`organisation-phones.ts`).
