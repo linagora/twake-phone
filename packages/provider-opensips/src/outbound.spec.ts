@@ -277,6 +277,12 @@ if (process.env.TEST_DATABASE_URL) {
       expect((await ask('101', { user: 1, key: 'f', min: 5 })).max_sec).toBe(550)
     })
 
+    it('releases the minutes set aside for calls of its tenant only', async () => {
+      await pool.query("INSERT INTO outbound_reservations (call_key, tenant_id, subject, seconds, until) SELECT md5(c), t, '101', 60, now() + interval '1 hour' FROM (VALUES ('a', 'spec-A'), ('b', 'spec-A'), ('c', 'spec-B')) AS v(c, t)")
+      await new OutboundTables({ pool, ready, tenantId: 'spec-A' }).release(['a', 'c'])
+      expect((await pool.query('SELECT call_key FROM outbound_reservations ORDER BY call_key')).rows.map(r => r.call_key)).toEqual(['b', 'c'].map(k => md5(k)).sort())
+    })
+
     it('gives two calls asked at the same instant the same outcome every time, whichever PostgreSQL serves first, never more than is left (second review 6b, n°3)', async () => {
       const t = new OutboundTables({ pool, ready, tenantId: 'spec-A' })
       await t.set({ caps: { concurrent: null, dailyMinutes: null } }, [{ id: 'p', allowed: ['fixed'], caps: { concurrent: 2, dailyMinutes: 10 } }], [{ userId: 'alice', profileId: 'p' }])

@@ -93,3 +93,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing trunks per organisation (ADR 0036). Not yet confirmed by Quentin Valmori.
 - Why: every organisation shares this socket, and each one declares the addresses its calls come from.
 - Scope: the top of the main route, entrypoint.sh. An operator that calls every organisation from one address shares one count: raise `TRUNK_DENSITY` past some 100 new calls a second.
+
+## 2026-12-24, [Architecture] The Gateway compares its answered calls with OpenSIPS at each renewal
+
+- Decision: at each renewal of its subscription, the provider asks OpenSIPS for the dialog of each answered call it knows (`dlg_list_ctx`). A call without one twice in a row is over since the first time, and the minutes set aside for it are released.
+- Decided by: the brief of the task (main session, 2026-12-24). Not yet confirmed by Quentin Valmori.
+- Why: the end of a call comes in one UDP datagram; without it, the call stayed in progress until the next resync.
+- Scope: tracker.ts, index.ts, outbound.ts. Two reads, since one alone could be wrong about a call that is changing. Completes ADR 0011.

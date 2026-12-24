@@ -741,4 +741,10 @@ export class OutboundTables {
       client?.release()
     }
   }
+
+  /** Releases the minutes set aside for these calls (their Call-IDs), over without a CDR. */
+  async release(callIds: string[]) {
+    await this.opts.ready?.()
+    await this.opts.pool.query('DELETE FROM outbound_reservations WHERE tenant_id = $1 AND call_key IN (SELECT md5(c) FROM unnest($2::text[]) AS w(c))', [this.tenantId, callIds])
+  }
 }
