@@ -9,7 +9,7 @@ export interface Me {
   displayName: string
   extension?: string
   /** What this platform offers; absent on an older Gateway. */
-  features?: { admin?: boolean; supervision?: boolean }
+  features?: { admin?: boolean; supervision?: boolean; peopleSearch?: boolean }
 }
 
 interface Gateway {
