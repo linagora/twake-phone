@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { I18n as TwakeI18n } from 'twake-i18n'
-import { detectLang, readStoredLang, storeLang, translate, type Key, type Lang } from './index.js'
+import { detectLang, readParentLang, readStoredLang, storeLang, translate, type Key, type Lang } from './index.js'
 
 interface I18n {
   lang: Lang
@@ -11,7 +11,7 @@ interface I18n {
 const I18nContext = createContext<I18n | null>(null)
 
 export const I18nProvider = ({ children }: { children: ReactNode }) => {
-  const [lang, setLangState] = useState<Lang>(() => detectLang(undefined, readStoredLang()))
+  const [lang, setLangState] = useState<Lang>(() => detectLang(undefined, readStoredLang(), readParentLang()))
   const setLang = useCallback((l: Lang) => {
     storeLang(l)
     setLangState(l)

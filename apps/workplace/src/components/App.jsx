@@ -30,7 +30,15 @@ const postToFrame = (frame, origin, number) =>
     frame.postMessage({ type: DIAL_MESSAGE, number, id }, origin)
   })
 
+/** TwakePhone speaks the language of the instance (apps/web, src/i18n), unless the person chose one in its settings. */
+const withLang = (address, lang) => {
+  const url = new URL(address)
+  url.searchParams.set('lang', lang)
+  return url.toString()
+}
+
 const Phone = ({ url }) => {
+  const { lang } = useI18n()
   const { isReady, urlToLoad } = useExternalBridge(url)
   // The CALL intent of another app reaches the dialer of this frame (never dialled: TwakePhone waits for the click).
   const dial = useCallback(
@@ -48,7 +56,7 @@ const Phone = ({ url }) => {
     <iframe
       id="embeddedApp"
       title="Twake Phone"
-      src={isReady ? urlToLoad : null}
+      src={isReady && urlToLoad ? withLang(urlToLoad, lang) : null}
       allow="microphone; autoplay; clipboard-write"
     ></iframe>
   )

@@ -39,6 +39,7 @@ describe('TopBar', () => {
     localStorage.setItem('twakephone.lang', 'fr')
     framed.mockReturnValue(false)
     phone.soundBlocked = false
+    phone.state = 'registered'
     auth.platform = null
     onSignOut.mockClear()
     host = document.body.appendChild(document.createElement('div'))
@@ -88,14 +89,18 @@ describe('TopBar', () => {
     expect(at('twake-bar-user-menu')?.textContent).toContain('alice@example.org')
   })
 
-  it('leaves the bar to the page that frames the app, and keeps the state of the phone and the sign-out', async () => {
+  it('leaves the bar to the page that frames the app, and takes no room while the phone works', async () => {
     framed.mockReturnValue(true)
     await mount()
+    expect(host.textContent).toBe('')
+  })
+
+  it('framed, says when the phone does not work', async () => {
+    framed.mockReturnValue(true)
+    phone.state = 'failed'
+    await mount()
     expect(at('twake-bar')).toBeNull()
-    expect(at('who')?.textContent).toBe('Alice Martin · Poste 101')
-    expect(at('phone-state')?.textContent).toBe('En ligne')
-    act(() => host.querySelector<HTMLElement>('[aria-label="Se déconnecter"]')!.click())
-    expect(onSignOut).toHaveBeenCalledOnce()
+    expect(at('phone-state')?.textContent).toBe('Téléphonie indisponible')
   })
 
   it('offers the click the browser wants before any sound', async () => {

@@ -24,6 +24,8 @@ const HOST_BUNDLE = join(here, '../node_modules/.cache/twakephone-e2e-host.js')
 const TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.png': 'image/png', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.json': 'application/json' }
 const AUDIENCE = 'twakephone-gateway'
 
+/** Screenshots for a review, into the folder E2E_SHOTS names (none without it). */
+const shot = (page, name) => (process.env.E2E_SHOTS ? page.screenshot({ path: `${process.env.E2E_SHOTS}/${name}.png` }) : undefined)
 const step = (name, fn) => fn().then(() => console.log(`ok   ${name}`), err => { console.log(`FAIL ${name}`); throw err })
 const expectEqual = (actual, expected, what) => {
   if (actual !== expected) throw new Error(`${what}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`)
@@ -139,7 +141,8 @@ const web = await serveApp({
 })
 
 const browser = await chromium.launch({ ...(process.env.PLAYWRIGHT_CHROMIUM ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM } : {}) })
-const context = await browser.newContext({ locale: 'fr-FR' })
+// An English browser on a French instance: what is in French below is so because the instance is.
+const context = await browser.newContext({ locale: 'en-US' })
 await context.route(/fonts\.g(static|oogleapis)\.com/, route => route.fulfill({ status: 200, contentType: 'text/css', body: '' }))
 const workplace = await context.newPage()
 workplace.on('pageerror', err => console.log('page error:', err.message))
@@ -170,17 +173,21 @@ try {
     await popup.getByRole('button', { name: 'Sign-in' }).click()
     await popup.getByRole('button', { name: 'Continue' }).click()
     await popup.waitForEvent('close')
-    await phoneFrame().getByTestId('who').getByText('Alice Martin').waitFor()
+    await phoneFrame().getByRole('link', { name: 'Réglages' }).click()
+    await phoneFrame().getByText('Alice Martin').waitFor()
+    await phoneFrame().getByRole('button', { name: 'Se déconnecter' }).waitFor()
+    await shot(workplace, 'framed-settings')
   })
   await step('a Workplace link to a number opens the dialer of the frame on it (ADR 0031: filled, not dialled); the new frame signs in without a click', async () => {
     // Opened as a link opens it: a new page load (a change of the hash alone would not reload the app).
     await workplace.goto('about:blank')
     await workplace.goto(`${stackOrigin}/#/bridge/?dial=${encodeURIComponent('06 12 34 56 02')}`)
     await workplace.waitForFunction(origin => document.getElementById('embeddedApp')?.src.startsWith(`${origin}/?dial=`), webOrigin)
-    await phoneFrame().getByTestId('who').getByText('Alice Martin').waitFor()
+    await phoneFrame().getByLabel('Numéro à appeler').waitFor()
     expectEqual(await phoneFrame().getByLabel('Numéro à appeler').inputValue(), '+33612345602', 'number in the framed dialer')
+    await shot(workplace, 'framed-dialer')
   })
-  const drive = await context.newPage()
+  const drive= await context.newPage()
   drive.on('pageerror', err => console.log('drive page error:', err.message))
   drive.on('console', m => process.env.DEBUG_E2E && console.log('drive console:', m.type(), m.text()))
   drive.on('request', r => process.env.DEBUG_E2E && console.log('drive request:', r.method(), r.url()))
@@ -197,6 +204,13 @@ try {
     await until(async () => (await phoneFrame().getByLabel('Numéro à appeler').inputValue()) === '+33612345609', 'number in the framed dialer')
     workplace.off('request', onRequest)
     expectEqual(calls.length, 0, 'calls placed')
+  })
+  await step('framed, the settings sign out of TwakePhone, and the sign-in comes back', async () => {
+    await phoneFrame().getByRole('link', { name: 'Réglages' }).click()
+    await phoneFrame().getByRole('button', { name: 'Se déconnecter' }).click()
+    // The provider asks to confirm, in the frame, then sends the person back.
+    await phoneFrame().getByRole('button', { name: 'Yes, sign me out' }).click()
+    await phoneFrame().getByRole('button', { name: 'Se connecter' }).waitFor()
   })
   await step('a Twake Phone window whose frame is not signed in does not swallow the number: the app is opened on it', async () => {
     await workplace.close()
