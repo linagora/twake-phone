@@ -98,7 +98,9 @@ describe('settingsFromEnv', () => {
     expect(settingsFromEnv(base).ignored).toEqual([])
     // Compose and Kubernetes pass a variable left empty: nothing to say about it.
     expect(settingsFromEnv({ ...base, OIDC_PROMPT: '', OIDC_RESOURCE: '' }).ignored).toEqual([])
-    expect(settingsFromEnv({ ...base, OIDC_PROMPT: 'consent', OIDC_RESOURCE: 'https://phone-api.example.org' }).ignored).toEqual(['OIDC_PROMPT', 'OIDC_RESOURCE'])
+    const old = settingsFromEnv({ ...base, OIDC_PROMPT: 'consent', OIDC_RESOURCE: 'https://phone-api.example.org', WORKPLACE_APP_ORIGINS: 'https://*-phone.example.org' })
+    expect(old.ignored).toEqual(['OIDC_PROMPT', 'OIDC_RESOURCE', 'WORKPLACE_APP_ORIGINS'])
+    expect(old.config).toEqual(settingsFromEnv(base).config)
   })
   it('gives the origins of the workplaces to the app and to the policy, https only', () => {
     const platformOrigins = ['https://*.a.example.org', 'https://*.b.example.org']

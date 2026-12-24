@@ -15,16 +15,22 @@ export interface AppConfig {
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null
 
+const httpsOrigins = (name: string, value: unknown): string[] | undefined => {
+  if (value === undefined) return undefined
+  if (!Array.isArray(value) || !value.every((o): o is string => typeof o === 'string' && o.startsWith('https://'))) throw new Error(`config.json: ${name} must be a list of https origins`)
+  return value
+}
+
 /** Validates what config.json says: a missing field is a deployment error, named as such. */
 export const parseConfig = (raw: unknown): AppConfig => {
   if (!isRecord(raw)) throw new Error('config.json: not an object')
-  const { gatewayUrl, oidc, contactsUrl, platformOrigins } = raw
+  const { gatewayUrl, oidc, contactsUrl } = raw
   if (typeof gatewayUrl !== 'string' || !/^https?:\/\//.test(gatewayUrl)) throw new Error('config.json: gatewayUrl must be an http(s) URL')
   if (!isRecord(oidc)) throw new Error('config.json: oidc is required')
   if (typeof oidc.authority !== 'string' || !/^https?:\/\//.test(oidc.authority)) throw new Error('config.json: oidc.authority must be an http(s) URL')
   if (typeof oidc.clientId !== 'string' || !oidc.clientId) throw new Error('config.json: oidc.clientId is required')
   if (contactsUrl !== undefined && (typeof contactsUrl !== 'string' || !/^https?:\/\//.test(contactsUrl))) throw new Error('config.json: contactsUrl must be an http(s) URL')
-  if (platformOrigins !== undefined && !(Array.isArray(platformOrigins) && platformOrigins.every(o => typeof o === 'string' && o.startsWith('https://')))) throw new Error('config.json: platformOrigins must be a list of https origins')
+  const platformOrigins = httpsOrigins('platformOrigins', raw.platformOrigins)
   return {
     gatewayUrl: gatewayUrl.replace(/\/+$/, ''),
     oidc: {

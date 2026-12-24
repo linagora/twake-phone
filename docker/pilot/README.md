@@ -38,7 +38,7 @@ PILOT_URL=https://phone.example.org ALICE_PASSWORD=... BOB_PASSWORD=... yarn e2e
 
 `./init.sh phone.example.org vous@example.org` (sans `--demo`) laisse à remplir dans `.env` :
 
-- **Identité.** Un client OIDC public `twakephone-web` (code + PKCE S256, sans secret), URL de retour `https://<domaine>/callback`, URL après déconnexion `https://<domaine>/`, origine web `https://<domaine>`. Son jeton d'accès doit être un JWT dont l'audience est la passerelle (`twakephone-gateway` : un « audience mapper » sur Keycloak, une audience additionnelle sur LemonLDAP::NG), et pas l'identifiant du client `twakephone-web` ([pourquoi](../../docs/CONFIGURATION.md#jeton-daccès-de-lapp-web)). Dans `.env` : `OIDC_AUTHORITY` (l'émetteur), `JWT_ISSUER` (le même), `JWT_JWKS_URL` (ses clés), `JWT_AUDIENCE`. `JWT_USER_CLAIM` est la revendication qui porte l'`uuid` du membre, celui des événements (`preferred_username` par défaut). Administrateurs : `ADMIN_USERS`, une liste de ces identifiants, ou un rôle du jeton (`JWT_ROLES_CLAIM`, `ADMIN_ROLE`, `twakephone-admin` par défaut).
+- **Identité.** Un client OIDC public `twakephone-web` (code + PKCE S256, sans secret), URL de retour `https://<domaine>/callback`, URL après déconnexion `https://<domaine>/`, origine web `https://<domaine>`. Son jeton d'accès doit être un JWT dont l'audience est la passerelle (`twakephone-gateway` : un « audience mapper » sur Keycloak, une audience additionnelle sur LemonLDAP::NG), et pas l'identifiant du client `twakephone-web` ([pourquoi](../../docs/CONFIGURATION.md#jeton-daccès-de-lapp-web)). Dans `.env` : `OIDC_AUTHORITY` (l'émetteur), `JWT_ISSUER` (le même), `JWT_JWKS_URL` (ses clés), `JWT_AUDIENCE`. `JWT_USER_CLAIM` est la revendication qui porte l'`uuid` du membre, celui des événements (`preferred_username` par défaut). Administrateurs : `ADMIN_USERS`, une liste de ces identifiants, ou un rôle du jeton (`JWT_ROLES_CLAIM`, `ADMIN_ROLE`, `twakephone-admin` par défaut). Pour plusieurs organisations : `MULTI_TENANT=1` et `JWT_TENANT_CLAIM`, la revendication qui porte l'organisation de la personne ; sans elle, la passerelle ne démarre pas.
 - **Postes.** `RABBITMQ_URL`, le RabbitMQ de la plateforme (`amqps://` pour un serveur distant), et `DEFAULT_TENANT`, l'identifiant de votre organisation (l'`organizationId` des événements). La passerelle fait les comptes SIP à partir des événements `b2b.member.*`. Un poste (comme un numéro de groupe) a 2 à 6 chiffres, le premier n'étant pas 0 : composé, tout autre numéro serait pris pour un numéro public ; un poste qui n'en est pas un est refusé, avec un avertissement au journal.
 
 ## Sans nom public (`TLS=internal`)
@@ -209,6 +209,27 @@ La passerelle ne bascule rien à la panne : c'est le renvoi sur indisponibilité
 | Arrêter, redémarrer | `docker compose down`, `docker compose up -d --wait` (les données restent dans les volumes) |
 | Sauvegarder | `.env` (sans `SECRETS_KEY`, les secrets SIP de la base sont illisibles), et `docker compose exec -e PGPASSWORD="$(sed -n 's/^POSTGRES_PASSWORD=//p' .env)" postgres pg_dump -U twake -h 127.0.0.1 -p 54320 twake > twakephone.sql` ; en démo, le volume de Keycloak |
 | Console de Keycloak (`demo`) | fermée depuis Internet ; par un tunnel : `ssh -L 8180:127.0.0.1:8180 <machine>`, puis `http://localhost:8180/auth/admin` (`admin` / `KEYCLOAK_ADMIN_PASSWORD`) |
+
+### Deux rôles PostgreSQL
+
+Par défaut, la passerelle se connecte avec un seul rôle, `twake`. Pour lui en donner [deux](../../docs/CONFIGURATION.md#deux-rôles-postgresql), sur un kit déjà démarré, depuis ce dossier :
+
+```bash
+app=$(openssl rand -hex 18)
+owner=$(sed -n 's/^POSTGRES_PASSWORD=//p' .env)
+docker compose exec -T -e PGPASSWORD="$owner" postgres psql -U twake -h 127.0.0.1 -p 54320 -v ON_ERROR_STOP=1 twake <<SQL &&
+UPDATE provider_configs SET config = jsonb_set(config, '{subscriberDbUrlRef}', '"env:OPENSIPS_DB_URL"')
+WHERE config->>'subscriberDbUrlRef' = 'env:DATABASE_URL';
+CREATE ROLE twakephone_app LOGIN PASSWORD '$app';
+SQL
+cat >> .env <<ENV
+DATABASE_URL=postgres://twakephone_app:$app@127.0.0.1:54320/twake
+SYSTEM_DATABASE_URL=postgres://twake:$owner@127.0.0.1:54320/twake
+ENV
+docker compose up -d --wait gateway
+```
+
+Les mots de passe restent dans `.env`, que `init.sh` crée lisible par son seul propriétaire. Pour revenir à un seul rôle, retirer ces deux lignes de `.env` et relancer la dernière commande.
 
 ### Repartir de zéro
 

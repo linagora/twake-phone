@@ -1,6 +1,6 @@
 {
   "name": "@twake/phone-web",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "TwakePhone web application: standalone React app, OIDC sign-in, Telephony Gateway client.",
   "license": "AGPL-3.0",
@@ -27,7 +27,6 @@
     "@mui/material": "^9.5.0",
     "@twake/softphone": "*",
     "@twake/telephony-client": "*",
-    "cozy-intent": "^2.31.1",
     "react": "18.3.1",
     "react-dom": "18.3.1",
     "react-router-dom": "^7.18.4",

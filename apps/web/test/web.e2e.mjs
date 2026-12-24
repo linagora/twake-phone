@@ -750,7 +750,7 @@ try {
     await forwarded.getByText('Renvoyé au numéro de repli').waitFor()
     await forwarded.getByText('Manqué', { exact: true }).waitFor()
   })
-  await step('Récents shows a call from a colleague by their extension, by day; the row calls back (to the keypad here, no softphone), Manqués keeps only the missed calls', async () => {
+  await step('Récents shows a call from a colleague by their name and extension, by day; the row calls back (to the keypad here, no softphone), Manqués keeps only the missed calls', async () => {
     // Jean (102) called Alice, who answered.
     const call = { id: 'e2e-jean-calls@192.0.2.10', direction: 'inbound', remoteNumber: '102', startedAt: new Date(Date.now() - 4000).toISOString() }
     platform.tell('101', { type: 'call.ringing', timestamp: call.startedAt, payload: { call: { ...call, state: 'ringing' } } })
@@ -758,7 +758,7 @@ try {
     const endedAt = new Date().toISOString()
     platform.tell('101', { type: 'call.ended', timestamp: endedAt, payload: { call: { ...call, state: 'ended', endedAt } } })
     await page.getByRole('heading', { level: 2, name: "Aujourd'hui" }).waitFor()
-    const jean = page.locator('[data-testid=recents] > li').filter({ has: page.getByTestId('recent-number').getByText('102', { exact: true }) })
+    const jean = page.locator('[data-testid=recents] > li').filter({ has: page.getByTestId('recent-number').getByText('Jean Dupont (102)', { exact: true }) })
     await jean.waitFor()
     // Copy, then the phone.
     expectEqual(JSON.stringify(await jean.locator('button[aria-label]').evaluateAll(bs => bs.map(b => b.getAttribute('aria-label').replace(/ \(.*/, '')))), JSON.stringify(['Copier le 102', 'Appeler le 102']), 'icons of the row')
@@ -768,7 +768,7 @@ try {
     await page.getByRole('button', { name: 'Tous' }).click()
     await jean.hover()
     await shot(page, 'recents')
-    await jean.getByRole('button', { name: /^Rappeler 102 \(Entrant, / }).click()
+    await jean.getByRole('button', { name: /^Rappeler Jean Dupont \(102\) \(Entrant, / }).click()
     await page.getByRole('heading', { level: 1, name: 'Téléphone' }).waitFor()
     expectEqual(await page.getByLabel('Numéro à appeler').inputValue(), '102', 'number sent to the keypad')
   })

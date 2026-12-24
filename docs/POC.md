@@ -1,5 +1,7 @@
 # Twake Phone (README d'origine du POC)
 
+> **Historique.** Ce document décrit le POC d'origine, pas le dépôt actuel : `phone-link`, `phone-widget` et l'intent `CALL`, cités plus bas, n'y sont plus. Voir le [README courant](../README.md).
+
 *Le code du POC décrit ici (app Phone Cozy, PBX de dev MiniPBX, `sip-media`, stack de dev et ses scripts) a été retiré du dépôt à la PR 3c, `provider-asterisk` et le guide du PBX externe (`PBX-REQUIREMENTS.md`) à la PR 4c ; l'historique Git les conserve.*
 
 *README du POC <https://ci.linagora.com/tdelobelle/poc-twake-phone>, conservé tel quel sauf les liens, réécrits pour ce dossier. Le README courant du dépôt est [à la racine](../README.md).*

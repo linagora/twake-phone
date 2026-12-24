@@ -66,3 +66,24 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: rezk2ll (platform team), request that the app sign in without a click, 2026-12-24
 - Why: the other Twake apps are whole pages and go to the identity provider by themselves. A call in progress still ends first.
 - Scope: `apps/web`, `apps/workplace`
+
+## 2026-12-24, [Architecture] The deployment names the Workplace app that frames the phone
+
+- Decision: `WORKPLACE_APP_ORIGINS` names the origins of the Workplace app (`https://*-phone.example.org`, where `*` is a part of one name). Only that app is told the calls under way, gives orders on them and numbers to dial, and gets the person back after a sign-in. Without the variable, every page of `FRAME_ANCESTORS` and `PLATFORM_ORIGINS` does, as before, and the server warns of it when it starts.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori, who has to decide what the app does without the variable.
+- Why: all the apps of a workplace share one domain, and a CSP source cannot name one app of every workplace. The page checks what the policy cannot say.
+- Scope: `apps/web`. Another app of the platform can still frame the phone: it learns that a sign-in is needed, and can open the keypad on a number with a `?dial=` link, which calls nobody.
+
+## 2026-12-24, [Product] Twake Workplace opens Twake Phone at its own address
+
+- Decision: the app of the registry is a manifest (`manifest/manifest.webapp`) with `standalone: true`: the menu of apps opens the address of `phone.embedded-app-url` in the whole page, the same for everyone. A `web-vX.Y.Z` tag publishes it. The Workplace app that frames the phone (ADR 0032) is to be removed.
+- Decided by: Crash-- (CTO), 2026-12-24
+- Why: one address for everyone and no frame, as for Twake Mail, Space and Chat.
+- Scope: `manifest`, `apps/web`. The platform needs its `apps.enable-standalone-apps` flag; without it, the menu of apps opens the address of the app on the person's workplace, which is empty.
+
+## 2026-12-24, [Product] The Workplace app that framed the phone is removed
+
+- Decision: `apps/workplace`, its `CALL` intent and its calls widget go away, with `packages/phone-widget` and `packages/phone-link`. Twake Phone no longer exchanges messages with a page around it: `WORKPLACE_APP_ORIGINS` does nothing, and the web server says so when it is still set. `FRAME_ANCESTORS` stays, for nobody by default: framed, the app has its own top bar, and signs in with a button that opens a popup. A widget may come back later, served by `apps/web`. Replaces "In the Workplace, the page around the app goes to sign in" and "The deployment names the Workplace app that frames the phone", and "Framed, the app shows no bar" of "The app has the top bar of the Twake apps" (all same date).
+- Decided by: Crash-- (CTO), 2026-12-24
+- Why: Twake Workplace opens the phone at its own address, so nothing frames it.
+- Scope: `apps/web`, `packages`, `.github/workflows/ci.yml`. Another app opens the phone on a number with a `?dial=` link (ADR 0031), which calls nobody. The rule of the log removed with `apps/workplace` stays (Quentin Valmori, 2026-12-24): the phone does not ask for `io.cozy.contacts` nor reads the address book to name a number; until Common Contacts has a search by number, a number that is not in the directory shows as a number.

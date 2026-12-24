@@ -109,7 +109,7 @@ export const settingsFromEnv = env => {
   return {
     config,
     policy,
-    ignored: ['OIDC_PROMPT', 'OIDC_RESOURCE'].filter(name => env[name]),
+    ignored: ['OIDC_PROMPT', 'OIDC_RESOURCE', 'WORKPLACE_APP_ORIGINS'].filter(name => env[name]),
     port: Number(env.PORT ?? 8080),
     host: env.HOST ?? '0.0.0.0'
   }

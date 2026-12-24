@@ -5,7 +5,6 @@ import { isFramed } from '../embedded.js'
 import { CALLBACK_PATH, type Profile } from './oidc.js'
 import { platformOf, retryPlatform } from './platform.js'
 import { createSession, type Session } from './session.js'
-import { askWorkplaceToSignIn, leaveFor, workplaceToReturnTo } from './workplace.js'
 
 export type AuthState = { status: 'loading' } | { status: 'anonymous'; error?: string } | { status: 'signed-in'; user: Profile; platform: Sdk | null }
 
@@ -21,18 +20,15 @@ const describe = (err: unknown) => (err instanceof Error ? err.message : String(
 
 /**
  * The person's session, through the identity provider's: reused without a click when there is one, else the page goes to
- * sign in there. Framed (ADR 0032), the identity provider refuses to be shown: the page around the app goes there and comes
- * back. When it stays, the person clicks, and signs in in a popup.
+ * sign in there. Framed, the identity provider refuses to be shown: the person clicks, and signs in in a popup.
  */
 export const AuthProvider = ({ platformOrigins, children }: { platformOrigins?: string[] | undefined; children: ReactNode }) => {
   const [state, setState] = useState<AuthState>({ status: 'loading' })
   const session = useMemo(
     () =>
       createSession(() => {
-        if (isFramed()) {
-          setState({ status: 'anonymous' })
-          askWorkplaceToSignIn()
-        } else startLogin().catch((err: unknown) => setState({ status: 'anonymous', error: describe(err) }))
+        if (isFramed()) setState({ status: 'anonymous' })
+        else startLogin().catch((err: unknown) => setState({ status: 'anonymous', error: describe(err) }))
       }),
     []
   )
@@ -55,19 +51,15 @@ export const AuthProvider = ({ platformOrigins, children }: { platformOrigins?: 
     resumeSession().then(
       login => {
         // Null: the page is on its way to the identity provider.
-        if (!login) return
-        const workplace = workplaceToReturnTo(platformOrigins)
-        if (workplace) leaveFor(workplace)
-        else enter(login)
+        if (login) enter(login)
       },
       (err: unknown) => {
         const loginRequired = err instanceof LoginRequiredError
         if (window.location.pathname === CALLBACK_PATH) window.history.replaceState(null, '', loginRequired ? err.returnTo : '/')
         setState({ status: 'anonymous', ...(loginRequired ? {} : { error: describe(err) }) })
-        if (loginRequired && isFramed()) askWorkplaceToSignIn()
       }
     )
-  }, [enter, platformOrigins])
+  }, [enter])
 
   useEffect(() => onSessionEndedElsewhere(() => session.end(() => setState({ status: 'anonymous' }))), [session])
 

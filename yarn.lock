@@ -2041,14 +2041,6 @@ cosmiconfig@^7.0.0:
     path-type "^4.0.0"
     yaml "^1.10.0"
 
-cozy-intent@^2.31.1:
-  version "2.31.1"
-  resolved "https://registry.yarnpkg.com/cozy-intent/-/cozy-intent-2.31.1.tgz#912952753f41689ad9db44bece493d9f6de15ed0"
-  integrity sha512-lUAfi/gLfY8JIHkeLO7bG/3pPB0Rly2QXpPoM0ThQiH2+aXgxiKwZlz9/Ng/fBVw4642fcx80krWhrr0w8BtFQ==
-  dependencies:
-    cozy-minilog "^3.10.1"
-    post-me "0.4.5"
-
 cozy-minilog@^3.10.1:
   version "3.10.1"
   resolved "https://registry.yarnpkg.com/cozy-minilog/-/cozy-minilog-3.10.1.tgz#6fbc5dc4bf78c388d6041e113643170f02ee08f8"
@@ -4056,11 +4048,6 @@ playwright-core@^1.63.0:
   version "1.63.0"
   resolved "https://registry.yarnpkg.com/playwright-core/-/playwright-core-1.63.0.tgz#e57665bc32846c213ac39a1e4d5bc6228e76b376"
   integrity sha512-rYCsBF/M5HjUch52bbtVONEFjv6Xu8sm8h72dNlR5bzIE1fvC/bxgspzkjSfU+MweEMmPM8KJebG6nnyxo5mCg==
-
-post-me@0.4.5:
-  version "0.4.5"
-  resolved "https://registry.yarnpkg.com/post-me/-/post-me-0.4.5.tgz#6171b721c7b86230c51cfbe48ddea047ef8831ce"
-  integrity sha512-XgPdktF/2M5jglgVDULr9NUb/QNv3bY3g6RG22iTb5MIMtB07/5FJB5fbVmu5Eaopowc6uZx7K3e7x1shPwnXw==
 
 postcss@^8.5.6:
   version "8.5.29"
