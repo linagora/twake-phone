@@ -174,6 +174,9 @@ services:
       JWT_AUDIENCE: ${JWT_AUDIENCE:-twakephone-gateway}
       JWT_USER_CLAIM:
       JWT_ROLES_CLAIM:
+      # Several organisations: 1, with the claim that names a person's organisation (README, "Identité").
+      MULTI_TENANT:
+      JWT_TENANT_CLAIM:
       ADMIN_ROLE:
       ADMIN_USERS:
       HSTS_MAX_AGE:
