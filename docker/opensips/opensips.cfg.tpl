@@ -232,6 +232,8 @@ loadmodule "cfgutils.so"
 modparam("cfgutils", "shvset", "no4c_until=i:0")
 # The table of step 5 (`push_targets`) likewise: when the database says it is missing, nobody is woken for 30 s.
 modparam("cfgutils", "shvset", "no5_until=i:0")
+# The organisation whose numbers the next run of timer_route[default_trunk] reads first (its place in the list).
+modparam("cfgutils", "shvset", "dt_next=i:0")
 # Whether the phone access of Meet's rooms is on (step 8, ADR 0018): MEET_SIP set (entrypoint.sh); and its access
 # number. The Gateway reads both through the MI (shv_get) and says at its start when it has another view of them.
 modparam("cfgutils", "shvset", "meet_on=i:${MEET_ON}")
@@ -1608,11 +1610,13 @@ timer_route[default_trunk, 15] {
 	$(avp(dt_org)[*]) = NULL;
 	$(avp(dt_dom)[*]) = NULL;
 	$(avp(dt_val)[*]) = NULL;
-	if (!sql_query("SELECT sd.tenant_id, sd.domain, coalesce(t.val, '0') FROM sip_domains sd LEFT JOIN LATERAL (SELECT concat_ws('|', x.setid, x.domain, x.number_format, x.assert_identity, x.default_number, encode(convert_to(x.auth_username, 'UTF8'), 'hex'), encode(convert_to(x.auth_password, 'UTF8'), 'hex'), encode(convert_to(x.auth_realm, 'UTF8'), 'hex'), x.codec_flags) AS val FROM trunks x WHERE x.tenant_id = sd.tenant_id ORDER BY x.position LIMIT 1) t ON true ORDER BY sd.updated_at LIMIT 5000", "$avp(dt_org);$avp(dt_dom);$avp(dt_val)"))
+	if (!sql_query("SELECT o.tenant_id, o.domain, o.val FROM (SELECT DISTINCT ON (sd.tenant_id) sd.tenant_id, sd.domain, sd.updated_at, coalesce(t.val, '0') AS val FROM sip_domains sd LEFT JOIN LATERAL (SELECT concat_ws('|', x.setid, x.domain, x.number_format, x.assert_identity, x.default_number, encode(convert_to(x.auth_username, 'UTF8'), 'hex'), encode(convert_to(x.auth_password, 'UTF8'), 'hex'), encode(convert_to(x.auth_realm, 'UTF8'), 'hex'), x.codec_flags) AS val FROM trunks x WHERE x.tenant_id = sd.tenant_id ORDER BY x.position LIMIT 1) t ON true ORDER BY sd.tenant_id, sd.updated_at DESC) o ORDER BY o.updated_at, o.tenant_id LIMIT 5001", "$avp(dt_org);$avp(dt_dom);$avp(dt_val)"))
 		return;
+	if ($(avp(dt_org)[5000]) != NULL)
+		xlog("L_ERR", "default trunks: more than 5000 organisations, the last ones have none for an emergency call while the database is down\n");
 	# Every trunk before any number: the reads below may each wait for their time.
 	$var(o) = 0;
-	while ($(avp(dt_org)[$var(o)]) != NULL) {
+	while ($(avp(dt_org)[$var(o)]) != NULL && $var(o) < 5000) {
 		$var(tenant) = $(avp(dt_org)[$var(o)]);
 		$var(d_val) = $(avp(dt_val)[$var(o)]);
 		$var(o) = $var(o) + 1;
@@ -1621,11 +1625,14 @@ timer_route[default_trunk, 15] {
 			cache_store("local", "$var(d_key)", "$var(d_val)", 0);
 		}
 	}
-	# Three reads failed in a row: the database is down or slow, the next ones would each wait for their time too. What
-	# the other organisations have is kept until the next run.
+	# Three reads failed in a row: the database is down or slow, the next ones would each wait for their time too. No
+	# organisation is begun 10 s after the first either: OpenSIPS starts a run every 15 s, the one before ended or not. The
+	# next run goes on with the other organisations, which keep what they have until then.
 	$var(d_failed) = 0;
-	$var(o) = 0;
-	while ($(avp(dt_org)[$var(o)]) != NULL && $var(d_failed) < 3) {
+	$var(d_start) = $Ts;
+	$var(d_spent) = 0;
+	$var(o) = $shv(dt_next);
+	while ($(avp(dt_org)[$var(o)]) != NULL && $var(o) < 5000 && $var(d_failed) < 3 && $var(d_spent) < 10) {
 		$var(tenant) = $(avp(dt_org)[$var(o)]);
 		$var(t_domain) = $(avp(dt_dom)[$var(o)]);
 		$var(d_setid) = $(avp(dt_val)[$var(o)]{s.select,0,|}{s.int});
@@ -1679,7 +1686,11 @@ timer_route[default_trunk, 15] {
 				$var(d_failed) = $var(d_failed) + 1;
 			}
 		}
+		$var(d_spent) = $Ts - $var(d_start);
 	}
+	if ($(avp(dt_org)[$var(o)]) == NULL || $var(o) >= 5000)
+		$var(o) = 0;
+	$shv(dt_next) = $var(o);
 }
 
 # Every final failure of an emergency call tells the caller to call from another phone (Twake-Call-Refused:

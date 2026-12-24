@@ -58,7 +58,7 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decision: every 15 s OpenSIPS reads the default trunk of every organisation into its memory (`dt:<tenant>`), with the direct numbers and the sites' numbers on it, each with its own generation per organisation. An emergency call the database cannot route takes that of its caller's organisation, or none.
 - Decided by: Crash-- (CTO)
 - Why: with one shared default trunk, only one organisation could call the emergency services while the database is down. A generation of its own keeps an organisation's numbers when only its read fails.
-- Scope: route[default_trunk], timer_route[default_trunk], route[emergency_fallback]. Two more queries every 15 s for each organisation that has a trunk, 5000 organisations at most; three failures in a row end the run.
+- Scope: route[default_trunk], timer_route[default_trunk], route[emergency_fallback]. The trunks of all are one query, 5000 organisations at most (an error in the log past that). The numbers are two queries for each organisation that has a trunk: three failures in a row, or 10 s, end the run, and the next one goes on with the other organisations. Measured with 5000 organisations of 20 extensions: every number read again in 30 s, or in 2 minutes when each query takes 5 ms more; 600 organisations fit in one run then.
 
 ## 2026-12-23, [Architecture] Every organisation has its trunks in the same database
 

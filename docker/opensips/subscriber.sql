@@ -60,6 +60,7 @@ CREATE TABLE IF NOT EXISTS subscriber (
     CONSTRAINT subscriber_account_idx UNIQUE (username, domain)
 );
 CREATE INDEX IF NOT EXISTS subscriber_username_idx ON subscriber (username);
+CREATE INDEX IF NOT EXISTS subscriber_domain_idx ON subscriber (domain);
 INSERT INTO version (table_name, table_version) VALUES ('subscriber', 8)
   ON CONFLICT (table_name) DO NOTHING;
 
