@@ -32,19 +32,14 @@ export const parseUserMap = (spec = ''): { userId: string; extension: string }[]
     })
 
 /**
- * Seeds the mappings of DEV_USER_MAP (USER_EXTENSIONS of the pilot kit) where none exists: what an administrator or the
- * directory wrote since is never undone. An emergency number (or another short number of the French plan) is nobody's
- * extension: dialled, it goes to the operator (ADR 0016); nor is the access number of Meet's rooms (`accessNumber`,
- * step 8: dialled, it goes to LiveKit SIP). Such an entry is left out, and `warn` says so.
+ * Seeds the mappings of DEV_USER_MAP where none exists: what an administrator or a member event wrote since is never
+ * undone. An emergency number (or another short number of the French plan) is nobody's extension: dialled, it goes to
+ * the operator (ADR 0016). Such an entry is left out, and `warn` says so.
  */
-export const seedUserMap = async (store: Store, tenantId: TenantId, spec: string | undefined, warn: (message: string) => void, accessNumber?: string) => {
+export const seedUserMap = async (store: Store, tenantId: TenantId, spec: string | undefined, warn: (message: string) => void) => {
   for (const m of parseUserMap(spec)) {
     if (isReservedNumber(m.extension)) {
       warn(`${m.userId}:${m.extension} left out: ${m.extension} is an emergency number or another short number of the French plan, which goes to the operator when dialled; give another extension`)
-      continue
-    }
-    if (accessNumber && m.extension === accessNumber) {
-      warn(`${m.userId}:${m.extension} left out: ${m.extension} is the access number of the meeting rooms (MEET_NUMBER), which goes to LiveKit SIP when dialled; give another extension`)
       continue
     }
     if (!EXTENSION_FORMAT.test(m.extension)) {

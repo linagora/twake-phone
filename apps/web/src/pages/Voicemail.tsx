@@ -3,9 +3,7 @@ import { Alert, Avatar, Button, Empty, IconButton, List, ListItem, ListItemAvata
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { formatNumber, type Voicemail } from '@twake/telephony-client'
 import type { TelephonyEvent } from '@twake/telephony-types'
-import { ContactAvatar } from '../components/ContactList.js'
-import { CallAction, CopyAction, OpenCardAction } from '../components/RowActions.js'
-import { useContactsByNumber } from '../contactsByNumber.js'
+import { CallAction, CopyAction } from '../components/RowActions.js'
 import { Appear } from '../ds/Appear/Appear.js'
 import { HoverActions } from '../ds/HoverActions/HoverActions.js'
 import { useGateway } from '../gateway.js'
@@ -144,7 +142,6 @@ export const VoicemailPage = () => {
   const { t, lang } = useT()
   const { client, onEvent, onConnected } = useGateway()
   const [items, setItems] = useState<Voicemail[] | null>(null)
-  const contacts = useContactsByNumber(items?.flatMap(v => (v.from ? [v.from] : [])) ?? [])
   const [error, setError] = useState<'load' | 'unavailable' | null>(null)
   /** What an action said (a recording that would not load, the server down a moment). */
   const [notice, setNotice] = useState<string | null>(null)
@@ -338,16 +335,14 @@ export const VoicemailPage = () => {
           </Typography>
           <List>
             {items.map(v => {
-              const contact = v.from ? contacts.get(v.from) : undefined
-              // The name the voicemail server gives, else the directory's (the photo beside it is the directory's).
-              const who = !v.fromName && contact && v.from ? `${contact.displayName} (${formatNumber(v.from)})` : whoOf(v)
+              const who = whoOf(v)
               const at = when.format(new Date(v.receivedAt))
               const named = { who, when: at }
               const sounding = playing?.id === v.id && !paused
               return (
                 <ListItem key={v.id} divider alignItems="flex-start" className="u-flex-wrap" data-testid="voicemail" data-id={v.id} data-unread={v.unread ? '1' : '0'}>
                   <ListItemAvatar>
-                    {contact ? <ContactAvatar contact={contact} /> : <Avatar aria-hidden="true">{v.fromName ? getInitials(v.fromName, '') : undefined}</Avatar>}
+                    <Avatar aria-hidden="true">{v.fromName ? getInitials(v.fromName, '') : undefined}</Avatar>
                   </ListItemAvatar>
                   <div className="u-flex-grow-1">
                     <Stack direction="row" spacing={1} className="u-flex-items-center">
@@ -404,7 +399,6 @@ export const VoicemailPage = () => {
                     </Stack>
                   ) : (
                     <HoverActions>
-                      {contact ? <OpenCardAction id={contact.id} label={t('actions.openCard', { name: contact.displayName })} /> : null}
                       {v.from ? <CopyAction number={v.from} label={t('actions.copyNumberWhen', { number: formatNumber(v.from), when: at })} /> : null}
                       <Tooltip title={t('voicemail.deleteWho', named)}>
                         <IconButton

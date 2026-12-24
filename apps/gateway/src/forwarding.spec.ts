@@ -3,12 +3,11 @@ import type { ProviderFactory, TelephonyProvider } from '@twake/telephony-provid
 import type { ForwardingRules, Presence, User } from '@twake/telephony-types'
 import { buildApp, parseForwarding, parsePresence } from './app.js'
 import { TicketStore } from './auth.js'
-import type { ContactDirectory } from './contacts.js'
 import { StoreDirectory } from './directory.js'
-import { DirectorySync } from './directory-sync.js'
 import { EventBus } from './events.js'
 import { ProviderRegistry } from './registry.js'
 import { MemoryStore } from './store/memory.js'
+import { Roster } from '../test/roster.js'
 
 const NOW = Date.parse('2026-10-15T10:00:00.000Z')
 const alice: User = { id: 'alice', tenantId: 'A', displayName: 'Alice', extension: '101' }
@@ -89,13 +88,13 @@ describe('/me/presence and /me/forwarding', () => {
     const factory: ProviderFactory<unknown> = { type: 'recording', create: () => provider as unknown as TelephonyProvider }
     return { factory, restored, presences, forwards, log, failNextRestores: (n: number) => void (failRestore = n), hold: (p: Promise<void> | undefined) => void (gate = p) }
   }
-  const setup = async (store = new MemoryStore(), rec = recording(), directorySync?: DirectorySync, turnMaxMs?: number) => {
+  const setup = async (store = new MemoryStore(), rec = recording(), roster?: Roster, turnMaxMs?: number) => {
     process.env.AUTH_MODE = 'dev'
     await store.upsertMapping({ tenantId: 'A', userId: 'alice', extension: '101' })
     await store.upsertMapping({ tenantId: 'A', userId: 'bob', extension: '102' })
     await store.upsertMapping({ tenantId: 'B', userId: 'carol', extension: '103' })
     const registry = new ProviderRegistry([{ tenantId: 'A', type: 'recording', config: {} }], [rec.factory])
-    const app = await buildApp(registry, { store, bus: new EventBus(), directory: new StoreDirectory(store), tickets: new TicketStore(), ...(directorySync ? { directorySync } : {}), ...(turnMaxMs ? { turnMaxMs } : {}) })
+    const app = await buildApp(registry, { store, bus: new EventBus(), directory: new StoreDirectory(store), tickets: new TicketStore(), ...(roster ? { memberAccounts: roster.accounts } : {}), ...(turnMaxMs ? { turnMaxMs } : {}) })
     registry.startAll()
     const as = (user: string, tenant = 'A') => ({ 'x-dev-user': user, 'x-dev-tenant': tenant })
     return { app, as, store, rec }
@@ -147,23 +146,22 @@ describe('/me/presence and /me/forwarding', () => {
     await app.close()
   })
 
-  it('tells the provider who holds each extension before the presences, at its start and after a synchronisation that changed it', async () => {
+  it('tells the provider who holds each extension before the presences, at its start and after a member event that changed it', async () => {
     const store = new MemoryStore()
     await store.setUserPresence({ tenantId: 'A', userId: 'bob', status: 'dnd', since: '2026-10-15T08:00:00.000Z' })
     const people = [{ id: 'alice', displayName: 'alice', numbers: [{ type: 'extension' as const, number: '101' }] }]
-    const directory = { listAll: async () => people } as unknown as ContactDirectory
-    const sync = new DirectorySync({ store, directory, tenantId: 'A' })
+    const roster = new Roster(store, () => people)
     const rec = recording()
-    const { app } = await setup(store, rec, sync)
+    const { app } = await setup(store, rec, roster)
     await until('the restore', () => rec.restored.length === 1)
     expect(rec.log).toEqual(['holders 101=alice,102=bob', 'restore 102=dnd'])
-    // The directory now lists Bob with 105: his extension changes, his rules on 102 must go, his choice follows him.
+    // The platform now says Bob has 105: his extension changes, his rules on 102 must go, his choice follows him.
     people.push({ id: 'bob', displayName: 'bob', numbers: [{ type: 'extension' as const, number: '105' }] })
-    await sync.run()
+    await roster.run()
     await until('the second restore', () => rec.restored.length === 2)
     expect(rec.log.slice(2)).toEqual(['holders 101=alice,105=bob', 'restore 105=dnd'])
     // A run that changes nothing tells nothing.
-    await sync.run()
+    await roster.run()
     await new Promise(r => setTimeout(r, 50))
     expect(rec.restored).toHaveLength(2)
     await app.close()
@@ -224,16 +222,15 @@ describe('/me/presence and /me/forwarding', () => {
     const store = new MemoryStore()
     await store.setUserPresence({ tenantId: 'A', userId: 'bob', status: 'dnd', since: '2026-10-15T08:00:00.000Z' })
     const people = [{ id: 'alice', displayName: 'alice', numbers: [{ type: 'extension' as const, number: '101' }] }]
-    const directory = { listAll: async () => people } as unknown as ContactDirectory
-    const sync = new DirectorySync({ store, directory, tenantId: 'A' })
+    const roster = new Roster(store, () => people)
     const rec = recording()
     rec.failNextRestores(1)
-    const { app } = await setup(store, rec, sync)
+    const { app } = await setup(store, rec, roster)
     await until('the first attempt', () => rec.log.length === 1)
     // While it waits a second to try again, Bob moves to 105, twice told.
     people.push({ id: 'bob', displayName: 'bob', numbers: [{ type: 'extension' as const, number: '105' }] })
-    await sync.run()
-    await sync.run()
+    await roster.run()
+    await roster.run()
     await until('the restore', () => rec.restored.length === 1, 4_000)
     await new Promise(r => setTimeout(r, 300))
     expect(rec.log).toEqual(['holders 101=alice,102=bob', 'holders 101=alice,105=bob', 'restore 105=dnd'])

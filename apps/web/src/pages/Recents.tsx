@@ -6,9 +6,7 @@ import { useGateway } from '../gateway.js'
 import type { Key } from '../i18n/index.js'
 import { useT } from '../i18n/useT.js'
 import { Reloader } from '../reload.js'
-import { ContactAvatar } from '../components/ContactList.js'
-import { CallAction, CopyAction, OpenCardAction } from '../components/RowActions.js'
-import { useContactsByNumber } from '../contactsByNumber.js'
+import { CallAction, CopyAction } from '../components/RowActions.js'
 import { HoverActions } from '../ds/HoverActions/HoverActions.js'
 import { useCallNumber } from '../useCallNumber.js'
 
@@ -59,7 +57,6 @@ export const Recents = () => {
   const [filter, setFilter] = useState<'all' | 'missed'>('all')
   const { showAlert } = useAlert()
   const { call, can } = useCallNumber(text => text && showAlert({ message: text, severity: 'error' }))
-  const contacts = useContactsByNumber((filter === 'missed' ? items?.filter(it => it.missed) : items)?.map(it => it.remoteNumber) ?? [])
   // Read when the event stream is established (at once when it already is: the ends told while it was closed were
   // not heard), each time one of the user's calls ends (the Gateway records it before telling), and after a few
   // seconds without a stream (the history reads without it). One read at a time; an outage is tried again.
@@ -129,9 +126,7 @@ export const Recents = () => {
                 // One's own conference: the room called oneself in it (its number is one's own).
                 const mine = it.conference && it.remoteNumber === me?.extension
                 const hidden = it.remoteNumber === 'anonymous'
-                const contact = mine || hidden ? undefined : contacts.get(it.remoteNumber)
                 const number = mine ? t('recents.conferenceMine') : hidden ? t('call.hiddenNumber') : formatNumber(it.remoteNumber)
-                const who = contact ? `${contact.displayName} (${number})` : number
                 const label = recentLabel(it, t)
                 // Step 10b: a call the operator recorded, reconciled with ours, or that reached only it (the platform out);
                 // forwarded there to the fallback number (second review 10b, n°4): missed here, taken there perhaps.
@@ -140,18 +135,12 @@ export const Recents = () => {
                 const content = (
                   <>
                     <ListItemAvatar>
-                      {/* Nobody known: the design system's figure of a person. */}
-                      {contact ? <ContactAvatar contact={contact} /> : <Avatar aria-hidden="true" />}
+                      <Avatar aria-hidden="true" />
                     </ListItemAvatar>
                     <ListItemText
-                      primary={contact ? <strong>{contact.displayName}</strong> : <strong data-testid="recent-number">{number}</strong>}
+                      primary={<strong data-testid="recent-number">{number}</strong>}
                       secondary={
                         <>
-                          {contact ? (
-                            <>
-                              <span data-testid="recent-number">{number}</span> ·{' '}
-                            </>
-                          ) : null}
                           <Typography data-testid="recent-label" variant="body2" component="span" color={it.missed ? 'error' : 'textSecondary'} className={it.missed ? 'u-fw-bold' : undefined}>
                             {label}
                           </Typography>
@@ -165,7 +154,7 @@ export const Recents = () => {
                     </Typography>
                   </>
                 )
-                const actions = [contact ? <OpenCardAction key="card" id={contact.id} label={t('actions.openCard', { name: contact.displayName })} /> : null, !mine && !hidden ? <CopyAction key="copy" number={it.remoteNumber} label={t('actions.copyNumberWhen', { number, when: when.format(new Date(it.startedAt)) })} /> : null,
+                const actions = [!mine && !hidden ? <CopyAction key="copy" number={it.remoteNumber} label={t('actions.copyNumberWhen', { number, when: when.format(new Date(it.startedAt)) })} /> : null,
                   // The same phone as everywhere else (the row calls too); none for a hidden number or one's own conference.
                   callable ? <CallAction key="call" number={it.remoteNumber} label={t('actions.callNumberWhen', { number, when: when.format(new Date(it.startedAt)) })} /> : null].filter(Boolean)
                 return (
@@ -173,7 +162,7 @@ export const Recents = () => {
                   <ListItem key={it.id} divider disablePadding={callable}>
                     {callable ? (
                       // The row calls back, as on a phone; its name says who, what and when (the visible text says it in parts).
-                      <ListItemButton onClick={() => void call(it.remoteNumber)} aria-label={t('recents.callBack', { who, what: [label, ...extras].join(', '), when: when.format(new Date(it.startedAt)) })}>
+                      <ListItemButton onClick={() => void call(it.remoteNumber)} aria-label={t('recents.callBack', { who: number, what: [label, ...extras].join(', '), when: when.format(new Date(it.startedAt)) })}>
                         {content}
                       </ListItemButton>
                     ) : (

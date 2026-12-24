@@ -5,7 +5,7 @@ import { buildApp } from './app.js'
 import { TicketStore } from './auth.js'
 import { StoreDirectory } from './directory.js'
 import { EventBus } from './events.js'
-import { MATRIX_ID_AMBIGUOUS, MatrixBot, MatrixError } from './matrix.js'
+import { MatrixBot, MatrixError } from './matrix.js'
 import { ProviderRegistry } from './registry.js'
 import { MemoryStore } from './store/memory.js'
 import type { FencedLease, Store } from './store/types.js'
@@ -294,7 +294,7 @@ const setup = async (
     notices?: false
     maxSec?: number
     queueMax?: number
-    matrixIdOf?: (tenantId: string, userId: string) => Promise<string | undefined>
+    userTemplate?: string
     retentionDays?: number
     purgeMs?: number
     hub?: boolean
@@ -344,11 +344,10 @@ const setup = async (
       : {
           notices: {
             bot: new MatrixBot({ homeserverUrl: `https://${SERVER}`, token: TOKEN, fetch: hs.fetch }),
-            userTemplate: `@{uid}:${SERVER}`,
+            userTemplate: o.userTemplate ?? `@{uid}:${SERVER}`,
             appUrl: 'https://phone.example.test',
             timeZone: 'Europe/Paris',
-            ...(o.withText === false ? { withText: false } : {}),
-            ...(o.matrixIdOf ? { matrixIdOf: o.matrixIdOf } : {})
+            ...(o.withText === false ? { withText: false } : {})
           }
         }),
     transcriptRetryMs: [20, 20],
@@ -614,40 +613,6 @@ describe('the transcription of the messages and the notices in Chat (step 11b)',
     await app.close()
   })
 
-  it("never tells a newcomer given an id another person had of that person's message, nor shows them its text", async () => {
-    const g = gate()
-    let n = 0
-    const { app, store, boxes, hs, transcriptOf, rowOf } = await setup({
-      transcribe: async () => {
-        if (n++ === 0) await g.closed
-        return { text: n === 1 ? 'le message de l’ancien Jean' : SAID }
-      }
-    })
-    boxes.leave('102', message('m1'))
-    await until('the transcription asked', async () => (await rowOf('jean', 'm1'))?.status === 'pending' && n === 1)
-    // Jean leaves, someone else is given his id (HolderRecord: the second holder of it), his mailbox their own.
-    await store.putOperatorState('A', 'voicemail:holder:jean', { epoch: 1 })
-    const newcomer = 'jean\u00001'
-    boxes.boxes.set(newcomer, [message('m1')])
-    boxes.at.set('102', newcomer)
-    g.open()
-    await until("the old Jean's transcription", async () => (await rowOf('jean', 'm1'))?.status === 'done')
-    // No notice of it: whoever has the id now is not him.
-    await until('no notice', async () => (await rowOf('jean', 'm1'))?.notice === 'none')
-    expect(hs.events.size).toBe(0)
-    // The newcomer's own m1: never the old one's text.
-    expect((await transcriptOf('jean', 'm1'))?.text).not.toBe('le message de l’ancien Jean')
-    // The stream heard again: the newcomer's mailbox read, their m1 theirs.
-    boxes.heard()
-    await until("the newcomer's own", async () => (await transcriptOf('jean', 'm1'))?.text === SAID)
-    await until("the newcomer's notice", () => hs.notices().length === 1)
-    expect(hs.notices()[0]!.people).toContain(`@jean:${SERVER}`)
-    expect(await rowOf(newcomer, 'm1')).toMatchObject({ notice: 'sent' })
-    // Their rooms are each holder's: the old one's erasure leaves the newcomer's alone.
-    expect((await store.listOperatorState('A', 'matrix:room:')).length).toBe(1)
-    await app.close()
-  })
-
   it('reads a message through the mailbox of its holder, whatever extension reaches it now', async () => {
     const { app, store, boxes, hs, transcriptOf } = await setup()
     const g = gate()
@@ -775,50 +740,30 @@ describe('the transcription of the messages and the notices in Chat (step 11b)',
     await app.close()
   })
 
-  it("sends no notice to an account on another server than the bot's, nor to one the directory and the template give none or a wrong one, nor to one the homeserver does not have; says so and tells the administrators", async () => {
-    const ids: Record<string, string> = { jean: '@jean:elsewhere.example.net', bob: 'Bob.Durand@chat.example.test' }
+  it.each([
+    ["on another server than the bot's", '@{uid}:elsewhere.example.net', "not on the bot's server"],
+    ['the template makes no valid id of', 'Not {uid}', 'none from the template'],
+    ['the homeserver does not have', `@{uid}:${SERVER}`, 'no such account on the homeserver'],
+    ["that is the bot's own", BOT, "not on the bot's server"]
+  ])('sends no notice to an account %s; says so and tells the administrators', async (_what, userTemplate, why) => {
     const logs: string[] = []
-    const level = process.env.LOG_LEVEL
-    process.env.LOG_LEVEL = 'info'
-    const { app, store, boxes, hs, transcriptOf, alerts } = await setup({ logs, matrixIdOf: async (_t, userId) => ids[userId] }).finally(() => (process.env.LOG_LEVEL = level))
-    hs.noAccount.add(`@alice:${SERVER}`)
+    const { app, store, boxes, hs, transcriptOf, alerts } = await setup({ logs, userTemplate })
+    hs.noAccount.add(`@jean:${SERVER}`)
     boxes.leave('102', message('m1'))
-    boxes.leave('103', message('m3'))
-    boxes.leave('101', message('m4'))
     await until('transcribed', async () => (await transcriptOf('jean', 'm1'))?.status === 'done')
-    await until('no notice', async () => (await Promise.all(['jean', 'bob', 'alice'].map(async h => (await store.listTranscripts('A', h))[0]?.notice))).every(n => n === 'none'))
+    await until('no notice', async () => (await store.listTranscripts('A', 'jean'))[0]?.notice === 'none')
     expect(hs.calls.filter(c => !['GET account/whoami', 'GET profile'].includes(c))).toEqual([])
     expect(await alerts()).toContain('notice-no-account')
-    const all = logs.join('\n')
-    expect(all).toContain("not on the bot's server")
-    expect(all).toContain('not a Matrix user id')
-    expect(all).toContain('no such account on the homeserver')
+    expect(logs.join('\n')).toContain(why)
     await app.close()
-    // The directory's word first: Bob's own account, not the template's; two of them: none.
-    const second = await setup({
-      matrixIdOf: async (_t, userId) => {
-        if (userId === 'jean') throw Object.assign(new Error('two'), { code: MATRIX_ID_AMBIGUOUS })
-        return userId === 'bob' ? `@bob.durand:${SERVER}` : undefined
-      }
-    })
-    second.boxes.leave('103', message('m3'))
-    second.boxes.leave('102', message('m1'))
-    await until('the notice', () => second.hs.notices().length === 1)
-    expect(second.hs.notices()[0]!.people).toContain(`@bob.durand:${SERVER}`)
-    await until("none for Jean's", async () => (await second.store.listTranscripts('A', 'jean'))[0]?.notice === 'none')
-    await second.app.close()
   })
 
-  it('sends a notice to an account with neither name nor avatar (a profile not found), and none to the bot itself (second review)', async () => {
-    const { app, store, boxes, hs, alerts } = await setup({ matrixIdOf: async (_t, userId) => (userId === 'bob' ? BOT : undefined) })
+  it('sends a notice to an account with neither name nor avatar (a profile not found) (second review)', async () => {
+    const { app, boxes, hs } = await setup()
     hs.noProfile.add(`@jean:${SERVER}`)
     boxes.leave('102', message('m1'))
     await until("Jean's notice", () => hs.notices().length === 1)
     expect(hs.notices()[0]!.people).toContain(`@jean:${SERVER}`)
-    boxes.leave('103', message('b1'))
-    await until("none for Bob's", async () => (await store.listTranscripts('A', 'bob'))[0]?.notice === 'none')
-    expect(hs.calls.filter(c => c === 'POST createRoom')).toHaveLength(1)
-    expect(await alerts()).toContain('notice-no-account')
     await app.close()
   })
 
@@ -942,7 +887,7 @@ describe('the transcription of the messages and the notices in Chat (step 11b)',
     process.env.LOG_LEVEL = 'debug'
     const logs: string[] = []
     try {
-      const { app, boxes, hs, as } = await setup({ logs, matrixIdOf: async () => `@jean:elsewhere.example.net` })
+      const { app, boxes, hs, as } = await setup({ logs, userTemplate: '@{uid}:elsewhere.example.net' })
       boxes.leave('102', message('m1'))
       await until('transcribed', () => logs.some(l => l.includes("not on the bot's server")))
       await app.inject({ url: '/api/v1/voicemails', headers: as('jean') })
@@ -1023,9 +968,8 @@ const unit = async (o: Partial<VoicemailTranscriptsOptions> & { transcribe?: Tra
         queueMax: o.queueMax ?? 100,
         maxBytes: 1_000_000
       },
-      ...(o.hs ? { notices: { bot: new MatrixBot({ homeserverUrl: `https://${SERVER}`, token: TOKEN, fetch: o.hs.fetch }), userTemplate: `@{uid}:${SERVER}`, timeZone: 'UTC', matrixIdOf: async () => undefined } } : {}),
+      ...(o.hs ? { notices: { bot: new MatrixBot({ homeserverUrl: `https://${SERVER}`, token: TOKEN, fetch: o.hs.fetch }), userTemplate: `@{uid}:${SERVER}`, timeZone: 'UTC' } } : {}),
       lease: () => (state.held ? lease : undefined),
-      holderIdFor: async (_t, userId) => userId,
       mailboxes: async () => held,
       onSettled: (_t, r) => void settled.push(r.messageId),
       alert: async (_t, param) => void alerts.push(param),
@@ -1528,12 +1472,10 @@ describe('TranscriptWatcher', () => {
     const taken = await store.takeWebhookLease('voicemail:A', 'gw_1', 60_000)
     const lease: FencedLease = { role: 'voicemail:A', holder: 'gw_1', generation: taken!.generation }
     const told: string[] = []
-    const holders: Record<string, string> = { jean: 'jean', bob: 'bob\u00001' }
     const watcher = new TranscriptWatcher({
       store,
       tenants: () => ['A'],
       listening: (_t, userId) => userId !== 'alice',
-      holderIdFor: async (_t, userId) => holders[userId] ?? userId,
       publish: (_t, userId, e) => void told.push(`${userId} ${e.type} ${JSON.stringify(e.payload)}`),
       log: { warn: () => {} },
       lang: 'fr',
@@ -1543,13 +1485,11 @@ describe('TranscriptWatcher', () => {
     const add = (holder: string, messageId: string) => store.addTranscript({ tenantId: 'A', holder, messageId, extension: '102', receivedAt: new Date().toISOString(), status: 'pending', notice: 'none' }, lease, 9)
     await add('jean', 'm1')
     await add('alice', 'm2')
-    // Bob's id was someone else's before him (`bob`): that one's message is not his.
-    await add('bob', 'm3')
     await add('jean', 'm4')
     await watcher.tick()
     expect(told).toEqual([])
     await sleep(5)
-    for (const [h, m] of [['jean', 'm1'], ['alice', 'm2'], ['bob', 'm3']] as const) await store.updateTranscript('A', h, m, { status: 'done', text: `texte ${m}` }, lease)
+    for (const [h, m] of [['jean', 'm1'], ['alice', 'm2']] as const) await store.updateTranscript('A', h, m, { status: 'done', text: `texte ${m}` }, lease)
     await store.updateTranscript('A', 'jean', 'm4', { status: 'none', reason: 'failed' }, lease)
     await watcher.tick()
     await watcher.tick()
@@ -1637,7 +1577,7 @@ describe('the bot (MatrixBot)', () => {
     expect(txnOf('n', 'A', r)).toBe(txnOf('n', 'A', { ...r }))
     expect(txnOf('n', 'A', r)).toMatch(/^twakephone-n-[0-9a-f]{32}$/)
     expect(txnOf('r', 'A', r).slice(13)).toBe(txnOf('n', 'A', r).slice(13))
-    expect(txnOf('n', 'A', { holder: 'jean\u00001', messageId: 'm1' })).not.toBe(txnOf('n', 'A', r))
+    expect(txnOf('n', 'A', { holder: 'bob', messageId: 'm1' })).not.toBe(txnOf('n', 'A', r))
     expect(txnOf('n', 'B', r)).not.toBe(txnOf('n', 'A', r))
     expect(txnOf('n', 'A', { holder: 'jean', messageId: 'm2' })).not.toBe(txnOf('n', 'A', r))
   })

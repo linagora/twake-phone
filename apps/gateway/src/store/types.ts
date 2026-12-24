@@ -19,7 +19,7 @@ export interface TenantIntegration {
   secretsEnc: string
 }
 
-export type MappingSource = 'manual' | 'ldap' | 'event'
+export type MappingSource = 'manual' | 'event'
 
 export interface UserMapping {
   tenantId: string
@@ -27,9 +27,9 @@ export interface UserMapping {
   extension: string
   displayName?: string
   department?: string
-  /** Who wrote it: an administrator (or DEV_USER_MAP), the directory synchronisation, or the member events. Absent means manual. */
+  /** Who wrote it: an administrator (or DEV_USER_MAP), or the member events. Absent means manual. */
   source?: MappingSource
-  /** When the synchronisation last wrote this row (ISO 8601); an unchanged row keeps its date. */
+  /** When a member event last wrote this row (ISO 8601); an unchanged row keeps its date. */
   syncedAt?: string
 }
 
@@ -685,8 +685,8 @@ export type TranscriptStatus = 'pending' | 'done' | 'none' | 'erased'
 export type TranscriptNotice = 'pending' | 'sent' | 'early' | 'edit' | 'none' | 'redact'
 
 /**
- * A message of a mailbox the Gateway transcribes and tells the bot of (step 11b): by tenant, holder (the id the
- * mailboxes know them by, HolderRecord) and message. `extension`: where its mailbox was reached when it was left (to
+ * A message of a mailbox the Gateway transcribes and tells the bot of (step 11b): by tenant, holder (their
+ * user id) and message. `extension`: where its mailbox was reached when it was left (to
  * read its recording); `receivedAt`: when (the retention period).
  */
 export interface TranscriptRecord {
@@ -716,9 +716,9 @@ export interface TranscriptRecord {
 }
 
 /**
- * A holder as a text of PostgreSQL keeps it (a column, a JSON value): the id the mailboxes know a person by carries a
- * NUL before its rank (`<id>\0<rank>`, HolderRecord), which such a text cannot hold. Written `%00` (and `%` as `%25`, so
- * that it reads back as it was).
+ * A holder as a text of PostgreSQL keeps it (a column, a JSON value). A mailbox made when ids could be given again may
+ * carry a NUL in its holder (`<id>\0<rank>`), which such a text cannot hold: written `%00` (and `%` as `%25`, so that it
+ * reads back as it was).
  */
 export const holderIn = (holder: string) => holder.replace(/%/g, '%25').split('\u0000').join('%00')
 export const holderOut = (kept: string) => kept.replace(/%(25|00)/g, (_, c: string) => (c === '25' ? '%' : '\u0000'))
@@ -879,12 +879,6 @@ export interface Store {
   staleTranscripts(tenantId: string, before: string): Promise<number>
   /** The transcriptions of the tenant that changed after `since` (store's clock) and are `done` or `none`, oldest change first. */
   transcriptsChangedSince(tenantId: string, since: string, limit: number): Promise<TranscriptRecord[]>
-
-  /** Favourite contacts of a user, oldest first. Ids are the directory's; the store never interprets them. */
-  listFavorites(tenantId: string, userId: string): Promise<string[]>
-  /** Idempotent. */
-  addFavorite(tenantId: string, userId: string, contactId: string): Promise<void>
-  removeFavorite(tenantId: string, userId: string, contactId: string): Promise<void>
 
   /** What the user chose, unless its end has passed. */
   getUserPresence(tenantId: string, userId: string): Promise<UserPresenceRecord | null>

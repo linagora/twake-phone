@@ -9,16 +9,15 @@ import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
 import { buildApp } from '../../gateway/dist/app.js'
 import { JwtAuthenticator } from '../../gateway/dist/auth.js'
-import { DirectorySync } from '../../gateway/dist/directory-sync.js'
-import { DEFAULT_ATTRIBUTES, LdapDirectory } from '../../gateway/dist/ldap-directory.js'
+import { MemberAccounts } from '../../gateway/dist/member-events.js'
 import { ProviderRegistry } from '../../gateway/dist/registry.js'
 import { MemoryStore } from '../../gateway/dist/store/memory.js'
 import { parseNetworks } from '../../gateway/dist/webhook-delivery.js'
-import { BASE_DN, READER_DN, READER_PASSWORD, startLdapMock } from '../../gateway/test/ldap-mock.mjs'
 import { startWebhookReceiver } from '../../gateway/test/webhook-receiver.mjs'
 import { OvhOperator } from '../../../packages/provider-ovh/dist/index.js'
 import { startFakeOvh } from '../../../packages/provider-ovh/test/fake-ovh.mjs'
 import { bearerOf, startOidcMock, watchBearer } from './oidc-mock.mjs'
+import { memberRoster } from './roster.mjs'
 import { serveApp } from '../server/serve.mjs'
 
 const AUDIENCE = 'twakephone-gateway'
@@ -58,13 +57,20 @@ process.env.CORS_ORIGINS = appOrigin
 process.env.DEFAULT_TENANT = 'e2e'
 
 const oidc = await startOidcMock({ port: OIDC_PORT, appOrigin, audience: AUDIENCE })
-const ldap = await startLdapMock()
 // The provider's "roles" claim says who administers the platform (JWT_ROLES_CLAIM=roles, ADMIN_ROLE=twakephone-admin).
 const auth = new JwtAuthenticator({ jwksUrl: oidc.jwksUrl, issuer: oidc.issuer, audience: AUDIENCE, defaultTenant: 'e2e', rolesClaim: 'roles' })
-// The directory's ipPhone attribute holds the extension (LDAP_ATTR_EXTENSION=ipPhone): the synchronisation copies it.
-const contacts = new LdapDirectory({ url: ldap.url, tenantId: 'e2e', bindDn: READER_DN, bindPassword: READER_PASSWORD, baseDn: BASE_DN, userFilter: '(objectClass=inetOrgPerson)', attributes: { ...DEFAULT_ATTRIBUTES, extension: 'ipPhone' } })
 const store = new MemoryStore()
-const directorySync = new DirectorySync({ store, directory: contacts, tenantId: 'e2e' })
+// The members the platform tells of, with their extension (its events, given here without RabbitMQ).
+const memberAccounts = new MemberAccounts({ store, reserved: async () => [] })
+const roster = memberRoster({
+  accounts: memberAccounts,
+  tenantId: 'e2e',
+  people: [
+    { id: 'amartin', displayName: 'Alice Martin', extension: '101' },
+    { id: 'jdupont', displayName: 'Jean Dupont', extension: '102' },
+    { id: 'bdurand', displayName: 'Bob Durand', extension: '103' }
+  ]
+})
 // No telephony platform at first (the dialer says so); the administration steps then give the tenant one, kept in
 // memory: what the screens send it is what a SIP server would be handed (trunks with their password, direct
 // numbers, rights), and it says its trunks are registered.
@@ -158,8 +164,7 @@ const logStream = {
 const gateway = await buildApp(new ProviderRegistry(providers, [memoryPlatform]), {
   auth,
   store,
-  contacts,
-  directorySync,
+  memberAccounts,
   secretsKey: randomBytes(32),
   admin: { adminRole: 'twakephone-admin', adminUsers: new Set() },
   webhooks: { policy: { allowHttp: true, ports: [Number(new URL(receiver.url).port)] }, open: parseNetworks('127.0.0.1/32'), retryBaseMs: 300, pollMs: 100 },
@@ -287,32 +292,17 @@ try {
     expectEqual(await page.evaluate(() => window.sameDocument), true, 'the document is the same')
     expectEqual(page.url(), `${appOrigin}/recents`, 'the page')
   })
-  await step('the administration screen shows the LDAP source and synchronises the accounts: Alice gets extension 101', async () => {
-    await page.getByRole('link', { name: 'Administration' }).click()
-    await page.getByRole('heading', { level: 1, name: 'Administration' }).waitFor()
-    expectEqual(await page.title(), 'Administration – TwakePhone', 'document title')
-    await page.getByText(ldap.url).waitFor()
-    await page.getByText(BASE_DN).waitFor()
-    await page.getByText('Aucune synchronisation depuis').waitFor()
-    const accepted = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/admin/directory/sync'))
-    await page.getByRole('button', { name: 'Synchroniser maintenant' }).click()
-    expectEqual((await accepted).status(), 202, 'synchronisation accepted')
-    // The screen follows the run until it ends, then shows the report.
-    await page.getByText('Synchronisation terminée.').waitFor()
-    await page.getByText('Dernière synchronisation le').waitFor()
-    await page.getByText('mpetit : le poste 103 est déjà attribué à bdurand').waitFor()
-    const report = (await gateway.inject({ url: '/api/v1/admin/directory', headers: { authorization: `Bearer ${bearerOf(page)}` } })).json().sync.last
-    expectEqual(report.seen, 5, 'people seen')
-    expectEqual(report.withExtension, 4, 'people with an extension')
-    expectEqual(report.created, 3, 'extensions assigned')
-    expectEqual(report.conflicts.length, 1, 'conflicts')
-    // Alice is among the synchronised accounts: the header follows without a reload, and after one.
-    await page.getByTestId('who').getByText('Poste 101').waitFor()
+  await step('the platform gives Alice extension 101: the header shows it once the page is loaded again', async () => {
+    expectEqual(await page.getByTestId('who').getByText('Poste 101').count(), 0, 'extension before the event')
+    await roster.run()
     await page.reload()
     await page.getByTestId('who').getByText('Poste 101').waitFor()
     expectEqual((await gateway.inject({ url: '/api/v1/me', headers: { authorization: `Bearer ${bearerOf(page)}` } })).json().extension, '101', 'extension in the Gateway')
-    // The second run changes nothing: the synchronisation is idempotent.
-    expectEqual((await directorySync.run()).unchanged, 3, 'second run')
+  })
+  await step('the administration opens on its first section', async () => {
+    await page.getByRole('link', { name: 'Administration' }).click()
+    await page.getByRole('heading', { level: 1, name: 'Administration' }).waitFor()
+    await page.waitForFunction(() => document.title === 'Trunks – Administration – TwakePhone')
   })
   await step('the session survives a reload', async () => {
     await page.reload()
@@ -334,58 +324,6 @@ try {
     await page.getByText(/pas encore disponible/).waitFor()
     await page.getByRole('button', { name: '5', exact: true }).click()
     expectEqual(await page.getByLabel('Numéro à appeler').inputValue(), '5', 'keypad input')
-  })
-  await step('the directory beside the keypad lists everyone, then finds Jean Dupont by "dup", with his number and department', async () => {
-    const list = page.getByTestId('contacts')
-    await list.getByRole('link', { name: 'Zoé Lefèvre', exact: true }).waitFor()
-    await list.getByRole('link', { name: 'Jean Dupont', exact: true }).waitFor()
-    await page.getByLabel('Rechercher').fill('dup')
-    await list.getByRole('link', { name: 'Zoé Lefèvre', exact: true }).waitFor({ state: 'detached' })
-    await list.getByRole('link', { name: 'Jean Dupont', exact: true }).waitFor()
-    await list.getByText(/Support · 102/).waitFor()
-    expectEqual(await list.getByRole('listitem').count(), 1, 'number of results')
-    await page.getByLabel('Rechercher').fill('support')
-    await list.getByRole('link', { name: 'Bob Durand', exact: true }).waitFor()
-    expectEqual(await list.getByRole('listitem').count(), 3, 'number of results for "support"')
-    await page.getByLabel('Rechercher').fill('zoe')
-    await list.getByRole('link', { name: 'Zoé Lefèvre', exact: true }).waitFor()
-    await page.getByLabel('Rechercher').fill('01 23 45 67 01')
-    await list.getByRole('link', { name: 'Jean Dupont', exact: true }).waitFor()
-    expectEqual(await list.getByRole('listitem').count(), 1, 'number of results by number')
-    await page.getByLabel('Rechercher').fill('')
-    await list.getByRole('link', { name: 'Zoé Lefèvre', exact: true }).waitFor()
-    await list.getByRole('listitem').filter({ hasText: 'Jean Dupont' }).hover()
-    await shot(page, 'accueil')
-  })
-  await step('the phone of a row calls the person (to the keypad here, no softphone); a number nobody has is called from the search', async () => {
-    await page.getByLabel('Rechercher').fill('dup')
-    const row = page.getByTestId('contacts').getByRole('listitem').filter({ hasText: 'Jean Dupont' })
-    await row.hover()
-    await row.getByRole('button', { name: 'Appeler Jean Dupont' }).click()
-    await page.waitForFunction(() => document.querySelector('#number')?.value === '102')
-    await page.getByLabel('Rechercher').fill('01 99 00 01 99')
-    await page.getByText('Personne ne correspond à « 01 99 00 01 99 ».').waitFor()
-    await page.getByRole('button', { name: 'Appeler le 01 99 00 01 99' }).click()
-    await page.waitForFunction(() => document.querySelector('#number')?.value.replace(/\s/g, '') === '0199000199')
-    expectEqual(new URL(page.url()).search, '', 'address bar cleaned')
-  })
-  await step('the contact card has no favourite button any more', async () => {
-    await page.getByLabel('Rechercher').fill('dup')
-    await page.getByTestId('contacts').getByRole('link', { name: 'Jean Dupont', exact: true }).click()
-    await page.getByRole('heading', { level: 1, name: 'Jean Dupont' }).waitFor()
-    expectEqual(await page.getByRole('button', { name: /^Favori/ }).count(), 0, 'favourite buttons')
-  })
-  await step('the contact card lists every number, and Call sends it to the dialer', async () => {
-    await page.getByRole('heading', { level: 1, name: 'Jean Dupont' }).waitFor()
-    expectEqual(await page.title(), 'Jean Dupont – TwakePhone', 'document title')
-    await page.getByText('Technicien · Support').waitFor()
-    await shot(page, 'fiche')
-    await page.getByText('Mobile').waitFor()
-    await page.getByRole('button', { name: /Appeler le .*6.12.34.56.01/ }).click()
-    await page.getByRole('heading', { level: 1, name: 'Téléphone' }).waitFor()
-    const typed = await page.getByLabel('Numéro à appeler').inputValue()
-    expectEqual(typed.replace(/\s/g, ''), '+33612345601', 'number sent to the dialer')
-    expectEqual(new URL(page.url()).search, '', 'address bar cleaned')
   })
   await step('a link from Twake Chat (/?dial=) fills the dialer with the normalised number and dials nothing', async () => {
     const calls = []
@@ -812,7 +750,7 @@ try {
     await forwarded.getByText('Renvoyé au numéro de repli').waitFor()
     await forwarded.getByText('Manqué', { exact: true }).waitFor()
   })
-  await step('Récents names a caller the directory knows, by day; the row calls back (to the keypad here, no softphone), Manqués keeps only the missed calls', async () => {
+  await step('Récents shows a call from a colleague by their extension, by day; the row calls back (to the keypad here, no softphone), Manqués keeps only the missed calls', async () => {
     // Jean (102) called Alice, who answered.
     const call = { id: 'e2e-jean-calls@192.0.2.10', direction: 'inbound', remoteNumber: '102', startedAt: new Date(Date.now() - 4000).toISOString() }
     platform.tell('101', { type: 'call.ringing', timestamp: call.startedAt, payload: { call: { ...call, state: 'ringing' } } })
@@ -820,10 +758,9 @@ try {
     const endedAt = new Date().toISOString()
     platform.tell('101', { type: 'call.ended', timestamp: endedAt, payload: { call: { ...call, state: 'ended', endedAt } } })
     await page.getByRole('heading', { level: 2, name: "Aujourd'hui" }).waitFor()
-    const jean = page.locator('[data-testid=recents] > li', { hasText: 'Jean Dupont' })
-    await jean.getByTestId('recent-number').getByText('102', { exact: true }).waitFor()
-    await jean.getByRole('link', { name: 'Fiche de Jean Dupont' }).waitFor()
-    // The same icons as in the directory: copy, then the phone.
+    const jean = page.locator('[data-testid=recents] > li').filter({ has: page.getByTestId('recent-number').getByText('102', { exact: true }) })
+    await jean.waitFor()
+    // Copy, then the phone.
     expectEqual(JSON.stringify(await jean.locator('button[aria-label]').evaluateAll(bs => bs.map(b => b.getAttribute('aria-label').replace(/ \(.*/, '')))), JSON.stringify(['Copier le 102', 'Appeler le 102']), 'icons of the row')
     await page.getByRole('button', { name: 'Manqués' }).click()
     await page.locator('[data-testid=recents] > li', { hasText: '+33 6 39 98 00 02' }).waitFor()
@@ -831,7 +768,7 @@ try {
     await page.getByRole('button', { name: 'Tous' }).click()
     await jean.hover()
     await shot(page, 'recents')
-    await jean.getByRole('button', { name: /^Rappeler Jean Dupont \(102\) \(Entrant, / }).click()
+    await jean.getByRole('button', { name: /^Rappeler 102 \(Entrant, / }).click()
     await page.getByRole('heading', { level: 1, name: 'Téléphone' }).waitFor()
     expectEqual(await page.getByLabel('Numéro à appeler').inputValue(), '102', 'number sent to the keypad')
   })
@@ -992,7 +929,6 @@ try {
   await other.stop()
   await gateway.close()
   await oidc.stop()
-  await ldap.stop()
   await receiver.stop()
   await ovh.stop()
 }

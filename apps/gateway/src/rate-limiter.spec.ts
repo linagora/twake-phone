@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest'
-import { RateLimiter } from './contacts.js'
+import { RateLimiter } from './rate-limiter.js'
 import { MemoryStore } from './store/memory.js'
+
+describe('RateLimiter', () => {
+  it('counts events in a sliding window', async () => {
+    let t = 0
+    const l = new RateLimiter(2, 100, () => t)
+    expect([await l.allow('a'), await l.allow('a'), await l.allow('a')]).toEqual([true, true, false])
+    t = 101
+    expect(await l.allow('a')).toBe(true)
+  })
+})
 
 describe('RateLimiter shared by Gateway replicas through the Store', () => {
   // Two Gateways of one deployment: two limiters, one store.

@@ -56,7 +56,7 @@ export const Admin = () => {
         <Stack component="ul" direction="row" spacing={1} useFlexGap className="u-flex-wrap u-m-0 u-p-0">
           {ADMIN_SECTIONS.map(([path, key]) => (
             <li key={path} className="u-dib">
-              <SectionLink to={path ? `/admin/${path}` : '/admin'}>{t(key)}</SectionLink>
+              <SectionLink to={`/admin/${path}`}>{t(key)}</SectionLink>
             </li>
           ))}
         </Stack>

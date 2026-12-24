@@ -341,7 +341,7 @@ describe('trunk routes', () => {
     expect((await app.inject({ method: 'PUT', url: '/api/v1/admin/dids/alice', headers: role('admin'), payload: { trunkId: 'operator', first: '+33199000101', target: '101' } })).statusCode).toBe(201)
     expect((await app.inject({ url: '/api/v1/admin/trunks', headers: role('admin', 'B') })).json()).toEqual({ items: [] })
     expect((await app.inject({ url: '/api/v1/admin/trunks', headers: role('member') })).statusCode).toBe(403)
-    for (const url of ['/api/v1/admin/users', '/api/v1/admin/sites', '/api/v1/admin/directory']) expect((await app.inject({ url, headers: role('owner') })).statusCode).toBe(403)
+    for (const url of ['/api/v1/admin/users', '/api/v1/admin/sites']) expect((await app.inject({ url, headers: role('owner') })).statusCode).toBe(403)
     expect((await app.inject({ url: '/api/v1/me', headers: role('owner') })).json().features.admin).toBe(false)
     expect(await store.listTrunks('B')).toEqual([])
   })
@@ -355,7 +355,7 @@ describe('trunk routes', () => {
       const refused = headers === owner ? 403 : 401
       for (const [method, url] of [['GET', 'trunks'], ['GET', 'trunks/status'], ['DELETE', 'trunks/none'], ['DELETE', 'trunks/none/operator/fallback'], ['GET', 'dids'], ['DELETE', 'dids/none'], ['GET', 'numbers/free']] as const)
         expect([401, 403], `${method} ${url}`).not.toContain(await status(method, url, headers))
-      for (const url of ['users', 'sites', 'directory', 'groups', 'flows', 'operator', 'voicemail']) expect(await status('GET', url, headers), url).toBe(refused)
+      for (const url of ['users', 'sites', 'groups', 'flows', 'operator', 'voicemail']) expect(await status('GET', url, headers), url).toBe(refused)
     }
   })
 

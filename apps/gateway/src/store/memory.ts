@@ -48,7 +48,6 @@ export class MemoryStore implements ReplicaStore {
   private history = new Map<string, HistoryEntry>()
   private conferences = new Map<string, ConferenceRecord>()
   private secrets = new Map<string, { secretEnc: string; rotatedAt: string }>()
-  private favorites = new Map<string, string[]>()
   private presences = new Map<string, UserPresenceRecord>()
   private pushSubscriptions = new Map<string, PushSubscriptionRecord>()
   private vapid: VapidKeysRecord | null = null
@@ -514,21 +513,6 @@ export class MemoryStore implements ReplicaStore {
       .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))
       .slice(0, Math.max(0, limit))
       .map(r => MemoryStore.transcriptOut(r))
-  }
-
-  async listFavorites(tenantId: string, userId: string) {
-    return [...(this.favorites.get(key(tenantId, userId)) ?? [])]
-  }
-
-  async addFavorite(tenantId: string, userId: string, contactId: string) {
-    const list = this.favorites.get(key(tenantId, userId)) ?? []
-    if (!list.includes(contactId)) list.push(contactId)
-    this.favorites.set(key(tenantId, userId), list)
-  }
-
-  async removeFavorite(tenantId: string, userId: string, contactId: string) {
-    const k = key(tenantId, userId)
-    this.favorites.set(k, (this.favorites.get(k) ?? []).filter(id => id !== contactId))
   }
 
   private live(r: UserPresenceRecord | undefined) {

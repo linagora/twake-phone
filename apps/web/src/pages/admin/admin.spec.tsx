@@ -159,7 +159,7 @@ describe('the administration screens (step 7)', () => {
     gateway = { client: client(), me: { id: 'alice', displayName: 'Alice', features: { admin: true } }, meError: null }
     await render('/admin/trunks', <Trunks />)
     const links = [...host.querySelectorAll('nav a')]
-    expect(links.map(a => a.textContent)).toEqual(['Comptes', 'Trunks', 'Numéros directs', 'Sites', "Groupes d'appel", "Parcours d'appel", "Droits d'appel", 'Plafonds et seuils', 'Alertes', 'Webhooks'])
+    expect(links.map(a => a.textContent)).toEqual(['Trunks', 'Numéros directs', 'Sites', "Groupes d'appel", "Parcours d'appel", "Droits d'appel", 'Plafonds et seuils', 'Alertes', 'Webhooks'])
     expect(links.find(a => a.getAttribute('aria-current') === 'page')?.textContent).toBe('Trunks')
     // The trunk, how it is doing, and its password never shown.
     expect(text()).toContain('Opérateur (operator)')

@@ -98,9 +98,7 @@ describe('the Messagerie vocale page', () => {
     made = []
     revoked = []
     listVoicemails.mockClear()
-    // The directory knows nobody: the messages show their numbers.
-    const searchDirectory = async () => ({ items: [], truncated: false })
-    const client: Partial<Gateway['client']> = { listVoicemails, getVoicemailAudio, markVoicemailRead, deleteVoicemail, searchDirectory }
+    const client: Partial<Gateway['client']> = { listVoicemails, getVoicemailAudio, markVoicemailRead, deleteVoicemail }
     gateway = {
       client: client as Gateway['client'],
       onEvent: listener => {

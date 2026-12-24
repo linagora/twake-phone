@@ -11,10 +11,10 @@ storeContract('memory', async () => new MemoryStore())
 describe('MemoryStore, the mappings changed together', () => {
   it('shows a read made during applyMappings all of it, never the removals without the writes (review of PR 27, n°5)', async () => {
     const store = new MemoryStore()
-    await store.upsertMapping({ tenantId: 'acme', userId: 'alice', extension: '101', source: 'ldap' })
-    await store.upsertMapping({ tenantId: 'acme', userId: 'bob', extension: '102', source: 'ldap' })
+    await store.upsertMapping({ tenantId: 'acme', userId: 'alice', extension: '101', source: 'event' })
+    await store.upsertMapping({ tenantId: 'acme', userId: 'bob', extension: '102', source: 'event' })
     // Alice moves to 103: her row goes, then is written again. The reads start while the call has not settled.
-    const applying = store.applyMappings('acme', { remove: [{ userId: 'alice' }], write: [{ tenantId: 'acme', userId: 'alice', extension: '103', source: 'ldap' }] })
+    const applying = store.applyMappings('acme', { remove: [{ userId: 'alice' }], write: [{ tenantId: 'acme', userId: 'alice', extension: '103', source: 'event' }] })
     const listed = store.listMappings('acme')
     const alice = store.getMappingByUser('acme', 'alice')
     expect(await applying).toEqual({ failed: [] })
@@ -29,12 +29,29 @@ if (process.env.TEST_DATABASE_URL) {
     const store = new PgStore(process.env.TEST_DATABASE_URL!)
     await store.migrate()
     const pool = (store as unknown as { pool: { query(sql: string): Promise<unknown> } }).pool
-    await pool.query('TRUNCATE recordings, supervision_log, provider_configs, user_mappings, call_history, sip_credentials, conferences, favorites, user_presence, push_subscriptions, vapid_keys, trunk_configs, direct_numbers, sites, site_members, outbound_policies, telephony_alerts, webhook_subscriptions, webhook_deliveries, webhook_domains, webhook_state, webhook_sends, webhook_leases, operator_cdrs, operator_state, history_erasures, history_erased_calls, number_changes, voicemail_transcripts, ws_tickets, revoked_sessions, rate_events RESTART IDENTITY')
+    await pool.query('TRUNCATE recordings, supervision_log, provider_configs, user_mappings, call_history, sip_credentials, conferences, user_presence, push_subscriptions, vapid_keys, trunk_configs, direct_numbers, sites, site_members, outbound_policies, telephony_alerts, webhook_subscriptions, webhook_deliveries, webhook_domains, webhook_state, webhook_sends, webhook_leases, operator_cdrs, operator_state, history_erasures, history_erased_calls, number_changes, voicemail_transcripts, ws_tickets, revoked_sessions, rate_events RESTART IDENTITY')
     return store
   }, async () => {
     const store = new PgStore(process.env.TEST_DATABASE_URL!)
     await store.migrate()
     return store
+  })
+
+  describe('PgStore, an install that copied its accounts from LDAP', () => {
+    it('loses the extensions of the directory and keeps those an administrator gave', async () => {
+      const client = new pg.Client({ connectionString: process.env.TEST_DATABASE_URL })
+      await client.connect()
+      try {
+        // Temporary tables hide the real ones, which the other tests read.
+        await client.query(`CREATE TEMP TABLE favorites (id text);
+          CREATE TEMP TABLE user_mappings (user_id text, source text);
+          INSERT INTO user_mappings VALUES ('alice', 'ldap'), ('bob', 'manual')`)
+        await client.query(readFileSync(new URL('../../migrations/029_no_directory_client.sql', import.meta.url), 'utf8'))
+        expect((await client.query('SELECT user_id, source FROM user_mappings')).rows).toEqual([{ user_id: 'bob', source: 'manual' }])
+      } finally {
+        await client.end()
+      }
+    })
   })
 
   describe('PgStore, the claim of the webhook queue under a backlog', () => {
@@ -491,8 +508,8 @@ if (process.env.TEST_DATABASE_URL) {
       const pool = (store as unknown as { pool: pg.Pool }).pool
       const internals = store as unknown as { retried: number; upsertMappingIn: (...args: unknown[]) => Promise<void> }
       try {
-        await store.upsertMapping({ tenantId: 'retry', userId: 'alice', extension: '101', source: 'ldap' })
-        await store.upsertMapping({ tenantId: 'retry', userId: 'carol', extension: '103', source: 'ldap' })
+        await store.upsertMapping({ tenantId: 'retry', userId: 'alice', extension: '101', source: 'event' })
+        await store.upsertMapping({ tenantId: 'retry', userId: 'carol', extension: '103', source: 'event' })
         // The first write of the first attempt is the victim of a deadlock: rolled back whole by PostgreSQL, not one
         // write refused within the transaction.
         const upsert = internals.upsertMappingIn.bind(store)
@@ -504,7 +521,7 @@ if (process.env.TEST_DATABASE_URL) {
         const retried = internals.retried
         const { failed } = await store.applyMappings('retry', {
           remove: [{ userId: 'alice' }, { userId: 'carol', left: true }],
-          write: [{ tenantId: 'retry', userId: 'alice', extension: '102', source: 'ldap' }]
+          write: [{ tenantId: 'retry', userId: 'alice', extension: '102', source: 'event' }]
         })
         expect(failed).toEqual([])
         expect(internals.retried).toBe(retried + 1)

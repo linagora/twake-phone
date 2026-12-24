@@ -568,7 +568,6 @@ export const refusalOf = <F extends string>(err: unknown, fields: (gatewayField:
   // list again), unless it is the platform that has none for this organisation (review 7 bis, n°11).
   if (status === 404 && !/^No provider/.test(detail)) return { field: 'form', problem: p('admin.err.gone') }
   if (status === 404 || status === 501) return { field: 'form', problem: p('admin.err.unavailable') }
-  if (status === 503 && code === 'SYNC_RUNNING') return { field: 'form', problem: p('admin.groupSyncRunning') }
   if (status === 400 || status === 409) return { field: 'form', problem: p('admin.err.refused') }
   return { field: 'form', problem: p('admin.err.failed') }
 }

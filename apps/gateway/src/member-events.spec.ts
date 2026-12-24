@@ -141,7 +141,21 @@ describe('MemberAccounts', () => {
     await send('created', 'alice', { extension: '201' })
     await accounts.apply('b2b.member.updated', { organizationId: 'acme', username: 'alice.martin', uuid: 'uuid-alice' })
     expect(await store.getMappingByUser('acme', 'uuid-alice')).toMatchObject({ extension: '201', displayName: 'alice.martin' })
-    expect(changes).toHaveLength(1)
+    expect(changes).toEqual([['acme', ['201']], ['acme', []]])
+  })
+
+  it('names a member as the platform does, by their username only when it gives no name', async () => {
+    const { store, send, changes } = setup()
+    const nameOf = async () => (await store.getMappingByUser('acme', 'uuid-alice'))?.displayName
+    await send('created', 'alice', { extension: '201', displayName: 'Alice Martin' })
+    expect(await nameOf()).toBe('Alice Martin')
+    await send('updated', 'alice', { workPhone: '+33199000101' })
+    expect(await nameOf()).toBe('Alice Martin')
+    expect(await send('updated', 'alice', { displayName: 'Alice Durand' })).toBe('applied')
+    expect(await nameOf()).toBe('Alice Durand')
+    await send('updated', 'alice', { displayName: '' })
+    expect(await nameOf()).toBe('alice')
+    expect(changes).toEqual([['acme', ['201']], ['acme', []], ['acme', []]])
   })
 
   it('takes the extension of a deleted member back when the event is given again after a failure', async () => {
@@ -179,14 +193,14 @@ describe('MemberAccounts', () => {
 
     it('gives nothing back to a deleted member, and keeps neither their name nor their numbers', async () => {
       const { store, accounts, send, extensionOf } = setup()
-      await send('created', 'alice', { extension: '201', workPhone: '+33199000101', ...at(0) })
+      await send('created', 'alice', { extension: '201', workPhone: '+33199000101', displayName: 'Alice Martin', ...at(0) })
       await send('deleted', 'alice', at(2))
       await send('created', 'alice', { extension: '201', ...at(0) })
       await send('updated', 'alice', { extension: '202', ...at(1) })
       expect(await extensionOf('alice')).toBeUndefined()
       expect(await accounts.lists('acme', 'uuid-alice')).toBe(false)
       const deletedAt = Date.parse(at(2).timestamp)
-      expect(await store.getOperatorState('acme', 'member:uuid-alice')).toEqual({ deleted: true, at: { account: deletedAt, username: deletedAt, extension: deletedAt, workPhone: deletedAt } })
+      expect(await store.getOperatorState('acme', 'member:uuid-alice')).toEqual({ deleted: true, at: { account: deletedAt, username: deletedAt, displayName: deletedAt, extension: deletedAt, workPhone: deletedAt } })
     })
 
     it('knows a deletion that comes before the creation', async () => {

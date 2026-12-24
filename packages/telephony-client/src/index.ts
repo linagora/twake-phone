@@ -1,10 +1,8 @@
-import type { Call, Capabilities, ConferenceParticipant, Contact, DialInConfiguration, DidRange, EmergencySite, ForwardingRules, FraudRule, MediaSession, OperatorLineForwards, OutboundAssignment, OutboundCaps, OutboundPolicy, OutboundProfile, Presence, PresenceStatus, Recording, RingGroup, SupervisedCall, SupervisionLogEntry, SupervisionMode, TelephonyAlert, TelephonyEvent, Trunk, TrunkInput, TrunkStatus, Voicemail, WebhookEventType, CallFlow } from '@twake/telephony-types'
+import type { Call, Capabilities, ConferenceParticipant, DialInConfiguration, DidRange, EmergencySite, ForwardingRules, FraudRule, MediaSession, OperatorLineForwards, OutboundAssignment, OutboundCaps, OutboundPolicy, OutboundProfile, Presence, PresenceStatus, Recording, RingGroup, SupervisedCall, SupervisionLogEntry, SupervisionMode, TelephonyAlert, TelephonyEvent, Trunk, TrunkInput, TrunkStatus, Voicemail, WebhookEventType, CallFlow } from '@twake/telephony-types'
 
 export type {
   CallFlow,
   CallFlowKind,
-  Contact,
-  ContactNumber,
   DidRange,
   EmergencySite,
   ForwardingRules,
@@ -246,26 +244,6 @@ export interface CallVisio {
   people: { number: string; kind: 'extension' | 'number' | 'other'; status: VisioPersonStatus; reason?: string }[]
 }
 
-export interface SyncReport {
-  startedAt: string
-  finishedAt: string
-  durationMs: number
-  seen: number
-  withExtension: number
-  created: number
-  updated: number
-  unchanged: number
-  removed: number
-  /** `group`: the person's extension is a ring group's number; `reserved`: an emergency number or another short number of the French plan; `invalid`: not of the internal plan, 2 to 6 digits, the first not 0 (`heldBy` is then empty). */
-  conflicts: { userId: string; extension: string; heldBy: string; group?: true; reserved?: true; invalid?: true }[]
-  error?: string
-}
-
-export interface DirectoryAdmin {
-  source: { type: string; url?: string; tenantId?: string; baseDn?: string; userFilter?: string; attributes?: Record<string, string> }
-  sync: { available: boolean; running: boolean; intervalMs?: number; last?: SyncReport }
-}
-
 /** A person who holds an extension, as administrators see them (step 7). */
 export interface AdminUser {
   userId: string
@@ -431,17 +409,7 @@ export class TelephonyClient {
   }
 
   getMe() {
-    return this.request<{ id: string; displayName: string; extension?: string; features?: { directory?: boolean; admin?: boolean; supervision?: boolean } }>('/me')
-  }
-
-  /** The directory source and its synchronisation, for administrators (403 otherwise; 501 without a directory). */
-  getDirectoryAdmin() {
-    return this.request<DirectoryAdmin>('/admin/directory')
-  }
-
-  /** Starts copying the directory's accounts into the user ↔ extension mappings (409: already running); follow it with getDirectoryAdmin. */
-  syncDirectory() {
-    return this.request<DirectoryAdmin['sync']>('/admin/directory/sync', { method: 'POST' })
+    return this.request<{ id: string; displayName: string; extension?: string; features?: { admin?: boolean; supervision?: boolean } }>('/me')
   }
 
   /** The ring groups of the organisation, for administrators (403 otherwise; 501: the PBX has none). */
@@ -780,27 +748,6 @@ export class TelephonyClient {
   /** What supervisors did: recorded, listened, joined, erased; newest first. */
   getSupervisionLog() {
     return this.request<{ items: (SupervisionLogEntry & { actorName?: string })[] }>('/supervision/log')
-  }
-
-  /** People matching the words of `q` in the organisation's directory (`truncated`: refine the search). 501: no directory. */
-  searchDirectory(q: string, limit = 20) {
-    return this.request<{ items: Contact[]; truncated: boolean }>(`/directory?${new URLSearchParams({ q, limit: String(limit) })}`)
-  }
-
-  getContact(id: string) {
-    return this.request<Contact>(`/directory/${encodeURIComponent(id)}`)
-  }
-
-  getFavorites() {
-    return this.request<{ items: Contact[] }>('/me/favorites')
-  }
-
-  async addFavorite(id: string) {
-    await this.request<void>(`/me/favorites/${encodeURIComponent(id)}`, { method: 'PUT' })
-  }
-
-  async removeFavorite(id: string) {
-    await this.request<void>(`/me/favorites/${encodeURIComponent(id)}`, { method: 'DELETE' })
   }
 
   getPresence() {

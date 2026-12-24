@@ -31,7 +31,6 @@
     "@twake/transcription-linto": "*",
     "fastify": "^5.0.0",
     "jose": "^6.2.12",
-    "ldapts": "^9.2.0",
     "pg": "^8.23.1",
     "pino": "^10.4.0",
     "prom-client": "^15.1.3",

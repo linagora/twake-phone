@@ -7,7 +7,7 @@ export interface AppConfig {
     /** Scopes to ask; the default is "openid profile email". */
     scope?: string
   }
-  /** The page of Twake Contacts shown on the home page; without it, the directory of the Gateway is. */
+  /** The page of Twake Contacts shown on the home page; without it, only the keypad is. */
   contactsUrl?: string
   /** The Twake Workplaces the top bar may read, as CSP sources: `https://*.workplace.example.org`. */
   platformOrigins?: string[]

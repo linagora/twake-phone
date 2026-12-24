@@ -1,8 +1,8 @@
 # TwakePhone pilot: the whole web MVP on one Linux machine with a public address, for a real test by a few people.
 # Caddy (HTTPS on one domain), the app, the Gateway, OpenSIPS + rtpengine, PostgreSQL; with `--profile demo`, a
-# Keycloak and an OpenLDAP with three test people. Read docker/pilot/README.md first; `./init.sh` writes the .env.
+# Keycloak and a RabbitMQ with three test people. Read docker/pilot/README.md first; `./init.sh` writes the .env.
 #
-#   ./init.sh phone.example.org you@example.org --demo      (without --demo: your own SSO and LDAP, see .env)
+#   ./init.sh phone.example.org you@example.org --demo      (without --demo: your own Twake platform, see .env)
 #   docker compose up -d --build --wait --wait-timeout 600   (.env says COMPOSE_PROFILES=demo with --demo)
 #
 # Public ports: 80/tcp and 443/tcp (Caddy), and the RTP range 30000-30999/udp (rtpengine). Everything else listens on
@@ -160,10 +160,6 @@ services:
         condition: service_healthy
       opensips:
         condition: service_healthy
-      # Demo profile only: the first directory sync waits for the test people.
-      openldap:
-        condition: service_healthy
-        required: false
     environment:
       HOST: 127.0.0.1
       PORT: "8080"
@@ -183,17 +179,9 @@ services:
       OPENSIPS_WS_URL: wss://${DOMAIN}/sip
       SIP_DOMAIN: ${DOMAIN}
       OPENSIPS_MI_URL: udp:127.0.0.1:8880
-      # Who has which extension: the LDAP attribute LDAP_ATTR_EXTENSION, or USER_EXTENSIONS ("alice:101,bob:102",
-      # read at each start, never over an extension already given).
-      DEV_USER_MAP: ${USER_EXTENSIONS:-}
-      LDAP_URL:
-      LDAP_BASE_DN:
-      LDAP_BIND_DN:
-      LDAP_BIND_PASSWORD:
-      LDAP_USER_FILTER:
-      LDAP_ATTR_ID:
-      LDAP_ATTR_EXTENSION:
-      LDAP_SYNC_INTERVAL:
+      # Who has which extension: the b2b.member.* events of the Twake platform, for the organisation DEFAULT_TENANT.
+      RABBITMQ_URL: "${RABBITMQ_URL:?RABBITMQ_URL is required}"
+      DEFAULT_TENANT: ${DEFAULT_TENANT:-default}
       # Notifications of calls while no window is open (Web Push, ADR 0015): the VAPID keys are made at the first start
       # and kept in the database, encrypted with SECRETS_KEY. The push services are told whom to reach: the site.
       VAPID_SUBJECT: ${VAPID_SUBJECT:-https://${DOMAIN}}
@@ -289,7 +277,7 @@ services:
       timeout: 3s
       retries: 3
 
-  # ---- demo profile: an identity provider and a directory with three test people (README, "Démo") ----
+  # ---- demo profile: an identity provider and the platform's events, with three test people (README, "Démarrer") ----
   keycloak:
     profiles: ["demo"]
     image: quay.io/keycloak/keycloak:26.4
@@ -321,37 +309,48 @@ services:
       timeout: 5s
       retries: 40
 
-  openldap:
+  # Nothing to keep: demo-members publishes its events again at each start, and the Gateway has them in its database.
+  rabbitmq:
     profiles: ["demo"]
-    image: osixia/openldap:1.5.0
-    command: ["--copy-service"]
+    image: rabbitmq:4.3.6-alpine@sha256:6931816af1a943f471c038b278835d36692d55dec769232739296bb91b7de0f5
     restart: unless-stopped
     <<: *logging
     ports:
-      - "127.0.0.1:3890:389"
+      - "127.0.0.1:5672:5672"
     environment:
-      LDAP_ORGANISATION: TwakePhone demo
-      LDAP_DOMAIN: twakephone.demo
-      LDAP_ADMIN_PASSWORD:
-      # The Gateway binds with this read-only account (LDAP_BIND_DN=cn=readonly,dc=twakephone,dc=demo).
-      LDAP_READONLY_USER: "true"
-      LDAP_READONLY_USER_USERNAME: readonly
-      LDAP_READONLY_USER_PASSWORD: ${LDAP_READONLY_PASSWORD:-}
-      LDAP_TLS: "false"
-    volumes:
-      - ./demo/people.ldif:/container/service/slapd/assets/config/bootstrap/ldif/custom/50-people.ldif:ro
-      - openldap-data:/var/lib/ldap
-      - openldap-config:/etc/ldap/slapd.d
+      RABBITMQ_DEFAULT_USER: twake
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-}
     healthcheck:
-      test: ["CMD-SHELL", "ldapsearch -x -H ldap://127.0.0.1:389 -b dc=twakephone,dc=demo -D cn=readonly,dc=twakephone,dc=demo -w \"$$LDAP_READONLY_USER_PASSWORD\" '(uid=alice)' uid | grep -q '^uid: alice'"]
-      interval: 3s
-      timeout: 5s
-      retries: 40
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+
+  demo-members:
+    <<: *host
+    profiles: ["demo"]
+    image: twakephone-gateway:local
+    # The Gateway's service builds the image.
+    pull_policy: never
+    depends_on:
+      gateway:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    command: ["node", "demo-members.mjs"]
+    environment:
+      # Always the broker of the kit: RABBITMQ_URL may be the platform's, which must never hear of these people.
+      RABBITMQ_URL: amqp://twake:${RABBITMQ_PASSWORD:-}@127.0.0.1:5672
+    volumes:
+      - ./demo/members.mjs:/app/demo-members.mjs:ro
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/published"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
 
 volumes:
   caddy-data:
   caddy-config:
   postgres-data:
   keycloak-data:
-  openldap-data:
-  openldap-config:

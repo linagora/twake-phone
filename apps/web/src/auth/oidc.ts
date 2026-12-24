@@ -22,7 +22,7 @@ export const authConfigOf = (config: AppConfig, origin = window.location.origin)
 export const displayNameOf = (p: Profile): string => p.name || p.preferred_username || p.email || p.sub
 
 /**
- * The name to show: the Gateway's when its directory knows one (an LDAP name, a mapping), else the identity
+ * The name to show: the Gateway's when it knows one, else the identity
  * provider's profile. A Gateway that only knows the user id answers with that id, which is no name.
  */
 export const displayNameFor = (me: { id: string; displayName: string } | null, user: Profile | null): string => {

@@ -1,8 +1,8 @@
-// Smoke test of a deployed pilot (docker/pilot, demo profile): two people sign in through the demo Keycloak, find each
-// other in the demo directory with their presence, call each other through OpenSIPS and rtpengine with audio both
-// ways, and see the call in their history. Nothing runs in this process but the browser: it only talks to the
-// deployment, as the pilot's users will. Run it on the pilot machine after `docker compose up`, or from any machine
-// that reaches it (the media ports included).
+// Smoke test of a deployed pilot (docker/pilot, demo profile): two people sign in through the demo Keycloak, with the
+// extensions the demo's member events gave them, call each other through OpenSIPS and rtpengine with audio both ways,
+// and see the call in their history. Nothing runs in this process but the browser: it only talks to the deployment,
+// as the pilot's users will. Run it on the pilot machine after `docker compose up`, or from any machine that reaches
+// it (the media ports included).
 //
 //   PILOT_URL            https://<DOMAIN> of the deployment (required)
 //   ALICE_PASSWORD       Alice's and Bob's passwords, from docker/pilot/.env (required)
@@ -68,11 +68,6 @@ const open = async (login, name) => {
   await page.getByTestId('phone-state').getByText('En ligne').waitFor({ timeout: 20_000 })
   return { page, context, name }
 }
-const presenceIs = async (page, query, extension, status) => {
-  await page.getByRole('link', { name: 'Clavier' }).click()
-  await page.getByLabel('Rechercher').fill(query)
-  await page.getByTestId(`presence-${extension}`).filter({ hasText: status }).waitFor({ timeout: 10_000 })
-}
 const stats = page => page.evaluate(() => window.twakephone.stats())
 
 let failed = false
@@ -82,12 +77,11 @@ try {
     alice = await open('alice', 'Alice Martin')
     bob = await open('bob', 'Bob Durand')
   })
-  await step('the directory finds Bob with his extension and presence; Alice administers, Bob does not', async () => {
-    await presenceIs(alice.page, 'Bob', '102', 'Disponible')
+  await step('Alice administers, Bob does not', async () => {
     await alice.page.getByRole('link', { name: 'Administration' }).waitFor()
     if (await bob.page.getByRole('link', { name: 'Administration' }).count()) throw new Error('Bob sees the administration')
   })
-  await step('Alice calls Bob, who answers: audio flows both ways through rtpengine, presence shows the call', async () => {
+  await step('Alice calls Bob, who answers: audio flows both ways through rtpengine', async () => {
     await alice.page.getByRole('link', { name: 'Clavier' }).click()
     await alice.page.getByLabel('Numéro à appeler').fill('102')
     await alice.page.getByRole('button', { name: 'Appeler', exact: true }).click()
@@ -100,11 +94,10 @@ try {
         return s && s.packetsReceived > 50 && s.packetsSent > 50
       }, { timeout: 20_000 })
     }
-    await presenceIs(bob.page, 'Alice', '101', 'En communication')
   })
-  await step('Alice hangs up: both are available again, the call is in Bob\'s history', async () => {
+  await step('Alice hangs up: the call ends for Bob too and is in his history', async () => {
     await alice.page.getByRole('button', { name: 'Raccrocher' }).click()
-    await presenceIs(bob.page, 'Alice', '101', 'Disponible')
+    await bob.page.getByText('En communication avec').waitFor({ state: 'detached' })
     await bob.page.getByRole('link', { name: 'Récents' }).click()
     await until('the call in Bob\'s history', async () => (await bob.page.locator('[data-testid=recents] li').filter({ hasText: '101' }).count()) > 0)
   })
