@@ -20,6 +20,7 @@
     "@fastify/websocket": "^11.0.0",
     "@linagora/rabbitmq-client": "^0.8.0",
     "@linagora/twake-node-oidc": "^1.0.1",
+    "@linagora/twake-node-server": "^1.0.1",
     "@linagora/twake-node-telemetry": "^1.2.1",
     "@sentry/node": "^11.29.0",
     "@twake/conference-livekit": "*",

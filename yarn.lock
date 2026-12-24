@@ -742,6 +742,11 @@
     openid-client "^6.8.8"
     zod "^4.6.5"
 
+"@linagora/twake-node-server@^1.0.1":
+  version "1.0.1"
+  resolved "https://registry.yarnpkg.com/@linagora/twake-node-server/-/twake-node-server-1.0.1.tgz#45b8832dae6cabd66f09663c3626f4394877751a"
+  integrity sha512-K6ww4lQOTLeFAtn2Hi2qWp6K06RoT0eckPWwJkFNqYtLejvVkr1PGSlprj4Qm2sgYWY1fYoCRmf9itqCu2cAbQ==
+
 "@linagora/twake-node-telemetry@^1.2.1":
   version "1.2.1"
   resolved "https://registry.yarnpkg.com/@linagora/twake-node-telemetry/-/twake-node-telemetry-1.2.1.tgz#4e0344f36f3c4c0acc292d227c196788f9d0b365"

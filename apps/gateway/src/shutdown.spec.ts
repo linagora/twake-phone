@@ -1,8 +1,9 @@
 import { EventEmitter } from 'node:events'
+import { handleSignals } from '@linagora/twake-node-server'
 import { describe, expect, it } from 'vitest'
 import { buildApp } from './app.js'
 import { ProviderRegistry } from './registry.js'
-import { installShutdown } from './shutdown.js'
+import { drain } from './shutdown.js'
 
 const listening = async () => {
   process.env.AUTH_MODE = 'dev'
@@ -19,42 +20,34 @@ const openSocket = (port: number) =>
     ws.onerror = () => reject(new Error('socket refused'))
   })
 
-// The process is a stand-in: only `once('SIGTERM')` and `exit` are used by the handler.
-const fakeProcess = () => {
-  const proc = new EventEmitter() as EventEmitter & { exit: (code: number) => void; exits: number[] }
-  proc.exits = []
-  proc.exit = code => void proc.exits.push(code)
-  return proc
-}
-const until = async (cond: () => boolean) => {
-  for (let i = 0; i < 100 && !cond(); i++) await new Promise(r => setTimeout(r, 20))
-}
-
 describe('graceful shutdown on SIGTERM', () => {
   it('closes the open event sockets, stops accepting, then exits 0', async () => {
     const { app, port } = await listening()
     const ws = await openSocket(port)
-    const closed = new Promise<void>(resolve => (ws.onclose = () => resolve()))
-    const proc = fakeProcess()
-    installShutdown(app, proc)
+    const closed = new Promise<number>(resolve => (ws.onclose = event => resolve(event.code)))
+    const signals = new EventEmitter()
+    const exited = new Promise<number>(resolve =>
+      handleSignals({ log: app.log, deadlineMs: 5_000, signals, exit: resolve }).started(() => drain(app))
+    )
 
-    proc.emit('SIGTERM')
-    await closed
-    await until(() => proc.exits.length > 0)
+    signals.emit('SIGTERM')
 
-    expect(proc.exits).toEqual([0])
+    expect(await closed).toBe(1001)
+    expect(await exited).toBe(0)
     expect(app.server.listening).toBe(false)
-    await expect(fetch(`http://127.0.0.1:${port}/health`)).rejects.toThrow()
+    await expect(fetch(`http://127.0.0.1:${port}/health/live`)).rejects.toThrow()
   })
 
-  it('exits once when SIGTERM arrives twice', async () => {
+  it('exits 1 when the shutdown outlasts its deadline', async () => {
     const { app } = await listening()
-    const proc = fakeProcess()
-    installShutdown(app, proc)
-    proc.emit('SIGTERM')
-    proc.emit('SIGTERM')
-    await until(() => proc.exits.length > 0)
-    await new Promise(r => setTimeout(r, 100))
-    expect(proc.exits).toEqual([0])
+    const signals = new EventEmitter()
+    const exited = new Promise<number>(resolve =>
+      handleSignals({ log: app.log, deadlineMs: 20, signals, exit: resolve }).started(() => new Promise(() => {}))
+    )
+
+    signals.emit('SIGTERM')
+
+    expect(await exited).toBe(1)
+    await app.close()
   })
 })

@@ -1,4 +1,5 @@
 import { RabbitMQClient } from '@linagora/rabbitmq-client'
+import { handleSignals } from '@linagora/twake-node-server'
 import { createLogger } from '@linagora/twake-node-telemetry'
 import { LiveKitConferenceBridge, MeetApi } from '@twake/conference-livekit'
 import { buildApp } from './app.js'
@@ -21,7 +22,7 @@ import { retentionDaysOf, voicemailMismatch } from './voicemail.js'
 import { matrixFromEnv, transcriptionFromEnv } from './voicemail-transcripts.js'
 import { recordingRetentionDaysOf, supervisionFromEnv } from './supervision.js'
 import { networkInterfaces } from 'node:os'
-import { installShutdown } from './shutdown.js'
+import { drain } from './shutdown.js'
 import { denyNetworks, parsePorts, parseTenantNetworks } from './webhook-delivery.js'
 
 const env = process.env
@@ -37,6 +38,8 @@ if (env.AUTH_MODE === 'dev' && env.NODE_ENV === 'production' && env.ALLOW_DEV_AU
 }
 
 const log = createLogger({ service: SERVICE })
+// Under the 30 s Kubernetes leaves before it kills the process.
+const lifecycle = handleSignals({ log, deadlineMs: 25_000 })
 const store = new PgStore(need('DATABASE_URL'), log)
 await store.migrate()
 // The events reach the screens on every replica (LISTEN/NOTIFY). LISTEN holds one direct connection for its whole
@@ -286,4 +289,4 @@ if (metrics) {
   log.info(`metrics: on :${served.port}/metrics`)
 }
 await app.listen({ host: env.HOST ?? '0.0.0.0', port: Number(env.PORT ?? 8080) })
-installShutdown(app, process)
+lifecycle.started(() => drain(app))

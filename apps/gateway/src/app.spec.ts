@@ -22,10 +22,41 @@ const fakeFactory: ProviderFactory<unknown> = {
 }
 
 describe('gateway', () => {
-  it('answers /health', async () => {
+  it('answers /health/live', async () => {
     const app = await buildApp(new ProviderRegistry([]))
-    const res = await app.inject('/health')
+    const res = await app.inject('/health/live')
     expect(res.statusCode).toBe(200)
+  })
+
+  it('keeps the text of an unexpected error or of a plugin, and gives the code of one it answers on purpose', async () => {
+    process.env.AUTH_MODE = 'dev'
+    const level = process.env.LOG_LEVEL
+    process.env.LOG_LEVEL = 'error'
+    const lines: string[] = []
+    let failure: Error
+    const failing: ProviderFactory<unknown> = {
+      type: 'fake',
+      create: config => Object.assign(fakeFactory.create(config), { getCapabilities: () => Promise.reject(failure) })
+    }
+    const app = await buildApp(new ProviderRegistry([{ tenantId: 'dev', type: 'fake', config: {} }], [failing]), { logStream: { write: line => void lines.push(line) } }).finally(() => (process.env.LOG_LEVEL = level))
+    const answerTo = async (error: Error) => {
+      failure = error
+      const res = await app.inject({ url: '/api/v1/capabilities', headers: { 'x-dev-user': 'user1' } })
+      return [res.statusCode, res.json()]
+    }
+    class PluginError extends Error {
+      statusCode = 503
+      code = 'FST_PLUGIN'
+    }
+
+    expect(await answerTo(new Error('insert into calls (+33612345678)'))).toEqual([500, { error: 'server_error' }])
+    expect(lines.join()).toContain('insert into calls')
+    expect(await answerTo(new PluginError('no answer from 10.0.0.1'))).toEqual([503, { error: 'server_error' }])
+    expect(await answerTo(Object.assign(new Error('The telephony server cannot be reached'), { statusCode: 503, code: 'CLICK_TO_CALL_UNREACHABLE' }))).toEqual([
+      503,
+      { statusCode: 503, code: 'CLICK_TO_CALL_UNREACHABLE', error: 'Service Unavailable', message: 'The telephony server cannot be reached' }
+    ])
+    await app.close()
   })
 
   it('logs a request under the id its caller gave, without its query string', async () => {
@@ -33,9 +64,10 @@ describe('gateway', () => {
     process.env.LOG_LEVEL = 'info'
     const lines: string[] = []
     const app = await buildApp(new ProviderRegistry([]), { logStream: { write: line => void lines.push(line) } }).finally(() => (process.env.LOG_LEVEL = level))
-    await app.inject({ url: '/health?ticket=one-time', headers: { 'x-request-id': 'from-the-proxy' } })
+    await app.inject({ url: '/ready?ticket=one-time', headers: { 'x-request-id': 'from-the-proxy' } })
+    await app.inject('/unknown?ticket=one-time')
     const request = lines.map(line => JSON.parse(line) as Record<string, unknown>).find(line => line.req)
-    expect(request).toMatchObject({ service: 'twake-phone', level: 'info', reqId: 'from-the-proxy', req: { method: 'GET', url: '/health' } })
+    expect(request).toMatchObject({ service: 'twake-phone', level: 'info', reqId: 'from-the-proxy', req: { method: 'GET', url: '/ready' } })
     expect(lines.join()).not.toContain('one-time')
     await app.close()
   })
@@ -71,6 +103,9 @@ describe('gateway', () => {
     statuses.set('A', 'DISCONNECTED')
     res = await app.inject('/ready')
     expect([res.statusCode, res.json()]).toEqual([503, { ready: false, reasons: ['shown only while not connected'] }])
+    expect((await app.inject('/health/ready')).statusCode).toBe(503)
+    statuses.set('A', 'DEGRADED')
+    expect((await app.inject('/health/ready')).statusCode).toBe(200)
   })
 
   it('rejects unauthenticated calls', async () => {
