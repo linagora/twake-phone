@@ -332,7 +332,7 @@ describe('OpensipsProvider call rules', () => {
     await p.setTrunks([trunk], [])
     expect(reloads()).toHaveLength(3)
     // Whose the numbers that changed hands were is forgotten, reload or not, and with it the copy for when the database is down.
-    const forgotten = () => sips.requests.filter(r => r.method === 'cache_remove_chunk').map(r => (r.params as { glob: string }).glob)
+    const forgotten = () => sips.requests.filter(r => r.method === 'cache_remove_chunk').map(r => (r.params as unknown as { glob: string }).glob)
     expect(forgotten()).toEqual(['*did_org:*', number])
     // Another server: the dispatcher only, never a registration again for nothing.
     changed = { dispatcher: true, registrant: false, forget: [] }
