@@ -83,7 +83,7 @@ export const fakeOpensips = async () => {
     // As OpenSIPS 3.6 answers it: a list of lists of variables (shvAs 'VARs': the shape of other versions).
     if (req.method === 'shv_get' && state.shv) return reply({ result: state.shvAs === 'VARs' ? { VARs: state.shv } : [state.shv] })
     // The trunks (step 6): OpenSIPS reads its tables again.
-    if (req.method === 'cache_remove') return reply(state.cacheError ? { error: state.cacheError } : { result: 'OK' })
+    if (req.method === 'cache_remove' || req.method === 'cache_remove_chunk') return reply(state.cacheError ? { error: state.cacheError } : { result: 'OK' })
     if (['ds_reload', 'reg_reload', 'dp_reload', 'fraud_reload'].includes(req.method)) return reply({ result: 'OK' })
     if (req.method === 'ul_rm') {
       // Removes the AOR from the location table, as OpenSIPS does (OK even when it is not there).
