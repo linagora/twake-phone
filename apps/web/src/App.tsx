@@ -38,8 +38,8 @@ const Gate = ({ config }: { config: AppConfig }) => {
       <SoftphoneProvider>
         <AlertProvider>
           <BrowserRouter>
-            <ParentDial />
-            <ParentCalls />
+            <ParentDial workplaceApps={config.workplaceApps} />
+            <ParentCalls workplaceApps={config.workplaceApps} />
             <Routes>
               <Route element={<Layout />}>
                 <Route index element={<Phone contactsUrl={config.contactsUrl} />} />
@@ -95,7 +95,7 @@ const Boot = () => {
     )
   if (!config) return <CenteredPage><p role="status">{t('auth.loading')}</p></CenteredPage>
   return (
-    <AuthProvider platformOrigins={config.platformOrigins}>
+    <AuthProvider platformOrigins={config.platformOrigins} workplaceApps={config.workplaceApps}>
       <Gate config={config} />
     </AuthProvider>
   )
