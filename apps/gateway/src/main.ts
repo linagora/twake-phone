@@ -278,7 +278,11 @@ if (languages) {
 // phone: seats give an organisation the deployment's settings on a SIP domain of its own, their loss suspends it.
 const deployment = (await store.listProviders()).find(p => p.tenantId === tenant && p.type === 'opensips')?.config as StoredOpensipsConfig | undefined
 if (env.RABBITMQ_URL && env.MULTI_TENANT === '1' && deployment) {
-  const phones = new OrganisationPhones({ store, registry, settingsFor: opensipsSettingsFor(deployment, env.SIP_DOMAIN ?? deployment.domain), log })
+  // PLATFORM_SIP_DOMAIN: the domain the organisations' own are under. SIP_DOMAIN is not it: it is DEFAULT_TENANT's.
+  const platformDomain = env.PLATFORM_SIP_DOMAIN
+  if (platformDomain !== undefined && !/^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/.test(platformDomain)) throw new Error('PLATFORM_SIP_DOMAIN: a domain name in lowercase')
+  if (!platformDomain) log.warn('no PLATFORM_SIP_DOMAIN: an organisation that gets seats is given no SIP domain, and nobody in it can call')
+  const phones = new OrganisationPhones({ store, registry, settingsFor: platformDomain ? opensipsSettingsFor(deployment, platformDomain) : () => undefined, log })
   const organisationEvents = consumeOrganisationEvents(new RabbitMQClient({ url: env.RABBITMQ_URL, logger: log }), phones, { log })
   app.addHook('onClose', organisationEvents.close)
   // One Gateway reads the queue: the others follow what it stored.

@@ -18,7 +18,8 @@ const withoutEvents = (({ events: _, ...rest }) => rest)(deployment)
 const browser = { id: 'b', type: 'browser' as const, label: 'Browser' }
 const versions = { rows: [{ table_name: 'subscriber', table_version: 8 }, { table_name: 'acc', table_version: 7 }, { table_name: 'missed_calls', table_version: 5 }] }
 
-const setup = async () => {
+const setup = async (mainDomain = 'sip.example.test') => {
+  const main = { ...withoutEvents, domain: mainDomain }
   const store = new MemoryStore()
   const queries: [string, unknown[]][] = []
   const pool = {
@@ -28,14 +29,14 @@ const setup = async () => {
     }
   }
   const factory = storedOpensipsFactory({ store, key: parseKey('0'.repeat(64)), env: { OPENSIPS_DB_URL: 'postgres://x' }, provisionerFor: opts => new SubscriberProvisioner({ pool, realm: opts.realm }) })
-  await store.upsertProvider({ tenantId: 'main', type: 'opensips', config: withoutEvents })
+  await store.upsertProvider({ tenantId: 'main', type: 'opensips', config: main })
   const registry = new ProviderRegistry(await store.listProviders(), [factory])
   const stopped: string[] = []
   registry.onStop = tenantId => void stopped.push(tenantId)
   registry.startAll()
   const warnings: string[] = []
   const log = { warn: (_: object, msg: string) => void warnings.push(msg), error: (_: object, msg: string) => void warnings.push(msg) }
-  const phones = new OrganisationPhones({ store, registry, settingsFor: opensipsSettingsFor(withoutEvents, 'sip.example.test'), log })
+  const phones = new OrganisationPhones({ store, registry, settingsFor: opensipsSettingsFor(main, 'sip.example.test'), log })
   let minute = 0
   const seats = (organizationId: string, phoneSeats: number, at = `2026-12-24T10:${String(minute++).padStart(2, '0')}:00.000Z`) => phones.apply('b2b.organization.updated', { organizationId, phoneSeats, timestamp: at })
   const ran = (what: RegExp) => queries.filter(([text]) => what.test(text)).map(([, params]) => params)
@@ -49,6 +50,11 @@ describe('opensipsSettingsFor', () => {
       type: 'opensips',
       config: { ...withoutEvents, domain: 'acme.sip.example.test', events: { miUrl: 'udp:127.0.0.1:8080', listen: '0.0.0.0', advertise: 'gateway', from: ['10.0.0.1'] } }
     })
+  })
+
+  it('builds the domain on the platform domain, not on the one the deployment has under it', () => {
+    const own = { ...withoutEvents, domain: 'main.sip.example.test' }
+    expect(opensipsSettingsFor(own, 'sip.example.test')('acme')?.config.domain).toBe('acme.sip.example.test')
   })
 
   it('gives nothing to an organisation whose id is no DNS label, or whose domain the account table cannot hold', () => {
@@ -140,6 +146,19 @@ describe('OrganisationPhones', () => {
     const session = await registry.forTenant('acme').getSession!({ id: 'alice', tenantId: 'acme', displayName: 'alice', extension: '101' }, browser)
     expect(session).toMatchObject({ domain: 'acme.sip.example.test', username: '101' })
     expect(ran(/INSERT INTO subscriber/)).toEqual([expect.arrayContaining(['101', 'acme.sip.example.test', 'alice'])])
+    await registry.closeAll()
+  })
+
+  it('puts a new organisation beside a deployment whose own domain is under the platform domain, and leaves that one alone', async () => {
+    const { registry, seats, ran, providerOf } = await setup('main.sip.example.test')
+    expect(await seats('acme', 5)).toBe('applied')
+    expect(await seats('main', 5)).toBe('unchanged')
+    expect((await providerOf('acme'))?.config).toMatchObject({ domain: 'acme.sip.example.test' })
+    expect((await providerOf('main'))?.config).toMatchObject({ domain: 'main.sip.example.test' })
+    await expect.poll(() => ran(/INSERT INTO sip_domains/)).toEqual([
+      ['main.sip.example.test', 'main'],
+      ['acme.sip.example.test', 'acme']
+    ])
     await registry.closeAll()
   })
 

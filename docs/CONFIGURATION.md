@@ -78,7 +78,8 @@ Avec `USER_SETTINGS_EXCHANGE`, l'exchange où les réglages communs de Twake pub
 
 Avec `MULTI_TENANT=1`, les événements `b2b.organization.*` disent quelles organisations ont la téléphonie, lus sur la file `twake-phone.organizations` (mêmes arguments que `twake-phone.members`).
 
-- `b2b.organization.updated` porte `organizationId`, `phoneSeats` et `timestamp`. Des sièges donnent à l'organisation la configuration du déploiement (celle de `DEFAULT_TENANT`) sur son propre domaine SIP, `<organisation>.<SIP_DOMAIN>`, et démarrent son provider. Rien n'est écrit pour une organisation sans siège.
+- `b2b.organization.updated` porte `organizationId`, `phoneSeats` et `timestamp`. Des sièges donnent à l'organisation la configuration du déploiement (celle de `DEFAULT_TENANT`) sur son propre domaine SIP, `<organisation>.<PLATFORM_SIP_DOMAIN>`, et démarrent son provider. Rien n'est écrit pour une organisation sans siège.
+- `PLATFORM_SIP_DOMAIN` est le domaine sous lequel sont ceux des organisations (`phone-sip.example.com`). Ce n'est pas `SIP_DOMAIN`, qui est le domaine de `DEFAULT_TENANT`. Sans lui, aucune nouvelle organisation ne reçoit de domaine : la passerelle le dit au démarrage, et à chaque organisation qui reçoit des sièges.
 - Sans siège, ou à `b2b.organization.deleted`, l'organisation est suspendue : OpenSIPS ne sert plus son domaine dans les 30 s, ses comptes SIP sont supprimés, un appel en cours se termine de lui-même. Sa configuration, ses postes et ses trunks restent en base et resservent au retour des sièges.
 - Une organisation dont l'identifiant n'est pas un label DNS, ou dont le domaine dépasse 64 caractères, n'est pas servie : le journal le dit.
 - Une organisation qui avait déjà sa ligne dans `provider_configs` la garde telle quelle, domaine compris.
