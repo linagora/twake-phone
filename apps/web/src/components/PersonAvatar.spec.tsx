@@ -55,10 +55,11 @@ describe('PersonAvatar', () => {
     expect(unknown.querySelector('svg')).not.toBeNull()
   })
 
-  it('keeps the colour of an email, whatever the name', () => {
-    const alice = colour({ name: 'Alice Martin', email: 'alice@acme.test' })
-    expect(colour({ name: 'A. Martin', email: 'Alice@acme.test' })).toBe(alice)
-    expect(colour({ name: 'Alice Martin', email: 'bob@acme.test' })).not.toBe(alice)
+  it('takes its colour from the name, as the top bar does, else from the email', () => {
+    const alice = colour({ name: 'Alice Martin' })
+    expect(colour({ name: 'Alice Martin', email: 'alice@acme.test' })).toBe(alice)
+    expect(colour({ name: 'Bob Durand', email: 'alice@acme.test' })).not.toBe(alice)
+    expect(colour({ email: 'Bob@acme.test' })).toBe(colour({ email: 'bob@acme.test' }))
   })
 
   it('is read aloud only with a label', () => {

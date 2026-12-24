@@ -167,3 +167,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Crash-- (CTO), 2026-12-24, in the review of #149, for the shared keys and the list. For the entry it completes: rezk2ll (platform team), 2026-12-24, for finding people by name; the two gestures of a transfer are a choice made while implementing, tested by Crash-- in the same review.
 - Why: two fields that look the same and take the same names answer the same keys.
 - Scope: `apps/web` (`usePeopleField.ts`, `pages/Dialer.tsx`, `components/CallPanel.tsx`, `ds/ResultList`).
+
+## 2026-12-24, [UI] A call that waits for a consultation is one line, and a person keeps one name and colour
+
+- Decision: during a consultation, the call on hold shows who waits and for how long, without controls: the consultation hands it over or takes it back. The message at the end of a call and the transfer button give the name of a colleague even when the SIP server does not say it. The colour of an avatar comes from the name, else from the email. Replaces the colour of "A person shows with the picture of their Twake Workplace".
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: hanging up the consultation stays in sight in the call window. The top bar takes its colour from the name, so a person has one colour on the page.
+- Scope: `apps/web` (`components/CallPanel.tsx`, `components/PersonAvatar.tsx`, `useColleague.ts`).

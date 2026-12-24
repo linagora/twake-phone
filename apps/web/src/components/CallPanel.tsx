@@ -76,7 +76,7 @@ const reasonKey = (call: SoftCall): Key => {
   return REASON_KEY[call.endReason ?? 'hangup']
 }
 
-const Badge = ({ children, ...props }: { children: ReactNode; id?: string; role?: string; 'aria-hidden'?: 'true'; 'data-testid'?: string }) => (
+const Badge = ({ children, ...props }: { children: ReactNode; id?: string; className?: string; role?: string; 'aria-hidden'?: 'true'; 'data-testid'?: string }) => (
   <Typography component="p" variant="body2" color="textSecondary" {...props}>
     {children}
   </Typography>
@@ -118,9 +118,20 @@ const Party = ({ call, colleague, title, live, compact, children }: { call: Soft
 }
 
 /** The colleague at the far end. Nobody is looked for when they hide their name or their number. */
-const useFarEnd = (call: SoftCall) => {
-  const hidden = [call.remoteName, call.remoteNumber].some(said => said?.toLowerCase() === 'anonymous')
-  return useColleague(hidden ? undefined : call.remoteNumber)
+const useFarEnd = (call: SoftCall | undefined) => {
+  const hidden = [call?.remoteName, call?.remoteNumber].some(said => said?.toLowerCase() === 'anonymous')
+  return useColleague(hidden ? undefined : call?.remoteNumber)
+}
+
+/** How the last call ended. */
+const Ended = ({ call }: { call: SoftCall }) => {
+  const { t } = useT()
+  const colleague = useFarEnd(call)
+  return (
+    <Typography component="p" className="u-p-1 u-ta-center">
+      {t(reasonKey(call), { who: who(call, t, colleague), message: call.endMessage ?? '' })}
+    </Typography>
+  )
 }
 
 /**
@@ -737,9 +748,10 @@ const TransferForm = ({ call, onClose, onError }: { call: SoftCall; onClose: () 
 /**
  * A call of ours that is not ringing in. A consultation (placed during `original`, which waits on hold) offers to
  * hand `original` over to the person it is with, or to drop it and go back. Errors go to the panel, under every
- * call: the one that ends (a consultation hung up) does not take the explanation with it.
+ * call: the one that ends (a consultation hung up) does not take the explanation with it. The call that `waits` for a
+ * consultation has no control of its own: the consultation ends it (transfer) or takes it back.
  */
-const Active = ({ call, tones, original, hasOther, compact, onError }: { call: SoftCall; tones: string; original?: SoftCall; hasOther: boolean; compact: boolean; onError: (message: string | null) => void }) => {
+const Active = ({ call, tones, original, hasOther, waits, compact, onError }: { call: SoftCall; tones: string; original?: SoftCall; hasOther: boolean; waits: boolean; compact: boolean; onError: (message: string | null) => void }) => {
   const { t } = useT()
   const phone = usePhone()
   const [keypad, setKeypad] = useState(false)
@@ -775,6 +787,7 @@ const Active = ({ call, tones, original, hasOther, compact, onError }: { call: S
   const room = !!call.room
   const canAdd = phone.conferenceAvailable && !room && !hasOther && !original && (call.conferencing || (call.state === 'connected' && !call.remoteHold))
   const colleague = useFarEnd(call)
+  const originalColleague = useFarEnd(original)
   const title = call.transferring
     ? t('call.transferringWho', { who: who(call, t, colleague) })
     : !connected
@@ -796,7 +809,8 @@ const Active = ({ call, tones, original, hasOther, compact, onError }: { call: S
         {call.voicemail ? <Badge aria-hidden="true">{t('nav.voicemail')}</Badge> : null}
         {call.transferring ? <Badge aria-hidden="true">{t('call.transferring')}</Badge> : null}
         {connected && call.connectedAt ? <Timer since={call.connectedAt} /> : null}
-        {original ? <Badge>{t('call.consulting', { who: who(original, t) })}</Badge> : null}
+        {/* The line of the call on hold, just above, shows it. */}
+        {original ? <Badge className="u-visuallyhidden">{t('call.consulting', { who: who(original, t, originalColleague) })}</Badge> : null}
         {call.remoteHold ? <Badge>{t('call.remoteHold')}</Badge> : null}
         {original?.transferring ? <Badge>{t('call.transferring')}</Badge> : null}
         {tones ? <Badge>{t('call.tonesReceived', { tones })}</Badge> : null}
@@ -805,7 +819,7 @@ const Active = ({ call, tones, original, hasOther, compact, onError }: { call: S
         <Stack direction="row" spacing={1} useFlexGap className="u-flex-wrap u-flex-justify-center u-mb-1">
           {originalReady && connected ? (
             <Button type="button" disabled={busy} onClick={guard(() => original.transferTo(call))}>
-              {t('call.transferComplete', { from: who(original, t), to: who(call, t, colleague) })}
+              {t('call.transferComplete', { from: who(original, t, originalColleague), to: who(call, t, colleague) })}
             </Button>
           ) : null}
           {/* Hanging the consultation up is enough: the softphone takes the person on hold back by itself. */}
@@ -832,7 +846,7 @@ const Active = ({ call, tones, original, hasOther, compact, onError }: { call: S
         </Appear>
       ) : null}
       {/* As on a phone, the keys take the place of the controls: hanging up stays in sight. */}
-      <CallControls className="u-mb-1">
+      {waits ? null : <CallControls className="u-mb-1">
         {connected ? (
           <>
             {!keypad ? <RoundAction label={call.muted ? t('call.unmute') : t('call.mute')} icon={call.muted ? <MicOffIcon /> : <MicIcon />} pressed={call.muted} onClick={guard(() => call.setMuted(!call.muted))} /> : null}
@@ -846,7 +860,7 @@ const Active = ({ call, tones, original, hasOther, compact, onError }: { call: S
         {!keypad ? <RowBreak /> : null}
         {/* Hanging up during a transfer of this call is allowed: the far end goes on to its new call without us. */}
         <RoundAction label={t('call.hangup')} icon={<CallEndIcon />} tone="hangup" disabled={original?.transferring ?? false} onClick={guard(() => call.hangup())} />
-      </CallControls>
+      </CallControls>}
       {transfer && connected && !hasOther && !room ? (
         <Appear>
           <div>
@@ -912,7 +926,7 @@ export const CallPanel = () => {
         return (
           <Appear key={call.id} ms={ENTER_MS}>
             <div>
-              <Active call={call} tones={tones[call.id] ?? ''} hasOther={ours.length > 1} compact={shown.length > 1} onError={setError} {...(original ? { original } : {})} />
+              <Active call={call} tones={tones[call.id] ?? ''} hasOther={ours.length > 1} waits={call.state === 'held' && ours.some(c => c.consultationOf === call.id)} compact={shown.length > 1} onError={setError} {...(original ? { original } : {})} />
             </div>
           </Appear>
         )
@@ -920,9 +934,9 @@ export const CallPanel = () => {
       <div role="status" data-testid="call-status">
         {lastEnded ? (
           <Appear>
-            <Typography component="p" className="u-p-1 u-ta-center">
-              {t(reasonKey(lastEnded), { who: who(lastEnded, t), message: lastEnded.endMessage ?? '' })}
-            </Typography>
+            <div>
+              <Ended call={lastEnded} />
+            </div>
           </Appear>
         ) : null}
         {shownNotice ? (
