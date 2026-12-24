@@ -40,7 +40,8 @@ if (env.AUTH_MODE === 'dev' && env.NODE_ENV === 'production' && env.ALLOW_DEV_AU
 const log = createLogger({ service: SERVICE })
 // Under the 30 s Kubernetes leaves before it kills the process.
 const lifecycle = handleSignals({ log, deadlineMs: 25_000 })
-const store = new PgStore(need('DATABASE_URL'), log)
+// SYSTEM_DATABASE_URL: the same database, with the role that owns the tables; DATABASE_URL then takes one that owns none.
+const store = new PgStore(need('DATABASE_URL'), log, env.SYSTEM_DATABASE_URL || undefined)
 await store.migrate()
 // The events reach the screens on every replica (LISTEN/NOTIFY). LISTEN holds one direct connection for its whole
 // life: behind a pooler in transaction mode, EVENTS_DATABASE_URL gives the database's own address.

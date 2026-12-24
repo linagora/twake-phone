@@ -246,9 +246,45 @@ const retryable = (err: unknown) => {
   return code === '40P01' || code === '40001'
 }
 
+/**
+ * The methods that run with the role of the system, which sees the rows of every tenant. One that is not here cannot
+ * have it (PgStore.system): add to it only what no tenant can do for itself.
+ */
+export const SYSTEM_METHODS = {
+  /** Start and periodic jobs. */
+  jobs: ['listProviders', 'listTenantIntegrations', 'purgeAlerts', 'purgeErasures', 'purgeOperatorCdrs', 'purgeSupervisionLog', 'purgeWebhookDeliveries', 'deletePurgedRecordings', 'listRecordingsUnderWay', 'listRecordingsToErase'],
+  /** The queue every Gateway shares. */
+  queue: ['claimWebhookDeliveries', 'sweepWebhookDeliveries', 'completeWebhookDelivery'],
+  /** Rows found by a key of their own, unique in the deployment. */
+  byKey: [
+    'claimConference', 'getConference', 'setConferencePin', 'replaceConferencePin', 'decideConference', 'deleteConference',
+    'claimVisio', 'getVisio', 'getVisioByMeetRoom', 'moveVisioPerson', 'setVisioState', 'deleteVisio',
+    'savePushSubscription', 'deletePushEndpoint', 'putTicket', 'takeTicket'
+  ],
+  /** What belongs to no tenant. */
+  deployment: ['getVapidKeys', 'initVapidKeys', 'revokeSession', 'isSessionRevoked', 'allowRate', 'runExclusive']
+} as const satisfies Record<string, readonly (keyof PgStore)[]>
+type SystemMethod = (typeof SYSTEM_METHODS)[keyof typeof SYSTEM_METHODS][number]
+type Scope = string | { system: SystemMethod }
+
+/**
+ * The tables the role of the tenants reads and writes. Named one by one: the SIP server's tables, which have a
+ * `tenant_id` too, can be in the same schema.
+ */
+export const TENANT_TABLES = [
+  'call_flow_configs', 'call_history', 'conferences', 'direct_numbers', 'history_erased_calls', 'history_erasures', 'number_changes', 'operator_cdrs', 'operator_state', 'outbound_policies',
+  'provider_configs', 'push_subscriptions', 'recordings', 'sip_credentials', 'site_members', 'sites', 'supervision_log', 'telephony_alerts', 'tenant_integrations', 'trunk_configs', 'user_mappings', 'user_presence',
+  'visio_people', 'visios', 'voicemail_transcripts', 'webhook_deliveries', 'webhook_domains', 'webhook_sends', 'webhook_state', 'webhook_subscriptions'
+] as const
+const TENANT_SEQUENCES = ['provider_configs_id_seq', 'supervision_log_id_seq', 'telephony_alerts_id_seq']
+
 /** PostgreSQL store. Every statement is parameterised and carries the tenant. */
 export class PgStore implements ReplicaStore {
+  /** With the role of the tenants. */
   private readonly pool: pg.Pool
+  /** With the role that owns the tables. The same pool as `pool` when there is one role. */
+  private readonly systemPool: pg.Pool
+  private readonly pools: pg.Pool[]
   /** The lease of the webhook states and the clock, on a connection of their own (never behind a rush of writes). */
   private readonly leasePool: pg.Pool
   /** Transactions run again after a deadlock or a serialization failure (inTransaction): read by the tests. */
@@ -256,17 +292,20 @@ export class PgStore implements ReplicaStore {
 
   constructor(
     connectionString: string,
-    private readonly log: { warn(what: unknown, message?: string): void } = console
+    private readonly log: { warn(what: unknown, message?: string): void } = console,
+    systemConnectionString = connectionString
   ) {
     this.pool = new pg.Pool({ connectionString, max: 10 })
-    this.leasePool = new pg.Pool({ connectionString, max: 1 })
+    this.systemPool = systemConnectionString === connectionString ? this.pool : new pg.Pool({ connectionString: systemConnectionString, max: 10 })
+    this.leasePool = new pg.Pool({ connectionString: systemConnectionString, max: 1 })
+    this.pools = [...new Set([this.pool, this.systemPool, this.leasePool])]
     // Times read and written in ISO whatever the server's or the role's DateStyle (fourth review 10b, n°8): pg reads
     // ISO dates only, and a time sent back as text must read as the same one. Queued before any query of the client.
-    for (const pool of [this.pool, this.leasePool]) pool.on('connect', client => void client.query("SET DateStyle = 'ISO, MDY'").catch(() => undefined))
+    for (const pool of this.pools) pool.on('connect', client => void client.query("SET DateStyle = 'ISO, MDY'").catch(() => undefined))
     // Postgres closing an idle connection (restart, failover, kill) is emitted on the pool: without a listener it ends the process. The pool drops that client and connects again on the next query.
-    for (const pool of [this.pool, this.leasePool]) pool.on('error', err => this.log.warn({ err }, 'postgres closed an idle connection, the pool reconnects on the next query'))
+    for (const pool of this.pools) pool.on('error', err => this.log.warn({ err }, 'postgres closed an idle connection, the pool reconnects on the next query'))
     // The same for a connection in use, which the pool does not listen to. Nothing to log: its queries reject.
-    for (const pool of [this.pool, this.leasePool]) pool.on('connect', client => void client.on('error', () => undefined))
+    for (const pool of this.pools) pool.on('connect', client => void client.on('error', () => undefined))
   }
 
   /**
@@ -275,7 +314,7 @@ export class PgStore implements ReplicaStore {
    * in a migration holds the others): `log` (the store's logger by default).
    */
   async migrate(options: { waitLogMs?: number; pollMs?: number; log?: (message: string) => void } = {}) {
-    const client = await this.pool.connect()
+    const client = await this.systemPool.connect()
     let failure: unknown
     let locked = false
     try {
@@ -305,6 +344,7 @@ export class PgStore implements ReplicaStore {
           throw Object.assign(error as Error, { migration: file })
         }
       }
+      if (this.pool !== this.systemPool) await this.grantTenantRole(client)
     } catch (err) {
       failure = err
       throw err
@@ -316,8 +356,23 @@ export class PgStore implements ReplicaStore {
     }
   }
 
+  private async grantTenantRole(owner: pg.PoolClient) {
+    const { rows } = await this.pool.query<{ role: string }>('SELECT current_user AS role')
+    const role = pg.escapeIdentifier(rows[0]!.role)
+    // The lease is read in the statements it guards (LEASE_HELD).
+    await owner.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON ${TENANT_TABLES.join(', ')} TO ${role};
+      GRANT SELECT ON webhook_leases TO ${role};
+      GRANT USAGE ON SEQUENCE ${TENANT_SEQUENCES.join(', ')} TO ${role}`)
+    // A schema this role cannot use, or does not search, stops the start rather than each request.
+    await this.pool.query(`SELECT FROM ${TENANT_TABLES[0]} LIMIT 0`)
+  }
+
+  private system(_method: SystemMethod) {
+    return this.systemPool
+  }
+
   async listProviders(): Promise<ProviderRecord[]> {
-    const { rows } = await this.pool.query<ProviderRow>('SELECT tenant_id, site, type, config FROM provider_configs ORDER BY id')
+    const { rows } = await this.system('listProviders').query<ProviderRow>('SELECT tenant_id, site, type, config FROM provider_configs ORDER BY id')
     return rows.map(r => ({ tenantId: r.tenant_id, site: r.site, type: r.type, config: r.config }))
   }
 
@@ -336,7 +391,7 @@ export class PgStore implements ReplicaStore {
   }
 
   async listTenantIntegrations(kind: IntegrationKind) {
-    const { rows } = await this.pool.query<IntegrationRow>('SELECT tenant_id, kind, type, config, secrets_enc FROM tenant_integrations WHERE kind = $1 ORDER BY tenant_id', [kind])
+    const { rows } = await this.system('listTenantIntegrations').query<IntegrationRow>('SELECT tenant_id, kind, type, config, secrets_enc FROM tenant_integrations WHERE kind = $1 ORDER BY tenant_id', [kind])
     return rows.map(integration)
   }
 
@@ -715,14 +770,14 @@ export class PgStore implements ReplicaStore {
   async purgeErasures(before: string) {
     let purged = 0
     for (const sql of ['DELETE FROM history_erased_calls WHERE started_at < $1', 'DELETE FROM number_changes WHERE changed_at < $1', 'DELETE FROM history_erasures WHERE erased_at < $1'])
-      purged += (await this.pool.query(sql, [before])).rowCount ?? 0
+      purged += (await this.system('purgeErasures').query(sql, [before])).rowCount ?? 0
     return purged
   }
 
   async purgeOperatorCdrs(before: string) {
     let purged = 0
     for (;;) {
-      const r = await this.pool.query('DELETE FROM operator_cdrs WHERE ctid IN (SELECT ctid FROM operator_cdrs WHERE started_at < $1 LIMIT $2)', [before, PURGE_BATCH])
+      const r = await this.system('purgeOperatorCdrs').query('DELETE FROM operator_cdrs WHERE ctid IN (SELECT ctid FROM operator_cdrs WHERE started_at < $1 LIMIT $2)', [before, PURGE_BATCH])
       purged += r.rowCount ?? 0
       if ((r.rowCount ?? 0) < PURGE_BATCH) return purged
     }
@@ -938,7 +993,7 @@ export class PgStore implements ReplicaStore {
   }
 
   async claimConference(c: ConferenceRecord) {
-    await this.pool.query(
+    await this.system('claimConference').query(
       'INSERT INTO conferences (meeting_id, tenant_id, owner_user_id, pin, origin_call, created_at) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (meeting_id) DO NOTHING',
       [c.meetingId, c.tenantId, c.ownerUserId, c.pin ?? null, c.originCall ?? null, c.createdAt]
     )
@@ -946,21 +1001,21 @@ export class PgStore implements ReplicaStore {
   }
 
   async getConference(meetingId: string) {
-    const { rows } = await this.pool.query<ConferenceRow>('SELECT * FROM conferences WHERE meeting_id = $1', [meetingId])
+    const { rows } = await this.system('getConference').query<ConferenceRow>('SELECT * FROM conferences WHERE meeting_id = $1', [meetingId])
     return this.conference(rows[0])
   }
 
   async setConferencePin(meetingId: string, pin: string | null) {
-    await this.pool.query('UPDATE conferences SET pin = $2 WHERE meeting_id = $1', [meetingId, pin])
+    await this.system('setConferencePin').query('UPDATE conferences SET pin = $2 WHERE meeting_id = $1', [meetingId, pin])
   }
 
   async replaceConferencePin(meetingId: string, from: string | null, to: string | null) {
-    const { rowCount } = await this.pool.query('UPDATE conferences SET pin = $3 WHERE meeting_id = $1 AND pin IS NOT DISTINCT FROM $2', [meetingId, from, to])
+    const { rowCount } = await this.system('replaceConferencePin').query('UPDATE conferences SET pin = $3 WHERE meeting_id = $1 AND pin IS NOT DISTINCT FROM $2', [meetingId, from, to])
     return (rowCount ?? 0) > 0
   }
 
   async decideConference(meetingId: string, decision: ConferenceDecision) {
-    const { rows } = await this.pool.query<{ decision: ConferenceDecision }>('UPDATE conferences SET decision = coalesce(decision, $2) WHERE meeting_id = $1 RETURNING decision', [meetingId, decision])
+    const { rows } = await this.system('decideConference').query<{ decision: ConferenceDecision }>('UPDATE conferences SET decision = coalesce(decision, $2) WHERE meeting_id = $1 RETURNING decision', [meetingId, decision])
     return rows[0]?.decision ?? null
   }
 
@@ -971,8 +1026,8 @@ export class PgStore implements ReplicaStore {
     }
   }
 
-  private visiosWhere(tenantId: string | null, where: string, params: unknown[]): Promise<VisioRecord[]> {
-    return this.inTransaction(tenantId, async client => {
+  private visiosWhere(scope: Scope, where: string, params: unknown[]): Promise<VisioRecord[]> {
+    return this.inTransaction(scope, async client => {
       const { rows } = await client.query<VisioRow>(`SELECT * FROM visios WHERE ${where} ORDER BY created_at`, params)
       if (!rows.length) return []
       const { rows: people } = await client.query<VisioPersonRow>('SELECT * FROM visio_people WHERE old_room = ANY($1) ORDER BY position', [rows.map(r => r.old_room)])
@@ -981,22 +1036,22 @@ export class PgStore implements ReplicaStore {
   }
 
   async claimVisio(record: Omit<VisioRecord, 'people'>, people: Omit<VisioPerson, 'status'>[]) {
-    await this.inTransaction(null, async client => {
+    await this.inTransaction({ system: 'claimVisio' }, async client => {
       const { rowCount } = await client.query('INSERT INTO visios (old_room, meet_room, tenant_id, owner_user_id, slug, url, state, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT DO NOTHING', [record.oldRoom, record.meetRoom, record.tenantId, record.ownerUserId, record.slug, record.url ?? null, record.state, record.createdAt])
       if (!rowCount) return
       let position = 0
       for (const p of people) await client.query('INSERT INTO visio_people (old_room, key, position, number, kind) VALUES ($1, $2, $3, $4, $5)', [record.oldRoom, p.key, position++, p.number, p.kind])
     })
-    const [v] = await this.visiosWhere(null, 'old_room = $1 OR meet_room = $2', [record.oldRoom, record.meetRoom])
+    const [v] = await this.visiosWhere({ system: 'claimVisio' }, 'old_room = $1 OR meet_room = $2', [record.oldRoom, record.meetRoom])
     return v!
   }
 
   async getVisio(oldRoom: string) {
-    return (await this.visiosWhere(null, 'old_room = $1', [oldRoom]))[0] ?? null
+    return (await this.visiosWhere({ system: 'getVisio' }, 'old_room = $1', [oldRoom]))[0] ?? null
   }
 
   async getVisioByMeetRoom(meetRoom: string) {
-    return (await this.visiosWhere(null, 'meet_room = $1', [meetRoom]))[0] ?? null
+    return (await this.visiosWhere({ system: 'getVisioByMeetRoom' }, 'meet_room = $1', [meetRoom]))[0] ?? null
   }
 
   async listVisios(tenantId: string, ownerUserId: string) {
@@ -1004,16 +1059,16 @@ export class PgStore implements ReplicaStore {
   }
 
   async moveVisioPerson(oldRoom: string, key: string, from: VisioStatus, to: VisioStatus, patch: { newId?: string; reason?: string } = {}) {
-    const { rowCount } = await this.pool.query('UPDATE visio_people SET status = $4, new_id = coalesce($5, new_id), reason = coalesce($6, reason) WHERE old_room = $1 AND key = $2 AND status = $3', [oldRoom, key, from, to, patch.newId ?? null, patch.reason ?? null])
+    const { rowCount } = await this.system('moveVisioPerson').query('UPDATE visio_people SET status = $4, new_id = coalesce($5, new_id), reason = coalesce($6, reason) WHERE old_room = $1 AND key = $2 AND status = $3', [oldRoom, key, from, to, patch.newId ?? null, patch.reason ?? null])
     return (rowCount ?? 0) > 0
   }
 
   async setVisioState(oldRoom: string, state: VisioRecord['state']) {
-    await this.pool.query('UPDATE visios SET state = $2 WHERE old_room = $1', [oldRoom, state])
+    await this.system('setVisioState').query('UPDATE visios SET state = $2 WHERE old_room = $1', [oldRoom, state])
   }
 
   async deleteVisio(oldRoom: string) {
-    await this.pool.query('DELETE FROM visios WHERE old_room = $1', [oldRoom])
+    await this.system('deleteVisio').query('DELETE FROM visios WHERE old_room = $1', [oldRoom])
   }
 
   async countConferences(tenantId: string, ownerUserId?: string) {
@@ -1031,7 +1086,7 @@ export class PgStore implements ReplicaStore {
   }
 
   async deleteConference(meetingId: string) {
-    await this.pool.query('DELETE FROM conferences WHERE meeting_id = $1', [meetingId])
+    await this.system('deleteConference').query('DELETE FROM conferences WHERE meeting_id = $1', [meetingId])
   }
 
   private pushSubscription(r: PushRow): PushSubscriptionRecord {
@@ -1051,7 +1106,7 @@ export class PgStore implements ReplicaStore {
   async savePushSubscription(s: PushSubscriptionRecord): Promise<PushSaveResult> {
     // One statement: the row as it was (the snapshot every part of it sees), and whether it was written. Another
     // tenant's row, or this person's with the same keys, is left as it is.
-    const { rows } = await this.pool.query<{ old_tenant: string | null; old_user: string | null; written: number; inserted: boolean | null }>(
+    const { rows } = await this.system('savePushSubscription').query<{ old_tenant: string | null; old_user: string | null; written: number; inserted: boolean | null }>(
       `WITH old AS (SELECT tenant_id, user_id FROM push_subscriptions WHERE endpoint = $1),
        up AS (
          INSERT INTO push_subscriptions (endpoint, tenant_id, user_id, p256dh, auth, created_at) VALUES ($1, $2, $3, $4, $5, $6)
@@ -1081,17 +1136,17 @@ export class PgStore implements ReplicaStore {
   }
 
   async deletePushEndpoint(endpoint: string) {
-    const { rows } = await this.pool.query<{ tenant_id: string; user_id: string }>('DELETE FROM push_subscriptions WHERE endpoint = $1 RETURNING tenant_id, user_id', [endpoint])
+    const { rows } = await this.system('deletePushEndpoint').query<{ tenant_id: string; user_id: string }>('DELETE FROM push_subscriptions WHERE endpoint = $1 RETURNING tenant_id, user_id', [endpoint])
     return rows[0] ? { tenantId: rows[0].tenant_id, userId: rows[0].user_id } : null
   }
 
   async getVapidKeys(): Promise<VapidKeysRecord | null> {
-    const { rows } = await this.pool.query<{ public_key: string; private_key_enc: string }>('SELECT public_key, private_key_enc FROM vapid_keys WHERE id = 1')
+    const { rows } = await this.system('getVapidKeys').query<{ public_key: string; private_key_enc: string }>('SELECT public_key, private_key_enc FROM vapid_keys WHERE id = 1')
     return rows[0] ? { publicKey: rows[0].public_key, privateKeyEnc: rows[0].private_key_enc } : null
   }
 
   async initVapidKeys(keys: VapidKeysRecord) {
-    await this.pool.query('INSERT INTO vapid_keys (id, public_key, private_key_enc) VALUES (1, $1, $2) ON CONFLICT (id) DO NOTHING', [keys.publicKey, keys.privateKeyEnc])
+    await this.system('initVapidKeys').query('INSERT INTO vapid_keys (id, public_key, private_key_enc) VALUES (1, $1, $2) ON CONFLICT (id) DO NOTHING', [keys.publicKey, keys.privateKeyEnc])
     return (await this.getVapidKeys())!
   }
 
@@ -1105,7 +1160,8 @@ export class PgStore implements ReplicaStore {
   }
 
   async upsertTrunks(records: TrunkRecord[]) {
-    await this.inTransaction(null, async client => {
+    if (!records[0]) return
+    await this.inTransaction(records[0].tenantId, async client => {
       for (const t of records) {
         await client.query(settingTenant(t.tenantId))
         await client.query(
@@ -1332,7 +1388,7 @@ export class PgStore implements ReplicaStore {
   }
 
   async purgeAlerts(before: string) {
-    const r = await this.pool.query('DELETE FROM telephony_alerts WHERE last_at < $1', [before])
+    const r = await this.system('purgeAlerts').query('DELETE FROM telephony_alerts WHERE last_at < $1', [before])
     return r.rowCount ?? 0
   }
 
@@ -1346,29 +1402,27 @@ export class PgStore implements ReplicaStore {
     return rows[0] ? webhookOf(rows[0]) : null
   }
 
-  private queryAs<R extends pg.QueryResultRow = pg.QueryResultRow>(tenantId: string | null, text: string, values: unknown[]) {
-    return this.inTransaction(tenantId, client => client.query<R>(text, values))
+  private queryAs<R extends pg.QueryResultRow = pg.QueryResultRow>(scope: Scope, text: string, values: unknown[]) {
+    return this.inTransaction(scope, client => client.query<R>(text, values))
   }
 
-  /**
-   * `run` in a transaction of the tenant (null: across tenants), run again once if PostgreSQL chose it as the victim of
-   * a deadlock (40P01) or a serialization failure (40001): it was rolled back whole.
-   */
-  private async inTransaction<T>(tenantId: string | null, run: (client: pg.PoolClient) => Promise<T>): Promise<T> {
+  /** `run` can be called twice: once more after a deadlock or a serialization failure (retryable). */
+  private async inTransaction<T>(scope: Scope, run: (client: pg.PoolClient) => Promise<T>): Promise<T> {
     try {
-      return await this.transactionOnce(tenantId, run)
+      return await this.transactionOnce(scope, run)
     } catch (err) {
       if (!retryable(err)) throw err
       this.retried++
-      return this.transactionOnce(tenantId, run)
+      return this.transactionOnce(scope, run)
     }
   }
 
-  private async transactionOnce<T>(tenantId: string | null, run: (client: pg.PoolClient) => Promise<T>): Promise<T> {
-    const client = await this.pool.connect()
+  private async transactionOnce<T>(scope: Scope, run: (client: pg.PoolClient) => Promise<T>): Promise<T> {
+    const ofTenant = typeof scope === 'string'
+    const client = await (ofTenant ? this.pool : this.system(scope.system)).connect()
     try {
       // One round trip for both, hence no parameter: PostgreSQL takes several statements only without any.
-      await client.query(tenantId === null ? 'BEGIN' : `BEGIN; ${settingTenant(tenantId)}`)
+      await client.query(ofTenant ? `BEGIN; ${settingTenant(scope)}` : 'BEGIN')
       const out = await run(client)
       await client.query('COMMIT')
       return out
@@ -1562,7 +1616,7 @@ export class PgStore implements ReplicaStore {
   async claimWebhookDeliveries(limit: number, caps: WebhookClaimCaps, at?: WebhookClaimTime) {
     if (limit <= 0) return []
     const claim = randomBytes(12).toString('hex')
-    return this.inTransaction(null, async client => {
+    return this.inTransaction({ system: 'claimWebhookDeliveries' }, async client => {
       // Kept as the database writes them, to the microsecond: read into a Date (milliseconds), the time of the claim
       // would fall before a delivery queued in its last millisecond, left out of a claim it is due for (second review
       // 10b: one of two deliveries just queued claimed, 20 times in 300 on a fast database). Written in UTC (UTC_TEXT), not
@@ -1645,7 +1699,7 @@ export class PgStore implements ReplicaStore {
   }
 
   async sweepWebhookDeliveries(maxAttempts: number, now?: string) {
-    const r = await this.pool.query(
+    const r = await this.system('sweepWebhookDeliveries').query(
       "UPDATE webhook_deliveries SET status = 'failed', last_error = 'abandoned', next_attempt_at = NULL, claim = NULL, body = CASE WHEN erase_body THEN '' ELSE body END WHERE status = 'pending' AND attempts >= $1 AND next_attempt_at <= coalesce($2::timestamptz, now())",
       [maxAttempts, now ?? null]
     )
@@ -1664,11 +1718,11 @@ export class PgStore implements ReplicaStore {
     // Run again once as a deadlock's victim (rolled back whole).
     const query = async (text: string, values: unknown[]) => {
       try {
-        return await this.pool.query<Health>(text, values)
+        return await this.system('completeWebhookDelivery').query<Health>(text, values)
       } catch (err) {
         if (!retryable(err)) throw err
         this.retried++
-        return this.pool.query<Health>(text, values)
+        return this.system('completeWebhookDelivery').query<Health>(text, values)
       }
     }
     const { rows } = result.delivered
@@ -1744,8 +1798,8 @@ export class PgStore implements ReplicaStore {
    * it: one Gateway works, the others pass their turn. The lock ends with `work`, or with the session if it cannot be
    * given back (the connection is then dropped, never returned to the pool still holding it).
    */
-  private async tryLocked<T>(name: string, work: (client: pg.PoolClient) => Promise<T>): Promise<T | undefined> {
-    const client = await this.pool.connect()
+  private async tryLocked<T>(method: SystemMethod, name: string, work: (client: pg.PoolClient) => Promise<T>): Promise<T | undefined> {
+    const client = await this.system(method).connect()
     let broken = false
     try {
       const { rows } = await client.query<{ ok: boolean }>('SELECT pg_try_advisory_lock(hashtextextended($1, 0)) AS ok', [name])
@@ -1762,7 +1816,7 @@ export class PgStore implements ReplicaStore {
 
   async purgeWebhookDeliveries(before: string) {
     // By batches, so that no statement holds the table long.
-    const purged = await this.tryLocked('webhook_purge', async client => {
+    const purged = await this.tryLocked('purgeWebhookDeliveries', 'webhook_purge', async client => {
       let purged = 0
       for (;;) {
         const r = await client.query("DELETE FROM webhook_deliveries WHERE ctid IN (SELECT ctid FROM webhook_deliveries WHERE created_at < $1 AND status <> 'pending' LIMIT $2)", [before, PURGE_BATCH])
@@ -1776,7 +1830,7 @@ export class PgStore implements ReplicaStore {
   }
 
   async runExclusive(job: string, work: () => Promise<void>) {
-    const ran = await this.tryLocked(`job|${job}`, async () => {
+    const ran = await this.tryLocked('runExclusive', `job|${job}`, async () => {
       await work()
       return true
     })
@@ -1784,15 +1838,15 @@ export class PgStore implements ReplicaStore {
   }
 
   async putTicket(ticket: string, identity: TicketIdentity, ttlMs: number) {
-    await this.pool.query('DELETE FROM ws_tickets WHERE expires_at < clock_timestamp()')
-    await this.pool.query(
+    await this.system('putTicket').query('DELETE FROM ws_tickets WHERE expires_at < clock_timestamp()')
+    await this.system('putTicket').query(
       "INSERT INTO ws_tickets (ticket, tenant_id, user_id, session_id, session_expires_at, expires_at) VALUES ($1, $2, $3, $4, $5, clock_timestamp() + $6::int * interval '1 millisecond') ON CONFLICT (ticket) DO UPDATE SET tenant_id = EXCLUDED.tenant_id, user_id = EXCLUDED.user_id, session_id = EXCLUDED.session_id, session_expires_at = EXCLUDED.session_expires_at, expires_at = EXCLUDED.expires_at",
       [ticket, identity.tenantId, identity.userId, identity.session?.id ?? null, identity.session?.expiresAt ?? null, ttlMs]
     )
   }
 
   async takeTicket(ticket: string): Promise<TicketIdentity | null> {
-    const { rows } = await this.pool.query<{ tenant_id: string; user_id: string; session_id: string | null; session_expires_at: Date | null; valid: boolean }>(
+    const { rows } = await this.system('takeTicket').query<{ tenant_id: string; user_id: string; session_id: string | null; session_expires_at: Date | null; valid: boolean }>(
       'DELETE FROM ws_tickets WHERE ticket = $1 RETURNING tenant_id, user_id, session_id, session_expires_at, expires_at >= clock_timestamp() AS valid',
       [ticket]
     )
@@ -1803,12 +1857,12 @@ export class PgStore implements ReplicaStore {
   }
 
   async revokeSession(sessionId: string, expiresAt: Date) {
-    await this.pool.query('DELETE FROM revoked_sessions WHERE expires_at <= clock_timestamp()')
-    await this.pool.query('INSERT INTO revoked_sessions (session_id, expires_at) VALUES ($1, $2) ON CONFLICT (session_id) DO UPDATE SET expires_at = EXCLUDED.expires_at', [sessionId, expiresAt])
+    await this.system('revokeSession').query('DELETE FROM revoked_sessions WHERE expires_at <= clock_timestamp()')
+    await this.system('revokeSession').query('INSERT INTO revoked_sessions (session_id, expires_at) VALUES ($1, $2) ON CONFLICT (session_id) DO UPDATE SET expires_at = EXCLUDED.expires_at', [sessionId, expiresAt])
   }
 
   async isSessionRevoked(sessionId: string) {
-    const { rowCount } = await this.pool.query('SELECT 1 FROM revoked_sessions WHERE session_id = $1 AND expires_at > clock_timestamp()', [sessionId])
+    const { rowCount } = await this.system('isSessionRevoked').query('SELECT 1 FROM revoked_sessions WHERE session_id = $1 AND expires_at > clock_timestamp()', [sessionId])
     return rowCount === 1
   }
 
@@ -1816,7 +1870,7 @@ export class PgStore implements ReplicaStore {
     // PostgreSQL text holds no NUL, which the Gateway's keys carry (ownerKey): encoded, one key still one row key.
     const key = encodeURIComponent(rawKey)
     // The key's lock makes the count and the insert one step: two Gateways never both see room for the last event.
-    return this.inTransaction(null, async client => {
+    return this.inTransaction({ system: 'allowRate' }, async client => {
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`rate|${key}`])
       await client.query("DELETE FROM rate_events WHERE key = $1 AND at <= clock_timestamp() - $2::int * interval '1 millisecond'", [key, windowMs])
       const { rows } = await client.query<{ n: number }>('SELECT count(*)::int AS n FROM rate_events WHERE key = $1', [key])
@@ -1925,7 +1979,7 @@ export class PgStore implements ReplicaStore {
   }
 
   async listRecordingsUnderWay(tenantId?: string) {
-    const { rows } = await this.queryAs<RecordingRow>(tenantId ?? null, `SELECT ${RECORDING_COLUMNS} FROM recordings WHERE ($1::text IS NULL OR tenant_id = $1) AND state = 'recording' ORDER BY started_at, id`, [tenantId ?? null])
+    const { rows } = await this.queryAs<RecordingRow>(tenantId ?? { system: 'listRecordingsUnderWay' }, `SELECT ${RECORDING_COLUMNS} FROM recordings WHERE ($1::text IS NULL OR tenant_id = $1) AND state = 'recording' ORDER BY started_at, id`, [tenantId ?? null])
     return rows.map(recordingOf)
   }
 
@@ -1952,7 +2006,7 @@ export class PgStore implements ReplicaStore {
 
   async listRecordingsToErase(before: string | null, limit: number, tenantId?: string) {
     const { rows } = await this.queryAs<RecordingRow>(
-      tenantId ?? null,
+      tenantId ?? { system: 'listRecordingsToErase' },
       `SELECT ${RECORDING_COLUMNS} FROM recordings
        WHERE ($3::text IS NULL OR tenant_id = $3) AND (state = 'erasing' OR ($1::timestamptz IS NOT NULL AND state IN ('ready', 'failed') AND started_at < $1))
        ORDER BY started_at, id LIMIT $2`,
@@ -1967,7 +2021,7 @@ export class PgStore implements ReplicaStore {
   }
 
   async deletePurgedRecordings(before: string) {
-    const r = await this.pool.query("DELETE FROM recordings WHERE state = 'purged' AND started_at < $1", [before])
+    const r = await this.system('deletePurgedRecordings').query("DELETE FROM recordings WHERE state = 'purged' AND started_at < $1", [before])
     return r.rowCount ?? 0
   }
 
@@ -1985,7 +2039,7 @@ export class PgStore implements ReplicaStore {
   }
 
   async purgeSupervisionLog(before: string) {
-    const r = await this.pool.query('DELETE FROM supervision_log WHERE at < $1', [before])
+    const r = await this.system('purgeSupervisionLog').query('DELETE FROM supervision_log WHERE at < $1', [before])
     return r.rowCount ?? 0
   }
 
@@ -1998,7 +2052,7 @@ export class PgStore implements ReplicaStore {
 
   /** Once, however many ask: the Gateway closes the store it was given, and so may whoever made it. */
   async close() {
-    this.closing ??= Promise.all([this.pool.end(), this.leasePool.end()])
+    this.closing ??= Promise.all(this.pools.map(pool => pool.end()))
     await this.closing
   }
 }

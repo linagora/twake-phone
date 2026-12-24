@@ -6,6 +6,16 @@ Ce qu'il faut renseigner pour brancher les comptes, la téléphonie, les webhook
 
 Plusieurs réplicas : plusieurs passerelles peuvent tourner derrière un même Service sur la même base (`DATABASE_URL`). Elles partagent par PostgreSQL les tickets WebSocket, les limites de débit, les tâches périodiques (une passerelle à la fois) et le bus d'événements (`LISTEN`/`NOTIFY`). `LISTEN` tient **une connexion directe** pendant toute la vie de la passerelle : derrière un pooler en mode transaction (PgBouncer, le pooler d'un PostgreSQL managé), `EVENTS_DATABASE_URL` donne l'adresse directe de la base pour cette connexion (par défaut `DATABASE_URL`).
 
+## Deux rôles PostgreSQL
+
+`SYSTEM_DATABASE_URL` (facultatif) est une seconde adresse de la même base, avec le rôle propriétaire des tables. Il applique les migrations et fait le travail commun à toutes les organisations. `DATABASE_URL` prend alors un autre rôle, qui sert les organisations une par une :
+
+- Il n'est propriétaire d'aucune table, mais il peut utiliser leur schéma, sinon la passerelle ne démarre pas. Elle lui donne ses droits sur les tables à chaque démarrage.
+- Il n'a aucun droit sur les tables du serveur SIP : `OPENSIPS_DB_URL` devient obligatoire avec OpenSIPS, et un provider déjà enregistré avec `env:DATABASE_URL` doit recevoir une autre référence.
+- La passerelle ouvre jusqu'à 10 connexions de plus.
+
+Sans `SYSTEM_DATABASE_URL`, le rôle de `DATABASE_URL` fait tout.
+
 ## Journal et Sentry
 
 La passerelle écrit son journal en JSON sur la sortie standard, une ligne par événement. `LOG_LEVEL` règle le niveau (`info` par défaut). Une requête garde l'identifiant de son en-tête `X-Request-Id`, ou en reçoit un.

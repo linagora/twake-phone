@@ -5,7 +5,7 @@ import { afterAll, describe, expect, it, vi } from 'vitest'
 import { watchTenants } from '../../test/tenant-watch.js'
 import { storeContract } from './contract.js'
 import { MemoryStore } from './memory.js'
-import { PgStore } from './pg.js'
+import { PgStore, SYSTEM_METHODS } from './pg.js'
 
 storeContract('memory', async () => new MemoryStore())
 
@@ -44,17 +44,8 @@ if (process.env.TEST_DATABASE_URL) {
 
     it('reaches the rows of a tenant in a transaction of that tenant, but for the methods that work across tenants', () => {
       // The whole contract ran above, watched.
-      const across = [
-        // Start and periodic jobs.
-        'listProviders', 'listTenantIntegrations', 'purgeAlerts', 'purgeErasures', 'purgeOperatorCdrs', 'purgeSupervisionLog', 'purgeWebhookDeliveries', 'deletePurgedRecordings', 'listRecordingsUnderWay', 'listRecordingsToErase',
-        // The queue every Gateway shares.
-        'claimWebhookDeliveries', 'sweepWebhookDeliveries', 'completeWebhookDelivery',
-        // Found by a key of their own, unique in the deployment.
-        'claimConference', 'getConference', 'setConferencePin', 'replaceConferencePin', 'decideConference', 'deleteConference',
-        'claimVisio', 'getVisio', 'getVisioByMeetRoom', 'moveVisioPerson', 'setVisioState', 'deleteVisio',
-        'savePushSubscription', 'deletePushEndpoint', 'putTicket', 'takeTicket'
-      ]
-      expect([...tenants.outside].sort()).toEqual(across.sort())
+      const { jobs, queue, byKey } = SYSTEM_METHODS
+      expect([...tenants.outside].sort()).toEqual([...jobs, ...queue, ...byKey].sort())
     })
   })
 
@@ -242,7 +233,7 @@ if (process.env.TEST_DATABASE_URL) {
 
     it('runs a transaction again once when PostgreSQL chose it as the victim of a deadlock, never another error (third review, n°4)', async () => {
       const store = new PgStore(process.env.TEST_DATABASE_URL!)
-      const internals = store as unknown as { inTransaction: <T>(tenantId: string | null, run: (client: pg.PoolClient) => Promise<T>) => Promise<T> }
+      const internals = store as unknown as { inTransaction: <T>(tenantId: string, run: (client: pg.PoolClient) => Promise<T>) => Promise<T> }
       const inTransaction = <T>(run: (client: pg.PoolClient) => Promise<T>) => internals.inTransaction('t1', run)
       try {
         let runs = 0
@@ -264,16 +255,16 @@ if (process.env.TEST_DATABASE_URL) {
 
     it('opens the transaction of a tenant in one round trip, whatever its id holds, and leaves no tenant on the connection', async () => {
       const store = new PgStore(process.env.TEST_DATABASE_URL!)
-      const { inTransaction } = store as unknown as { inTransaction: <T>(tenantId: string | null, run: (client: pg.PoolClient) => Promise<T>) => Promise<T> }
+      const { inTransaction } = store as unknown as { inTransaction: <T>(scope: string | { system: string }, run: (client: pg.PoolClient) => Promise<T>) => Promise<T> }
       const current = async (client: pg.PoolClient) => (await client.query<{ id: string | null }>("SELECT current_setting('app.org_id', true) AS id")).rows[0]!.id
       const sent = vi.spyOn(pg.Client.prototype, 'query')
       try {
-        await inTransaction.call(store, null, current)
+        await inTransaction.call(store, { system: 'allowRate' }, current)
         for (const tenant of ['acme', "l'org", 'back\\slash\\', "both\\'"]) {
           sent.mockClear()
           expect(await inTransaction.call(store, tenant, current)).toBe(tenant)
           expect(sent).toHaveBeenCalledTimes(3)
-          expect(await inTransaction.call(store, null, current)).toBeFalsy()
+          expect(await inTransaction.call(store, { system: 'allowRate' }, current)).toBeFalsy()
         }
       } finally {
         sent.mockRestore()
