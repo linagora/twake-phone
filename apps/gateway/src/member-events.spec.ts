@@ -276,6 +276,33 @@ describe('MemberAccounts', () => {
       expect(warn).toHaveBeenCalledTimes(2)
     })
 
+    it('takes the phone from a member disabled or deleted by a message without a valid time, and follows what is said later', async () => {
+      const { accounts, send, extensionOf } = setup()
+      await send('created', 'alice', { extension: '201', ...at(0) })
+      await send('updated', 'alice', { extension: '202', ...at(1) })
+      expect(await send('disabled', 'alice', { timestamp: 'yesterday' })).toBe('applied')
+      expect(await extensionOf('alice')).toBeUndefined()
+      await send('enabled', 'alice', at(2))
+      expect(await extensionOf('alice')).toBe('202')
+      await send('deleted', 'alice')
+      expect([await extensionOf('alice'), await accounts.lists('acme', 'uuid-alice')]).toEqual([undefined, false])
+    })
+
+    it('counts a message dated after now as said now: what is said later is followed', async () => {
+      const { store, send, extensionOf } = setup()
+      const warn = vi.fn()
+      const accounts = new MemberAccounts({ store, reserved: async () => [], now: () => new Date('2026-12-23T10:00:00.000Z'), log: { warn, error: vi.fn() } })
+      await send('created', 'alice', { extension: '201', ...at(0) })
+      const later = (event: string, timestamp: string) => accounts.apply(`b2b.member.${event}`, { organizationId: 'acme', uuid: 'uuid-alice', timestamp })
+      expect(await later('disabled', '2027-01-01T00:00:00.000Z')).toBe('applied')
+      expect(await extensionOf('alice')).toBeUndefined()
+      // A clock a few seconds ahead is no date in the future.
+      expect(await later('enabled', '2026-12-23T10:00:20.000Z')).toBe('applied')
+      expect(await extensionOf('alice')).toBe('201')
+      expect(warn).toHaveBeenCalledTimes(1)
+      expect(JSON.stringify(warn.mock.calls)).not.toContain('uuid-alice')
+    })
+
     it('leaves a disabled member without a phone when the enabling before it comes late', async () => {
       const { send, extensionOf } = setup()
       await send('created', 'alice', { extension: '201', ...at(0) })

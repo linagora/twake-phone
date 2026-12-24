@@ -36,6 +36,9 @@ export const MEMBER = 'member:'
 /** Their language on the platform (`user-language.ts`), beside the record and not in it: the two are written by different queues. */
 export const LANGUAGE = 'language:'
 
+/** How far the platform's clock may be ahead of this one before the date of an event is no longer believed. */
+const CLOCK_TOLERANCE_MS = 60_000
+
 const text = (v: unknown) => (typeof v === 'string' ? v : undefined)
 
 export const nameOf = (member: MemberRecord) => member.displayName ?? member.username
@@ -120,10 +123,17 @@ export class MemberAccounts {
     // Without a record yet, the extension they already have is theirs until an event says otherwise.
     const before = ((await store.getOperatorState(tenantId, key)) as MemberRecord | undefined) ?? (current ? { extension: current.extension } : {})
     // Without a valid time it counts as the oldest: the time it arrived would make it win over everything said before.
-    const at = Date.parse(text(body.timestamp) ?? '') || 0
+    // But for one that takes the phone away, which counts as said when the last one about the account was: it is
+    // applied, and what is said later is followed. One dated after now would keep the later ones out: said now.
+    const said = Date.parse(text(body.timestamp) ?? '') || 0
+    const now = this.now().getTime()
+    const ahead = said > now + CLOCK_TOLERANCE_MS
+    const takesAway = event === 'b2b.member.disabled' || event === 'b2b.member.deleted'
+    const at = ahead ? now : said || (takesAway ? (before.at?.account ?? 0) : 0)
     const next = follow(event, before, body, at)
     if (!next) return 'ignored'
-    if (!at) log?.warn({ tenantId, userId, event }, 'member event: no valid timestamp, counted as the oldest')
+    if (!said) log?.warn({ tenantId, event }, takesAway ? 'member event: no valid timestamp, applied all the same' : 'member event: no valid timestamp, counted as the oldest')
+    if (ahead) log?.warn({ tenantId, event }, 'member event: dated after now, counted as said now')
 
     const asked = next.disabled ? undefined : next.extension
     const refusal = asked && asked !== current?.extension ? await this.refusal(tenantId, userId, asked) : undefined
