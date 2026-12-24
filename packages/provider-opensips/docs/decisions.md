@@ -66,3 +66,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Crash-- (CTO)
 - Why: the number called says whose call it is, so it can only be one organisation's. Two registrations of one address of record would take each other's calls. OpenSIPS keeps the set of each default trunk in memory: a set given again would send an organisation's emergency call through another's trunk.
 - Scope: trunks.ts, subscriber.ts, docker/opensips/{trunk,subscriber}.sql. Known limit: the first organisation to enter a number has it, and gets its calls when its trunk declares the operator's address; nothing here checks that the number is really its own. Where organisations manage their own trunks with the same operator, the platform has to confirm their numbers before their calls are opened.
+
+## 2026-12-24, [Architecture] A media session carries a TURN credential made for it
+
+- Decision: a provider given a relay (`turn`: its URLs, the shared secret, a life in seconds) adds it to the ICE servers of each session. The user name is `<end, seconds since 1970>:<extension>` and the password its HMAC-SHA1 with the secret, in base64: what coturn checks with `use-auth-secret`.
+- Decided by: the brief of the calls POC on dev (main session, 2026-12-24, asked by Khaled Ferjani). The extension in the user name: default choice made while implementing, not yet confirmed by Khaled Ferjani.
+- Why: the relay then needs no list of users, and its log names the extension of an allocation.
+- Scope: `index.ts` (`turnCredential`, `getSession`). The secret never leaves the Gateway.
