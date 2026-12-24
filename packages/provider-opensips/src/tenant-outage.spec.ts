@@ -176,6 +176,7 @@ interface World {
   db: Db
   cache: Map<string, { value: string; until: number }>
   shv: Map<string, Value>
+  logs: string[]
 }
 interface Request {
   avp: Map<string, Value[]>
@@ -192,7 +193,7 @@ interface Request {
 const newWorld = (db: Db): World => {
   const shv = new Map<string, Value>()
   for (const m of TPL.matchAll(/modparam\("cfgutils", "shvset", "(\w+)=([is]):([^"$]*)"\)/g)) shv.set(m[1]!, m[2] === 'i' ? Number(m[3]) : m[3]!)
-  return { now: 0, db, cache: new Map(), shv }
+  return { now: 0, db, cache: new Map(), shv, logs: [] }
 }
 const newRequest = (): Request => ({ avp: new Map(), var: new Map() })
 
@@ -207,7 +208,7 @@ const run = (world: World, req: Request, route: string, params: Value[] = [], so
     const ruser = /^\$\(?rU((?:\{[^}]*\})*)\)?$/.exec(pv)
     if (ruser) return { type: 'rU', name: '', index: undefined, trans: [...ruser[1]!.matchAll(/\{([^}]*)\}/g)].map(t => t[1]!) }
     if (pv === '$ru') return { type: 'ru', name: '', index: undefined, trans: [] as string[] }
-    const m = /^\$\(?(var|avp|shv|param)\(([^)]+)\)(?:\[([^\]]+)\])?((?:\{[^}]*\})*)\)?$/.exec(pv) ?? /^\$(rc)$/.exec(pv)
+    const m = /^\$\(?(var|avp|shv|param)\(([^)]+)\)(?:\[([^\]]+)\])?((?:\{[^}]*\})*)\)?$/.exec(pv) ?? /^\$(rc|Ts)$/.exec(pv)
     if (!m) throw new Error(`pseudo-variable not supported: ${pv}`)
     return { type: m[1]!, name: m[2] ?? '', index: m[3], trans: [...(m[4] ?? '').matchAll(/\{([^}]*)\}/g)].map(t => t[1]!) }
   }
@@ -225,6 +226,7 @@ const run = (world: World, req: Request, route: string, params: Value[] = [], so
     const r = pvRef(pv)
     let v: Value
     if (r.type === 'rc') v = rc
+    else if (r.type === 'Ts') v = world.now
     else if (r.type === 'rU') v = req.rU ?? null
     else if (r.type === 'var') v = req.var.get(r.name) ?? null
     else if (r.type === 'shv') v = world.shv.get(r.name) ?? null
@@ -254,7 +256,7 @@ const run = (world: World, req: Request, route: string, params: Value[] = [], so
   const call = (name: string, args: Node[]): number => {
     const str = (i: number) => format(evaluate(args[i]!))
     switch (name) {
-      case 'xlog': return 1
+      case 'xlog': world.logs.push(str(1)); return 1
       case 'is_present_hf': return req.replaces && str(0) === 'Replaces' ? 1 : -1
       case 't_reply':
       case 'send_reply': (req.replies ??= []).push(Number(evaluate(args[0]!))); return 1
@@ -279,7 +281,8 @@ const run = (world: World, req: Request, route: string, params: Value[] = [], so
         if (rows === -1) return -1
         if (!rows.length) return -2
         const outs = outputs(String(evaluate(args[1]!)))
-        for (const row of name === 'sql_query_one' ? rows.slice(0, 1) : rows) outs.forEach((o, i) => write(o, row[i] ?? null))
+        // $(avp(x)[0]) is the first row's.
+        for (const row of name === 'sql_query_one' ? rows.slice(0, 1) : [...rows].reverse()) outs.forEach((o, i) => write(o, row[i] ?? null))
         return 1
       }
       default: throw new Error(`function not supported by this interpreter: ${name}`)
@@ -347,11 +350,17 @@ const hex = (s: string) => Buffer.from(s).toString('hex')
 const database = (state: State): Db => query => {
   if (!state.up) return -1
   const quoted = [...query.matchAll(/'([^']*)'/g)].map(m => m[1]!)
-  if (/FROM sip_domains sd LEFT JOIN LATERAL/.test(query))
-    return Object.entries(state.domains).map(([domain, tenant]) => {
-      const t = state.trunks[tenant]
-      return [tenant, domain, t ? [t.setid, 'trunk.example.test', 'e164', 1, t.number, hex('login'), hex(t.password), '', ''].join('|') : '0']
-    })
+  if (/FROM sip_domains sd LEFT JOIN LATERAL/.test(query)) {
+    const last = /o\.tenant_id <= '([^']*)'/.exec(query)?.[1] ?? ''
+    const place = (tenant: string) => `${tenant <= last ? 1 : 0}${tenant}`
+    return Object.entries(state.domains)
+      .sort(([, a], [, b]) => (place(a) < place(b) ? -1 : 1))
+      .slice(0, 5001)
+      .map(([domain, tenant]) => {
+        const t = state.trunks[tenant]
+        return [tenant, domain, t ? [t.setid, 'trunk.example.test', 'e164', 1, t.number, hex('login'), hex(t.password), '', ''].join('|') : '0']
+      })
+  }
   if (/sip_domains/.test(query)) {
     const domain = quoted.find(q => q in state.domains)
     return domain ? [[state.domains[domain]!, 1]] : []
@@ -559,6 +568,79 @@ describe('the default trunk of each organisation, as last read (ADR 0036)', () =
     readDefaultTrunks(world)
     expect(asked).toBe(4)
     expect(emergencyOf(world, 'spec-20')).toMatchObject({ code: 1, setid: 20 })
+  })
+
+  const nameOf = (i: number) => `spec-${String(i).padStart(4, '0')}`
+  const namesOf = (first: number, last: number) => Array.from({ length: last - first + 1 }, (_, i) => nameOf(first + i))
+  const manyOrgs = (count: number): State => {
+    const state: State = { up: true, domains: {}, trunks: {} }
+    for (let i = 1; i <= count; i++) {
+      state.domains[`o${i}.example.test`] = nameOf(i)
+      state.trunks[nameOf(i)] = { ...trunkOfB(), setid: i }
+    }
+    return state
+  }
+  /** Each query about numbers takes a second: five organisations a run. `read`: whose numbers, in order. */
+  const slowWorld = (state: State) => {
+    const answer = database(state)
+    const read: string[] = []
+    const world: World = newWorld(query => {
+      if (/FROM subscriber s CROSS JOIN LATERAL/.test(query)) read.push(/tenant_id = '([^']*)'/.exec(query)![1]!)
+      if (!/FROM sip_domains sd LEFT JOIN/.test(query)) world.now += 1
+      return answer(query)
+    })
+    return { world, read }
+  }
+
+  it('reads the numbers of as many organisations as it can before the next run, which goes on with the others, then the first', () => {
+    const { world, read } = slowWorld(manyOrgs(12))
+    readDefaultTrunks(world)
+    expect(world.now).toBe(10)
+    expect(read).toEqual(namesOf(1, 5))
+    readDefaultTrunks(world)
+    readDefaultTrunks(world)
+    expect(read).toEqual([...namesOf(1, 12), ...namesOf(1, 3)])
+  })
+
+  it('goes on at the same place when organisations come and go between two runs', () => {
+    const state = manyOrgs(12)
+    const { world, read } = slowWorld(state)
+    readDefaultTrunks(world)
+    for (const i of [1, 2, 5]) delete state.domains[`o${i}.example.test`]
+    state.domains['new.example.test'] = 'spec-0000'
+    state.trunks['spec-0000'] = trunkOfB()
+    readDefaultTrunks(world)
+    expect(read.slice(5)).toEqual(namesOf(6, 10))
+  })
+
+  it('goes on after the organisations whose reads failed, and comes back to them in the same run', () => {
+    const state = manyOrgs(5)
+    for (const i of [1, 2]) state.trunks[nameOf(i)]!.direct = -1
+    const answer = database(state)
+    let failing = true
+    const world = newWorld(query => (failing && /FROM emergency_sites/.test(query) && /'spec-000[12]'/.test(query) ? -1 : answer(query)))
+    readDefaultTrunks(world)
+    expect(emergencyOf(world, nameOf(5)).presented).toBe('+33200000000')
+    failing = false
+    for (const i of [1, 2]) state.trunks[nameOf(i)]!.direct = [['101', '+33200000101']]
+    readDefaultTrunks(world)
+    for (const i of [1, 5]) expect(emergencyOf(world, nameOf(i)).presented).toBe('+33200000101')
+  })
+
+  it('says when there are more organisations than a run reads, and reads the last ones in the next', () => {
+    const state = manyOrgs(5000)
+    for (const trunk of Object.keys(state.trunks)) delete state.trunks[trunk]
+    const world = newWorld(database(state))
+    readDefaultTrunks(world)
+    expect(world.logs).toEqual([])
+    state.domains['one-more.example.test'] = 'spec-more'
+    state.trunks['spec-more'] = trunkOfB()
+    world.shv.set('dt_last', '')
+    readDefaultTrunks(world)
+    expect(world.logs).toEqual([expect.stringContaining('more than 5000 organisations')])
+    expect(emergencyOf(world, 'spec-more').setid).toBeNull()
+    readDefaultTrunks(world)
+    expect(emergencyOf(world, 'spec-more').setid).toBe(8)
   })
 
   it('has the trunk of every organisation before it reads the numbers of the first', () => {
