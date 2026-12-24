@@ -9,12 +9,16 @@ import { SoftphoneProvider, usePhone, type Phone } from './softphone.js'
 
 type Gateway = ReturnType<typeof useGateway>
 // What the provider's softphone was given (its callbacks), and the call of the room it has for our call, if any.
-let softphoneOptions: { onCallChange: (call: SoftCall) => void } | undefined
+interface Callbacks {
+  onCallChange: (call: SoftCall) => void
+  onRegistration: (state: 'registered' | 'failed', detail?: string) => void
+}
+let softphoneOptions: Callbacks | undefined
 let roomCall: SoftCall | undefined
 let activeCalls: SoftCall[] = []
 vi.mock('@twake/softphone', () => ({
   Softphone: class {
-    constructor(options: { onCallChange: (call: SoftCall) => void }) {
+    constructor(options: Callbacks) {
       softphoneOptions = options
     }
     start = async () => undefined
@@ -86,6 +90,23 @@ describe('SoftphoneProvider, the conferences this window made (third review of t
     activeCalls = []
     act(() => softphoneOptions!.onCallChange({ ...first, state: 'ended' }))
     expect(setInCall).toHaveBeenLastCalledWith(false)
+  })
+
+  it('knows what the platform offers once registered, when it was refused at the start (the organisation had lost the phone)', async () => {
+    const getCapabilities = vi.fn().mockRejectedValueOnce(new Error('Gateway 404')).mockResolvedValue({ conference: { dialOut: true } })
+    gateway = { ...gateway, client: { ...gateway.client, getCapabilities } as unknown as Gateway['client'] }
+    await act(async () =>
+      root.render(
+        <SoftphoneProvider>
+          <Probe />
+        </SoftphoneProvider>
+      )
+    )
+    expect(phone.conferenceAvailable).toBe(false)
+    await act(async () => softphoneOptions!.onRegistration('registered'))
+    expect([phone.state, phone.conferenceAvailable]).toEqual(['registered', true])
+    await act(async () => softphoneOptions!.onRegistration('registered'))
+    expect(getCapabilities).toHaveBeenCalledTimes(2)
   })
 
   it('has the browser ask before the page is left during a call, and only then', () => {

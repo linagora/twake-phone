@@ -139,6 +139,19 @@ export const SoftphoneProvider = ({ children }: { children: ReactNode }) => {
     }
     let cancelled = false
     let lastEndedTimer: ReturnType<typeof setTimeout> | undefined
+    // Whether a call can become a conference: the rooms of this platform call (step 8b). Asked again at a registration
+    // when it was refused: the organisation did not have the phone when the page opened.
+    let capabilities: Promise<void> | undefined
+    const readCapabilities = () => {
+      capabilities ??= client.getCapabilities().then(
+        caps => {
+          if (!cancelled) setConferenceAvailable(caps.conference?.dialOut === true)
+        },
+        () => {
+          capabilities = undefined
+        }
+      )
+    }
     const softphone = new Softphone({
       getSession: async signal => {
         const session = await client.getMediaSession(signal)
@@ -154,6 +167,7 @@ export const SoftphoneProvider = ({ children }: { children: ReactNode }) => {
         if (cancelled) return
         setState(s)
         setDetail(why ?? null)
+        if (s === 'registered') readCapabilities()
       },
       onCallChange: call => {
         if (cancelled) return
@@ -176,11 +190,7 @@ export const SoftphoneProvider = ({ children }: { children: ReactNode }) => {
     phone.current = softphone
     setState('connecting')
     setDetail(null)
-    // Whether a call can become a conference: the rooms of this platform call (step 8b).
-    client
-      .getCapabilities()
-      .then(caps => !cancelled && setConferenceAvailable(caps.conference?.dialOut === true))
-      .catch(() => undefined)
+    readCapabilities()
     softphone.start().catch((err: unknown) => {
       if (cancelled) return
       // No session for this user (404: no extension mapped, or no SIP server): calling is simply off.

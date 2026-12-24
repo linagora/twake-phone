@@ -1005,6 +1005,7 @@ route {
 
 	# Ours: the domain of an organisation (its tenant now, route[tenant]), or this proxy's own addresses.
 	if (!route(tenant, $rd) && !is_myself("$rd")) {
+		append_to_reply("Twake-Call-Refused: not-served\r\n");
 		send_reply(403, "Relay Forbidden");
 		exit;
 	}

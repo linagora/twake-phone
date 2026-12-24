@@ -2,7 +2,7 @@ import { Telephone } from '@linagora/twake-icons'
 import { Alert, Button, IconButton, SvgIcon, Typography } from '@linagora/twake-mui'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { formatNumber, toDialTarget } from '@twake/telephony-client'
+import { formatNumber, isEmergencyNumber, toDialTarget } from '@twake/telephony-client'
 import { useGateway } from '../gateway.js'
 import { useT } from '../i18n/useT.js'
 import { describeCallError } from '../components/callErrors.js'
@@ -65,6 +65,8 @@ export const Dialer = () => {
   // when this browser has no phone at all; one whose phone is connecting or failed has its own button for it.
   const gatewayCallsNow = !!gatewayCalls && (!onPhone || phone.state === 'off')
   const canCall = (phone.state === 'registered' && !phone.calls.length) || (phone.state !== 'registered' && gatewayCallsNow && !ringing)
+  // Said as soon as the number is there: the Call button is off, and nothing else would answer the person.
+  const emergencyElsewhere = isEmergencyNumber(number.trim()) && !canCall && phone.state !== 'connecting' && phone.state !== 'registered' && !ringing
   const [status, setStatus] = useState<{ kind: 'info' | 'error'; text: string } | null>(null)
   const callButton = useRef<HTMLButtonElement>(null)
   useEffect(() => {
@@ -178,6 +180,7 @@ export const Dialer = () => {
       <Typography variant="h5" component="h2" id="dialer-title" gutterBottom>
         {t('dialer.title')}
       </Typography>
+      {emergencyElsewhere ? <Alert severity="error" role="alert" className="u-mb-1">{t('call.endedRefusedEmergency', { who: number.trim() })}</Alert> : null}
       {gatewayCalls === false && phone.state === 'off' ? <Alert severity="info" role="status" className="u-mb-1">{t(me && !me.extension ? 'dialer.noExtension' : 'dialer.unavailable')}</Alert> : null}
       {dialed === null ? <Alert severity="error" role="alert" className="u-mb-1">{t('dialer.invalidDial')}</Alert> : null}
       {phone.state === 'failed' || phone.state === 'unregistered' ? <Alert severity="info" role="status" className="u-mb-1">{t('dialer.notRegistered')}</Alert> : null}

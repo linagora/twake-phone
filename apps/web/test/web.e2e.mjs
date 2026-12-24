@@ -332,9 +332,12 @@ try {
     expectEqual(await page.evaluate(() => localStorage.getItem('mui-mode')), null, 'the stored mode forgotten')
     await page.emulateMedia({ colorScheme: 'light' })
   })
-  await step('the dialer explains that calling is not configured on this platform', async () => {
+  await step('the dialer says that calling is not available, and to call an emergency number from another phone', async () => {
     await page.getByRole('link', { name: 'Clavier' }).click()
-    await page.getByText(/pas encore disponible/).waitFor()
+    await page.getByText("L'appel n'est pas disponible pour le moment.").waitFor()
+    await page.getByLabel('Numéro à appeler').fill('112')
+    await page.getByText(/appelez 112 depuis un autre téléphone/).waitFor()
+    await page.getByLabel('Numéro à appeler').fill('')
     await page.getByRole('button', { name: '5', exact: true }).click()
     expectEqual(await page.getByLabel('Numéro à appeler').inputValue(), '5', 'keypad input')
   })

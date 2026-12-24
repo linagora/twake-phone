@@ -42,13 +42,14 @@ export const CONFERENCE_HEADER = 'Twake-Conference'
  * 484 or 503): an emergency number while no operator is connected (to call from another phone), a premium,
  * international or overseas one (not allowed), a number that is none (`invalid`), no trunk to reach the operator, or
  * one that does not work (`no-trunk`). Any other word: `not-allowed`. A transfer refused because the call is with the
- * public network says `transfer-external` (a CallError of that code).
+ * public network says `transfer-external` (a CallError of that code). `not-served`: any call, the SIP server no longer
+ * serves the domain of the caller (their organisation has lost the phone).
  */
-export type CallRefusal = 'emergency' | 'premium' | 'international' | 'overseas' | 'invalid' | 'no-trunk' | 'rights' | 'limit' | 'fraud' | 'policy-unavailable' | 'not-allowed'
+export type CallRefusal = 'emergency' | 'premium' | 'international' | 'overseas' | 'invalid' | 'no-trunk' | 'rights' | 'limit' | 'fraud' | 'policy-unavailable' | 'not-served' | 'not-allowed'
 export const REFUSED_HEADER = 'Twake-Call-Refused'
 // Step 6b: `rights` (the caller's profile does not call that kind of number), `limit` (a cap reached), `fraud` (a
 // volume threshold crossed), `policy-unavailable` (the rules could not be read in time: refused, never let through).
-const REFUSALS: readonly CallRefusal[] = ['emergency', 'premium', 'international', 'overseas', 'invalid', 'no-trunk', 'rights', 'limit', 'fraud', 'policy-unavailable']
+const REFUSALS: readonly CallRefusal[] = ['emergency', 'premium', 'international', 'overseas', 'invalid', 'no-trunk', 'rights', 'limit', 'fraud', 'policy-unavailable', 'not-served']
 /** The refusal a response carries, if it is one of the SIP server's. */
 export const callRefusal = (status: number | undefined, header: string | undefined): CallRefusal | undefined => {
   const word = header?.trim().toLowerCase()
@@ -240,6 +241,7 @@ export interface UserAgentLike {
   on(event: string, listener: (...args: any[]) => void): unknown
   start(): void
   stop(): void
+  register(): void
   unregister(options?: { all?: boolean }): void
   isRegistered(): boolean
   call(target: string, options?: Record<string, unknown>): RTCSession
@@ -803,8 +805,10 @@ const REOFFER_RETRY_EVERY_MS = 100
 /** How long a transfer waits for the far end to report its new call through (a PBX recalls after about as long). */
 const TRANSFER_TIMEOUT_MS = 30_000
 
-/** Restarts on refused registrations before the softphone gives up (about 30 s apart at the end). */
-const MAX_RESTARTS = 12
+/** Restarts on refused registrations (about 30 s apart at the end) before the softphone tries every SLOW_RESTART_MS only. */
+const QUICK_RESTARTS = 12
+/** At most: half of it is random, so that the pages of an organisation do not all come back at once. */
+const SLOW_RESTART_MS = 300_000
 
 /** How long `stop()` waits for the SIP server to confirm the unregistration before closing the socket. */
 const UNREGISTER_WAIT_MS = 1_500
@@ -850,7 +854,7 @@ const conferenceRoomOf = (request: { getHeader?: (name: string) => string | unde
   return value && /^twake-call-[0-9a-f]{16}$/.test(value) ? value : undefined
 }
 
-const restartDelay = (attempt: number) => Math.floor(Math.random() * Math.min(30_000, 500 * 2 ** attempt))
+const restartDelay = (attempt: number) => Math.floor(attempt < QUICK_RESTARTS ? Math.random() * Math.min(30_000, 500 * 2 ** attempt) : (SLOW_RESTART_MS * (1 + Math.random())) / 2)
 
 /** Random bytes as lowercase hex (getRandomValues: also on a page served over plain HTTP, unlike randomUUID). */
 const randomHex = (bytes: number) => Array.from(crypto.getRandomValues(new Uint8Array(bytes)), b => b.toString(16).padStart(2, '0')).join('')
@@ -1036,11 +1040,17 @@ export class Softphone {
   async start() {
     this.stopped = false
     if (typeof navigator !== 'undefined') navigator.mediaDevices?.addEventListener('devicechange', this.onDeviceChange)
-    await this.boot()
+    try {
+      await this.boot()
+    } catch (err) {
+      this.scheduleRestart()
+      throw err
+    }
   }
 
   private async boot() {
     const session = await this.options.getSession()
+    if (this.stopped) return
     this.session = session
     this.keepIceServers(session)
     const domain = session.domain ?? new URL(session.websocketUrl).hostname
@@ -1222,14 +1232,11 @@ export class Softphone {
 
   /**
    * Comes back with a fresh media session, later and later (up to 30 s) while registrations keep being refused,
-   * never during a call (stopping the user agent would hang it up), and gives up after MAX_RESTARTS.
+   * never during a call (stopping the user agent would hang it up), and every SLOW_RESTART_MS after QUICK_RESTARTS:
+   * an organisation that gets the phone back needs no reload.
    */
   private scheduleRestart() {
     if (this.stopped || this.restartTimer) return
-    if (this.restartAttempt >= MAX_RESTARTS) {
-      this.options.onRegistration?.('failed', 'registration refused repeatedly')
-      return
-    }
     const attempt = this.restartAttempt++
     this.restartTimer = setTimeout(() => {
       this.restartTimer = undefined
@@ -1242,7 +1249,9 @@ export class Softphone {
         try {
           this.ua?.stop()
           await this.boot()
-        } catch {
+        } catch (err) {
+          // Without a user agent yet, start() has told its caller.
+          if (this.ua && !this.stopped) this.options.onRegistration?.('failed', err instanceof Error ? err.message : String(err))
           this.scheduleRestart()
         }
       })()
@@ -1364,6 +1373,9 @@ export class Softphone {
         if (c.state === 'ended') this.calls.delete(c.id)
         this.options.onCallChange?.(c)
         if (c.direction === 'inbound') this.updateRinger()
+        // Our domain or our account refused (407: the credentials): so will the registration be, asked now rather than at
+        // its next refresh, minutes away.
+        if (c.state === 'ended' && c.direction === 'outbound' && (c.endRefusal === 'not-served' || c.endStatus === 407)) this.ua?.register()
         if (c.state === 'ended') this.consultationOver(c)
         if (c.state === 'ended' && c.conferenceOf) for (const [token, room] of this.joinedBy) if (room === c) this.joinedBy.delete(token)
         if (c.conferenceOf || (c.replacedCallId && c.room === 'conference')) this.conferenceMoved(c)

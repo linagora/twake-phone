@@ -1816,6 +1816,18 @@ describe.skipIf(!hasEnvsubst)('docker/opensips', () => {
     expect(section('onreply_route[rtp]', 'route[event_attrs]')).toContain('remove_hf("Twake-Call-Refused");')
   })
 
+  it('says itself, and only itself, that it does not serve the domain of a call', () => {
+    const { cfg } = render()
+    expect(cfg).toContain('if (!route(tenant, $rd) && !is_myself("$rd")) {\n\t\tappend_to_reply("Twake-Call-Refused: not-served\\r\\n");\n\t\tsend_reply(403, "Relay Forbidden");')
+    expect(cfg.match(/not-served/g)).toHaveLength(1)
+    // What a phone answers passes one of these two routes, and none gives a refusal of ours back.
+    for (const route of ['\nonreply_route {', '\nonreply_route[rtp] {']) {
+      const body = cfg.slice(cfg.indexOf(route), cfg.indexOf('\n}\n', cfg.indexOf(route)))
+      expect(body, route).toContain('remove_hf("Twake-Call-Refused");')
+      expect(body, route).not.toMatch(/append_(hf|to_reply)\("Twake-Call-Refused/)
+    }
+  })
+
   it('puts an emergency call its trunk refuses or fails through the default trunk, once', () => {
     const { cfg } = render()
     const section = (name: string, next: string) => cfg.slice(cfg.indexOf(`\n${name} {`), cfg.indexOf(`\n${next} {`))

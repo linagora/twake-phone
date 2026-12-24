@@ -1,6 +1,7 @@
 // The numbering plan OpenSIPS applies to the numbers of the public network (step 6, ADR 0016), as rules of its
 // `dialplan` module: written into its table by trunk.sql (docker/opensips/entrypoint.sh) and by ensureSchema(), and
 // evaluated here the way dp_translate does, so that the unit tests prove what OpenSIPS will do with a number.
+import { EMERGENCY_NUMBER } from '@twake/telephony-types'
 
 /** dpid of the rules that turn what was dialled (or what the operator sent) into E.164, or say what it is instead. */
 export const DP_NORMALISE = 1
@@ -47,11 +48,6 @@ export interface DialplanRule {
 const KEEP = '^(.*)$'
 
 /**
- * The emergency numbers of France: 15, 17, 18, 112, 114 (deaf and hard of hearing), 115, 119, 191, 196, 197, 116000,
- * and 116117 (the doctors on duty). Routed to the operator as they are (ADR 0016).
- */
-const EMERGENCY = '^(1[578]|11[2459]|19[167]|116000|116117)$'
-/**
  * The non-geographic codes of no country, charged as premium whatever the operator: international freephone and
  * shared cost (800, 808), satellites (870 Inmarsat, 881 global mobile satellite systems), international networks (882,
  * 883), personal telecommunication and trials (878, 888, 991), international premium rate (979): the classic
@@ -97,7 +93,7 @@ const NANP_OTHER_COUNTRIES = ['^\\+1(24[26]|26[48]|284|345|441|473|649|658|664|7
  * matches is not a public number: an extension or a group, routed as before.
  */
 export const DIALPLAN_RULES: readonly DialplanRule[] = [
-  { dpid: DP_NORMALISE, pr: 10, match: EMERGENCY, subst: KEEP, repl: '\\1', attrs: 'emergency' },
+  { dpid: DP_NORMALISE, pr: 10, match: EMERGENCY_NUMBER.source, subst: KEEP, repl: '\\1', attrs: 'emergency' },
   // The other short numbers of the French plan the platform knows (RESERVED_NUMBER of @twake/telephony-types: no
   // extension or group may have them): the European harmonised numbers 116xxx (free: 116006 for victims, 116111 for
   // children...), as dialled; the directory enquiries 118xxx, charged (premium).
