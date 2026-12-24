@@ -282,7 +282,7 @@ const run = (world: World, req: Request, route: string, params: Value[] = [], so
         if (!rows.length) return -2
         const outs = outputs(String(evaluate(args[1]!)))
         // $(avp(x)[0]) is the first row's.
-        for (const row of name === 'sql_query_one' ? rows.slice(0, 1) : rows.toReversed()) outs.forEach((o, i) => write(o, row[i] ?? null))
+        for (const row of name === 'sql_query_one' ? rows.slice(0, 1) : [...rows].reverse()) outs.forEach((o, i) => write(o, row[i] ?? null))
         return 1
       }
       default: throw new Error(`function not supported by this interpreter: ${name}`)
