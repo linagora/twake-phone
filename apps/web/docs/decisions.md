@@ -87,3 +87,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Crash-- (CTO), 2026-12-24
 - Why: Twake Workplace opens the phone at its own address, so nothing frames it.
 - Scope: `apps/web`, `packages`, `.github/workflows/ci.yml`. Another app opens the phone on a number with a `?dial=` link (ADR 0031), which calls nobody. The rule of the log removed with `apps/workplace` stays (Quentin Valmori, 2026-12-24): the phone does not ask for `io.cozy.contacts` nor reads the address book to name a number; until Common Contacts has a search by number, a number that is not in the directory shows as a number.
+
+## 2026-12-24, [UI] A person shows with the picture of their Twake Workplace
+
+- Decision: `PersonAvatar` shows the picture the Gateway gives, the initials when there is none or it does not load, and a phone for a number nobody is known to have. The colour comes from the email, so a person keeps it wherever they show. The people searched are the person's contacts in Common Contacts, which the app asks only through the Gateway (`POST /people/search`). In a search, a contact without a number shows, without a call button.
+- Decided by: default choice made while implementing, not yet confirmed by Khaled Ferjani.
+- Why: the other Twake apps show people that way. The search of Common Contacts needs a shared secret, which cannot be in a browser. A contact left out of a search would look like a contact the person does not have.
+- Scope: `apps/web` (`PersonAvatar.tsx`, `usePeopleSearch.ts`). The browser loads a picture only from the origins of `PLATFORM_ORIGINS`.
