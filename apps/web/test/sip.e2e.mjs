@@ -2578,7 +2578,7 @@ try {
   await step('the operator calls Jean without SDP (a late offer) and with Privacy: id: Jean sees "Numéro masqué" and answers; the offer of his browser reaches the operator as plain RTP, the answer goes back in the ACK, both hear each other. Jean then closes TwakePhone without hanging up: his browser no longer answers the OPTIONS OpenSIPS sends in the call (CALL_PING_SEC), which ends it (BYE to the operator)', async () => {
     const placed = await operator.call('+33199000102', { from: '+33639980002', ruri: TRUNK_LOGIN, lateOffer: true, headers: ['Privacy: id'] })
     const ringing = jean.page.getByTestId('incoming-call')
-    await ringing.getByText('Numéro masqué').waitFor({ timeout: 20_000 })
+    await ringing.getByText('Appel entrant de Numéro masqué').waitFor({ timeout: 20_000 })
     if (await ringing.getByText('39 98 00 02').count()) throw new Error('the hidden number is shown')
     await ringing.getByRole('button', { name: 'Répondre' }).click()
     const answer = await placed.final
@@ -3932,11 +3932,11 @@ try {
         expectEqual((await (await asPerson(jeanC))('POST', '/calls', { target: 'sip:102@evil' })).statusCode, 400, 'a target that is no number')
         // The Gateway answers once the line answered.
         const placed = api('POST', '/calls', { target: '102' })
-        for (const who of [bob, bob2]) await who.page.getByTestId('incoming-call').getByText(/Appel vers 102/).waitFor({ timeout: 20_000 })
+        for (const who of [bob, bob2]) await who.page.getByTestId('incoming-call').getByText(/^Appel entrant de .*Appel vers 102/).waitFor({ timeout: 20_000 })
         await bob2.page.getByTestId('incoming-call').getByRole('button', { name: 'Répondre' }).click()
         expectEqual((await placed).statusCode, 202, 'the answer of the Gateway to Bob, once his line answered')
         // Wazo calls 102 at Bob's name: Jean sees Bob.
-        await jeanC.page.getByTestId('incoming-call').getByText(/Bob Durand/).waitFor({ timeout: 20_000 }).catch(async err => {
+        await jeanC.page.getByTestId('incoming-call').getByText(/^Appel entrant de .*Bob Durand/).waitFor({ timeout: 20_000 }).catch(async err => {
           const said = execFileSync('docker', ['compose', '-f', COMPOSE_FILE, 'logs', '--no-color', '--no-log-prefix', '--tail', '300', 'opensips'], { encoding: 'utf8', timeout: 30_000, maxBuffer: 64 << 20 }).split('\n').filter(l => /click-to-call|grant|wazo|102|103/i.test(l)).slice(-30)
           console.log(`[click-to-call] channels: ${asteriskCli('core show channels concise')}\n[click-to-call] OpenSIPS: ${said.join('\n')}`)
           throw err
@@ -4073,12 +4073,12 @@ try {
     await step('step 11c-2, the demo: Alice dials the sequential group 810; Jean\'s windows ring and he lets them, then Bob\'s ring and he answers on one: Alice and Bob hear each other, the other window is told it was answered elsewhere; the CDR says the call went to a flow', async () => {
       const after = await lastId('acc')
       await dial(alice.page, '810')
-      for (const w of [jean, jeanW]) await ringing(w).getByText(/101/).waitFor({ timeout: 20_000 })
+      for (const w of [jean, jeanW]) await ringing(w).getByText(/^Appel entrant de .*101/).waitFor({ timeout: 20_000 })
       for (const w of [bob, bobW]) expectEqual(await ringing(w).count(), 0, `incoming calls of ${w.name} while Jean rings`)
       // Alice hears it ringing, not answered, while the members ring.
       expectEqual((await calls(alice.page))[0]?.state === 'connected', false, 'the call to a sequential group answered before a member answers')
       // After 5 s the next member rings; Jean's windows go quiet.
-      for (const w of [bob, bobW]) await ringing(w).getByText(/101/).waitFor({ timeout: 30_000 })
+      for (const w of [bob, bobW]) await ringing(w).getByText(/^Appel entrant de .*101/).waitFor({ timeout: 30_000 })
       for (const w of [jean, jeanW]) await ringing(w).waitFor({ state: 'hidden', timeout: 20_000 })
       await ringing(bobW).getByRole('button', { name: 'Répondre' }).click()
       await alice.page.getByText(/^En communication avec/).waitFor({ timeout: 20_000 })
@@ -4138,7 +4138,7 @@ try {
       await alice.page.getByRole('button', { name: 'Envoyer la touche 2' }).click()
       await alice.page.getByText('Touches envoyées : 2').waitFor()
       // The digit leads to the sequential group: Jean first.
-      for (const w of [jean, jeanW]) await ringing(w).getByText(/101/).waitFor({ timeout: 30_000 })
+      for (const w of [jean, jeanW]) await ringing(w).getByText(/^Appel entrant de .*101/).waitFor({ timeout: 30_000 })
       await ringing(jeanW).getByRole('button', { name: 'Répondre' }).click()
       await jean.page.getByText(/pris sur un autre poste/).waitFor({ timeout: 20_000 })
       await bothHearEachOther(alice, jeanW)
