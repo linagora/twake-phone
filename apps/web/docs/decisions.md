@@ -73,3 +73,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori, who has to decide what the app does without the variable.
 - Why: all the apps of a workplace share one domain, and a CSP source cannot name one app of every workplace. The page checks what the policy cannot say.
 - Scope: `apps/web`. Another app of the platform can still frame the phone: it learns that a sign-in is needed, and can open the keypad on a number with a `?dial=` link, which calls nobody.
+
+## 2026-12-24, [Product] Twake Workplace opens Twake Phone at its own address
+
+- Decision: the app of the registry is a manifest (`manifest/manifest.webapp`) with `standalone: true`: the menu of apps opens the address of `phone.embedded-app-url` in the whole page, the same for everyone. A `web-vX.Y.Z` tag publishes it. The Workplace app that frames the phone (ADR 0032) is to be removed.
+- Decided by: Quentin Valmori, 2026-12-24
+- Why: one address for everyone and no frame, as for Twake Mail, Space and Chat.
+- Scope: `manifest`, `apps/web`. The platform needs its `apps.enable-standalone-apps` flag; without it, the menu of apps opens the address of the app on the person's workplace, which is empty.
