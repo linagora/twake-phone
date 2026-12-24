@@ -253,6 +253,8 @@ export class WebhookHub {
   private leads = false
   /** When this Gateway may write the changes of state (this clock reckoned on the database's): the lease's `writeFrom`. */
   private writableAt = Infinity
+  /** Until when it may (the lease's `writeUntil`): past it, the store refuses its changes until the lease is renewed. */
+  private writableUntil = -Infinity
   private writableTimer: ReturnType<typeof setTimeout> | undefined
   /** Whether each tenant's events are heard (streams), with the state of its stream now and since when. */
   private readonly streamHealth = new Map<string, { heard: boolean; up: boolean; since: number }>()
@@ -399,6 +401,7 @@ export class WebhookHub {
         return
       }
       this.writableAt = Date.parse(lease.writeFrom)
+      this.writableUntil = Date.parse(lease.writeUntil)
       if (gained) {
         this.logger.info({ holder: this.holder, heard, from: lease.writeFrom }, 'webhook changes of state told by this Gateway')
         // What it knows is told once it may write (what the previous holder was writing done), apart from the renewal.
@@ -541,9 +544,9 @@ export class WebhookHub {
    * Tells that `subject` is now `state`, once, whatever the Gateways that hear it (Store.setWebhookState): only the
    * one that holds the lease writes it, dated on the database's clock and later than anything told before (a change
    * never goes back in time), with the event `make` gives for what it was before (null: none) at that date, in the
-   * same transaction. How many deliveries were queued (none when the store already had this state, or another Gateway
-   * took the lease meanwhile); null when the store was not asked: not the leader, no subscription takes `types`, or
-   * too many events waiting (dropped). `known`: told again from what this Gateway remembers, only if the store keeps
+   * same transaction. How many deliveries were queued (none when the store already had this state); null when the
+   * change was not written and is to be asked again: not the leader, no subscription takes `types`, too many events
+   * waiting (dropped), or outside what the lease lets this Gateway write, where the store refuses it. `known`: told again from what this Gateway remembers, only if the store keeps
    * something of `subject` (WebhookStateChange.known: one erased meanwhile, by whatever Gateway, is not written back).
    */
   publishChange(
@@ -568,7 +571,11 @@ export class WebhookHub {
         this.queueOptions(tenantId)
       )
       if (out?.queued) this.nudge()
-      return out?.queued ?? 0
+      if (out) return out.queued
+      // Nothing written: the store had this state already, or refused the write, the lease's window not open yet or
+      // past (a renewal that came late). Refused, the change was not told: it is asked again.
+      const at = this.clock()
+      return at - this.skewError >= this.writableAt && at + this.skewError < this.writableUntil ? 0 : null
     }, null)
   }
 

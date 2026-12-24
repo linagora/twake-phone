@@ -815,9 +815,25 @@ describe('the webhook hub', () => {
     await hub.renewLease()
     const change = () => hub.publishChange('acme', 'presence:jdupont', 'busy', ['presence.changed'], (_p, at) => presenceEvent('acme', 'jdupont', '102', 'busy', at))
     now = opens - 3
-    expect([hub.leading, await change()]).toEqual([false, 0])
+    expect([hub.leading, await change()]).toEqual([false, null])
     now = opens
     expect([hub.leading, await change()]).toEqual([true, 1])
+  })
+
+  it('does not count as told a change the store refused because the lease was renewed late', async () => {
+    let now = Date.parse('2026-10-16T10:00:00.000Z')
+    const store = await setup({ events: ['presence.changed'] }, () => now)
+    const { hub } = hubOn(store, () => 204, { stateLeaseMs: 60_000, now: () => now })
+    await hub.renewLease()
+    const change = (status: 'busy' | 'available') => hub.publishChange('acme', 'presence:jdupont', status, ['presence.changed'], (_p, at) => presenceEvent('acme', 'jdupont', '102', status, at))
+    expect(await change('busy')).toBe(1)
+    // Past what its holder may write, the lease not lapsed yet: the store refuses, and the change is asked again.
+    now += 45_000
+    expect(await change('available')).toBeNull()
+    await hub.renewLease()
+    expect(await change('available')).toBe(1)
+    // The same again is no change: asked of the store, nothing to tell.
+    expect(await change('available')).toBe(0)
   })
 
   it('tells the changes of a lease that changed hands between two of them, with a second Gateway whose clock lags (review 10a, second, n°14)', async () => {
