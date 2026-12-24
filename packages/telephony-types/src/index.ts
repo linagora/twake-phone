@@ -359,10 +359,27 @@ export interface Trunk {
    * unreachable, ADR 0017), never here.
    */
   fallbackTarget?: string
+  /**
+   * The blocks of numbers the operator gave with it, whether they lead somewhere yet or not: what the free numbers are
+   * taken from. A change that does not say `numbers` keeps them, null removes them.
+   */
+  numbers?: NumberBlock[]
   /** What the Gateway knows of the trunk at its operator (step 10b, ADR 0021): its lines there, the fallback it keeps there. */
   operator?: TrunkOperator
   /** Read only. */
   hasPassword?: boolean
+}
+
+/** Consecutive E.164 numbers, from `first` to `last` (the same for a single number). */
+export interface NumberBlock {
+  first: string
+  last: string
+}
+
+/** A number of a trunk that leads nowhere yet. */
+export interface FreeNumber {
+  number: string
+  trunkId: string
 }
 
 /**

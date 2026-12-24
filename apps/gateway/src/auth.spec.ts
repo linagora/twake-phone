@@ -131,11 +131,17 @@ describe('OidcAuthenticator', () => {
 
   it('names the person by their uuid and the tenant by their organisation', async () => {
     const authenticate = vi.fn(async () => anIdentity({ userId: uuid, name: 'Alice Martin', organizationId: 'acme' }))
-    expect(await new OidcAuthenticator({ authenticate }).authenticate(call())).toEqual({ userId: uuid, tenantId: 'acme', displayName: 'Alice Martin', email: 'alice@example.com' })
+    expect(await new OidcAuthenticator({ authenticate }).authenticate(call())).toEqual({ userId: uuid, tenantId: 'acme', displayName: 'Alice Martin', email: 'alice@example.com', orgRole: 'member' })
     expect(authenticate).toHaveBeenCalledWith('t')
   })
 
-  it('refuses a person of no organisation', async () => {
+  it('reads the role in the organisation of the token', async () => {
+    const roleOf = async (person: Parameters<typeof anIdentity>[0]) => (await new OidcAuthenticator({ authenticate: async () => anIdentity(person) }).authenticate(call())).orgRole
+    expect(await roleOf({ organizationId: 'acme', organizationRole: 'owner' })).toBe('owner')
+    expect(await roleOf({ organizationId: 'acme', organizationRole: null })).toBeUndefined()
+  })
+
+  it('refuses a person of no organisation, whatever their role', async () => {
     const oidc = { authenticate: async () => anIdentity({ organizationId: null }) }
     await expect(new OidcAuthenticator(oidc).authenticate(call())).rejects.toMatchObject({ statusCode: 401 })
   })

@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { ProviderFactory, TelephonyProvider } from '@twake/telephony-provider-sdk'
 import type { DidRange, EmergencySite, Trunk } from '@twake/telephony-types'
 import { buildApp, type BuildOptions } from './app.js'
@@ -10,13 +10,21 @@ import { EventBus } from './events.js'
 import { ProviderRegistry } from './registry.js'
 import { MemoryStore } from './store/memory.js'
 import { checkPublicAddresses } from './trunk-addresses.js'
-import { defaultTrunk, parseDid, parseSite, parseTrunk, providerTrunks, publicTrunk, trunkFromEnv, trunkRecord } from './trunks.js'
+import { defaultTrunk, freeNumbers, parseDid, parseSite, parseTrunk, providerTrunks, publicTrunk, trunkFromEnv, trunkRecord } from './trunks.js'
 import { parseNetworks } from './webhook-delivery.js'
 
 // Fictional numbers only (ARCEP: 01 99 00 xx xx, 06 39 98 xx xx), documentation addresses (RFC 5737) and names.
 const trunk = { auth: 'register', domain: 'operator.example', proxies: ['192.0.2.20', 'sip2.operator.example:5070'], username: '0033199000100', password: 'not-a-real-one', codecs: ['PCMA', 'PCMU'], defaultNumber: '+33199000100' }
 
 describe('parseTrunk', () => {
+  it('refuses blocks of numbers that are not numbers, go backwards or share one', () => {
+    const block = (...numbers: unknown[]) => () => parseTrunk({ ...trunk, numbers })
+    expect(block('+33199000100')).toThrow(/^numbers/)
+    expect(block({ first: '0199000100' })).toThrow(/^first/)
+    expect(block({ first: '+33199000105', last: '+33199000101' })).toThrow(/^last/)
+    expect(block({ first: '+33199000100', last: '+33199000105' }, { first: '+33199000105' })).toThrow(/each number in one block/)
+  })
+
   it('keeps what an operator needs, in order, and the password apart', () => {
     expect(parseTrunk({ ...trunk, name: ' Opérateur ', realm: 'operator.example', registerExpires: 900, assertIdentity: true, numberFormat: 'national' })).toEqual({
       config: { name: 'Opérateur', auth: 'register', domain: 'operator.example', proxies: ['192.0.2.20', 'sip2.operator.example:5070'], username: '0033199000100', realm: 'operator.example', registerExpires: 900, codecs: ['PCMA', 'PCMU'], numberFormat: 'national', assertIdentity: true, defaultNumber: '+33199000100' },
@@ -264,6 +272,8 @@ describe('trunkFromEnv', () => {
   })
 })
 
+const PLATFORM_TOKEN = 'the-token-of-the-platform-service-of-the-tests'
+
 describe('trunk routes', () => {
   const setup = async (opts: { withTrunks?: boolean; key?: Buffer | null; store?: MemoryStore; refuse?: boolean; holds?: (extension: string, userId: string) => boolean; status?: () => Promise<unknown>; statusCacheMs?: number; logged?: unknown[][]; trunkAddresses?: BuildOptions['trunkAddresses'] } = {}) => {
     process.env.AUTH_MODE = 'dev'
@@ -304,7 +314,7 @@ describe('trunk routes', () => {
       bus: new EventBus(),
       directory: new StoreDirectory(store),
       tickets: new TicketStore(),
-      admin: { adminRole: 'twakephone-admin', adminUsers: new Set() },
+      admin: { adminRole: 'twakephone-admin', adminUsers: new Set(), orgAdminRoles: new Set(['owner', 'admin']), platformToken: PLATFORM_TOKEN },
       ...(key ? { secretsKey: key } : {}),
       ...(opts.trunkAddresses ? { trunkAddresses: opts.trunkAddresses } : {}),
       ...(opts.statusCacheMs !== undefined ? { trunkStatusCacheMs: opts.statusCacheMs } : {})
@@ -323,6 +333,85 @@ describe('trunk routes', () => {
     const as = (user: string, roles?: string, tenant = 'A') => ({ 'x-dev-user': user, 'x-dev-tenant': tenant, ...(roles ? { 'x-dev-roles': roles } : {}) })
     return { app, as, admin: as('root', 'twakephone-admin'), handed, handedSites, store, key, control }
   }
+
+  it('lets the owner and the administrators of an organisation write its trunks and numbers, not its members, and nothing else of the administration', async () => {
+    const { app, as, store } = await setup()
+    const role = (orgRole: string, tenant = 'A') => ({ ...as('olivia', undefined, tenant), 'x-dev-org-role': orgRole })
+    expect((await app.inject({ method: 'PUT', url: '/api/v1/admin/trunks/operator', headers: role('owner'), payload: trunk })).statusCode).toBe(201)
+    expect((await app.inject({ method: 'PUT', url: '/api/v1/admin/dids/alice', headers: role('admin'), payload: { trunkId: 'operator', first: '+33199000101', target: '101' } })).statusCode).toBe(201)
+    expect((await app.inject({ url: '/api/v1/admin/trunks', headers: role('admin', 'B') })).json()).toEqual({ items: [] })
+    expect((await app.inject({ url: '/api/v1/admin/trunks', headers: role('member') })).statusCode).toBe(403)
+    for (const url of ['/api/v1/admin/users', '/api/v1/admin/sites', '/api/v1/admin/directory']) expect((await app.inject({ url, headers: role('owner') })).statusCode).toBe(403)
+    expect((await app.inject({ url: '/api/v1/me', headers: role('owner') })).json().features.admin).toBe(false)
+    expect(await store.listTrunks('B')).toEqual([])
+  })
+
+  it('opens every trunk and direct number route to both, and no other administration route', async () => {
+    const { app, as } = await setup()
+    const owner = { ...as('olivia'), 'x-dev-org-role': 'owner' }
+    const platform = { authorization: `Bearer ${PLATFORM_TOKEN}`, 'x-organization-id': 'A' }
+    const status = async (method: 'GET' | 'PUT' | 'DELETE', url: string, headers: Record<string, string>) => (await app.inject({ method, url: `/api/v1/admin/${url}`, headers })).statusCode
+    for (const headers of [owner, platform]) {
+      const refused = headers === owner ? 403 : 401
+      for (const [method, url] of [['GET', 'trunks'], ['GET', 'trunks/status'], ['DELETE', 'trunks/none'], ['DELETE', 'trunks/none/operator/fallback'], ['GET', 'dids'], ['DELETE', 'dids/none'], ['GET', 'numbers/free']] as const)
+        expect([401, 403], `${method} ${url}`).not.toContain(await status(method, url, headers))
+      for (const url of ['users', 'sites', 'directory', 'groups', 'flows', 'operator', 'voicemail']) expect(await status('GET', url, headers), url).toBe(refused)
+    }
+  })
+
+  it("lets the platform's service write the trunks of the organisation it names, and nothing else", async () => {
+    const { app, store } = await setup()
+    const platform = (organization?: string, token = PLATFORM_TOKEN) => ({ authorization: `Bearer ${token}`, ...(organization ? { 'x-organization-id': organization } : {}) })
+    expect((await app.inject({ method: 'PUT', url: '/api/v1/admin/trunks/operator', headers: platform('B'), payload: trunk })).statusCode).toBe(201)
+    expect((await store.listTrunks('B')).map(t => t.id)).toEqual(['operator'])
+    expect(await store.listTrunks('A')).toEqual([])
+    expect((await app.inject({ url: '/api/v1/admin/trunks', headers: platform() })).json()).toMatchObject({ code: 'ORGANIZATION_REQUIRED' })
+    expect((await app.inject({ url: '/api/v1/admin/trunks', headers: platform('nobody') })).statusCode).toBe(404)
+    expect((await app.inject({ url: '/api/v1/admin/trunks', headers: platform('B', `${PLATFORM_TOKEN}x`) })).statusCode).toBe(401)
+    expect((await app.inject({ url: '/api/v1/admin/sites', headers: platform('B') })).statusCode).toBe(401)
+  })
+
+  it('lists the numbers of the trunks that lead nowhere, and keeps the blocks a change does not say', async () => {
+    const { app, admin } = await setup()
+    const put = (url: string, payload: unknown) => app.inject({ method: 'PUT', url: `/api/v1/admin/${url}`, headers: admin, payload: payload as object })
+    const free = async (query = '') => (await app.inject({ url: `/api/v1/admin/numbers/free${query}`, headers: admin })).json()
+    expect((await put('trunks/operator', { ...trunk, numbers: [{ first: '+33199000100', last: '+33199000104' }, { first: '+33199000110' }] })).statusCode).toBe(201)
+    expect((await put('dids/alice', { trunkId: 'operator', first: '+33199000101', last: '+33199000102', target: '101' })).statusCode).toBe(201)
+    const numbers = ['+33199000103', '+33199000104', '+33199000110'].map(number => ({ number, trunkId: 'operator' }))
+    // +33199000100 is the number the trunk presents.
+    expect(await free()).toEqual({ items: numbers, total: 3 })
+    expect(await free('?limit=1')).toEqual({ items: numbers.slice(0, 1), total: 3 })
+    expect((await app.inject({ url: '/api/v1/admin/numbers/free?limit=0', headers: admin })).statusCode).toBe(400)
+
+    expect((await put('trunks/operator', { ...trunk, name: 'Renamed' })).json().numbers).toHaveLength(2)
+    expect((await put('trunks/second', { ...trunk, defaultNumber: '+33199000200', numbers: [{ first: '+33199000104' }] })).json()).toMatchObject({ code: 'NUMBERS_OVERLAP' })
+    expect((await put('trunks/operator', { ...trunk, numbers: null })).json().numbers).toBeUndefined()
+    expect(await free()).toEqual({ items: [], total: 0 })
+  })
+
+  it('counts the free numbers of the largest blocks without going through them, direct numbers across their ends included', () => {
+    const blocks = Array.from({ length: 20 }, (_, i) => ({ first: `+3319${String(i).padStart(2, '0')}00000`, last: `+3319${String(i).padStart(2, '0')}09999` }))
+    const { config, password } = parseTrunk({ ...trunk, defaultNumber: '+33190005000', numbers: blocks })
+    const record = trunkRecord('A', 'operator', { config, password }, undefined, randomBytes(32))
+    const did = (first: string, last: string): DidRange => ({ id: first.slice(1), trunkId: 'operator', first, last, target: '101' })
+    const { items, total } = freeNumbers([record], [did('+33190000001', '+33190000010'), did('+33190009990', '+33190010005'), did('+33190005000', '+33190005000')], 3)
+    expect(items.map(i => i.number)).toEqual(['+33190000000', '+33190000011', '+33190000012'])
+    expect(total).toBe(200_000 - 10 - 10 - 1)
+  })
+
+  it('goes on with the other changes of the organisation while the DNS is slow to answer for a trunk', async () => {
+    let answer = () => {}
+    const slow = new Promise<void>(resolve => (answer = resolve))
+    const trunkAddresses = vi.fn((t: { domain: string }) => (t.domain === 'slow.example' ? slow : Promise.resolve()))
+    const { app, admin, store } = await setup({ trunkAddresses })
+    const put = async (id: string, payload: object) => app.inject({ method: 'PUT', url: `/api/v1/admin/trunks/${id}`, headers: admin, payload })
+    const waiting = put('slow', { ...trunk, domain: 'slow.example', defaultNumber: '+33199000200' })
+    await vi.waitFor(() => expect(trunkAddresses).toHaveBeenCalled())
+    expect((await put('operator', trunk)).statusCode).toBe(201)
+    answer()
+    expect((await waiting).statusCode).toBe(201)
+    expect((await store.listTrunks('A')).map(t => t.id).sort()).toEqual(['operator', 'slow'])
+  })
 
   it('keeps nothing of a trunk whose addresses the platform refuses, and takes any address without that rule', async () => {
     const internal = { ...trunk, domain: '10.0.0.5', proxies: ['10.0.0.5'] }

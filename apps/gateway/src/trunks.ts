@@ -1,4 +1,4 @@
-import { EXTENSION_FORMAT, OPERATOR_NO_ANSWER_MAX_SEC, OPERATOR_NO_ANSWER_MIN_SEC, RESERVED_NUMBER, TRUNK_CODECS, TRUNK_COUNTRY, TRUNK_COUNTRY_EXCLUDED, TRUNK_OUTBOUND_CLASSES, type DidRange, type EmergencySite, type Trunk, type TrunkAuth, type TrunkCodec, type TrunkNumberFormat, type TrunkOperator, type TrunkOutboundClass } from '@twake/telephony-types'
+import { EXTENSION_FORMAT, OPERATOR_NO_ANSWER_MAX_SEC, OPERATOR_NO_ANSWER_MIN_SEC, RESERVED_NUMBER, TRUNK_CODECS, TRUNK_COUNTRY, TRUNK_COUNTRY_EXCLUDED, TRUNK_OUTBOUND_CLASSES, type DidRange, type EmergencySite, type FreeNumber, type NumberBlock, type Trunk, type TrunkAuth, type TrunkCodec, type TrunkNumberFormat, type TrunkOperator, type TrunkOutboundClass } from '@twake/telephony-types'
 import { decrypt, encrypt } from './crypto.js'
 import type { DidRecord, SiteRecord, TrunkRecord } from './store/types.js'
 
@@ -27,6 +27,8 @@ export const MAX_SITES = 100
 const MAX_SITE_MEMBERS = 5000
 /** Numbers in one range at most. */
 export const MAX_RANGE = 10_000
+const MAX_BLOCKS = 20
+export const MAX_FREE_NUMBERS = 1000
 const MAX_PROXIES = 4
 const MAX_SOURCES = 16
 const MAX_COUNTRIES = 64
@@ -106,6 +108,8 @@ export const parseTrunk = (body: unknown, current?: Pick<TrunkRecord, 'passwordE
   const fallbackTarget = fallback(b)
   // Step 10b (ADR 0021): its lines at the operator, and the fallback the Gateway keeps there.
   const operator = operatorOf(b.operator)
+  // Absent keeps them: a client that does not know this field must not erase them.
+  const numbers = b.numbers === undefined ? current?.config.numbers : numbersOf(b.numbers)
   let password: string | null | undefined
   if (b.password === null) password = null
   else if (b.password !== undefined) {
@@ -138,6 +142,7 @@ export const parseTrunk = (body: unknown, current?: Pick<TrunkRecord, 'passwordE
       ...(b.default ? { default: true } : {}),
       defaultNumber,
       ...(fallbackTarget ? { fallbackTarget } : {}),
+      ...(numbers ? { numbers } : {}),
       ...(operator ? { operator } : {})
     },
     password
@@ -186,6 +191,47 @@ const operatorOf = (v: unknown): TrunkOperator | undefined => {
 /** Whether `number` is one of the direct numbers (a fallback there would ring itself). */
 export const inDids = (dids: readonly Pick<DidRange, 'first' | 'last'>[], number: string) => dids.some(d => d.first.length === number.length && d.first <= number && number <= d.last)
 
+const numbersOf = (v: unknown): NumberBlock[] | undefined => {
+  if (v === undefined || v === null) return undefined
+  if (!Array.isArray(v) || v.length > MAX_BLOCKS) throw invalid(`numbers: at most ${MAX_BLOCKS} blocks`)
+  const blocks = v.map((item: Record<string, unknown> | null) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) throw invalid('numbers: blocks, each a first and a last number')
+    return blockOf(item)
+  })
+  if (blocks.some((a, i) => blocks.slice(i + 1).some(b => overlap(a, b)))) throw invalid('numbers: each number in one block')
+  return blocks.length ? blocks : undefined
+}
+
+export const sharesNumbers = (numbers: readonly NumberBlock[], others: readonly TrunkRecord[]): TrunkRecord | undefined =>
+  others.find(t => t.config.numbers?.some(a => numbers.some(b => overlap(a, b))))
+
+/**
+ * The numbers of the trunks that lead nowhere, the first `limit` of them and how many there are: not a direct number,
+ * nor the number a trunk presents, nor the fallback one keeps at the operator (never a direct number, ADR 0021).
+ */
+export const freeNumbers = (trunks: readonly TrunkRecord[], dids: readonly DidRange[], limit: number): { items: FreeNumber[]; total: number } => {
+  const single = trunks.flatMap(t => [t.config.defaultNumber, t.config.operator?.fallback?.number]).filter(n => n !== undefined)
+  const taken: NumberBlock[] = [...dids, ...single.map(n => ({ first: n, last: n }))]
+  const items: FreeNumber[] = []
+  let total = 0
+  for (const t of trunks)
+    for (const block of t.config.numbers ?? []) {
+      const end = Number(block.last) + 1
+      const used = taken
+        .filter(r => overlap(r, block))
+        .map(r => ({ from: Number(r.first), to: Number(r.last) }))
+        .sort((a, b) => a.from - b.from)
+      // Gap by gap, never number by number: a tenant may have hundreds of thousands of them.
+      let next = Number(block.first)
+      for (const { from, to } of [...used, { from: end, to: end }]) {
+        for (let n = next; n < from && items.length < limit; n++) items.push({ number: `+${n}`, trunkId: t.id })
+        total += Math.max(0, from - next)
+        next = Math.max(next, to + 1)
+      }
+    }
+  return { items, total }
+}
+
 /** The reserved numbers (RESERVED_NUMBER) that the last `digits` digits of the numbers first to last make. */
 const reservedSuffixes = (first: string, last: string, digits: number): string[] => {
   const found = new Set<string>()
@@ -199,7 +245,16 @@ const reservedSuffixes = (first: string, last: string, digits: number): string[]
 }
 
 /** Whether two ranges share a number. */
-const overlap = (a: Pick<DidRange, 'first' | 'last'>, b: Pick<DidRange, 'first' | 'last'>) => a.first.length === b.first.length && a.first <= b.last && b.first <= a.last
+const overlap = (a: NumberBlock, b: NumberBlock) => a.first.length === b.first.length && a.first <= b.last && b.first <= a.last
+
+const blockOf = (b: Record<string, unknown>): NumberBlock => {
+  const first = text(b, 'first', v => E164.test(v), 'an E.164 number (+ then 7 to 15 digits, no 0 after +33)')
+  if (!first) throw invalid('first: the (first) number is required')
+  const last = text(b, 'last', v => E164.test(v), 'an E.164 number (+ then 7 to 15 digits, no 0 after +33)') ?? first
+  if (last.length !== first.length || last < first) throw invalid('last: a number of the same length, from first on')
+  if (Number(last.slice(1)) - Number(first.slice(1)) + 1 > MAX_RANGE) throw invalid(`last: ${MAX_RANGE} numbers in a range at most`)
+  return { first, last }
+}
 
 /**
  * The fallback of a trunk or a range of direct numbers (step 6b, FR-C8, `fallbackTarget`): an extension or a ring group
@@ -218,11 +273,7 @@ export const parseDid = (id: string, body: unknown, trunks: readonly Pick<TrunkR
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw invalid('a direct number is a JSON object')
   const b = body as Record<string, unknown>
   if (typeof b.trunkId !== 'string' || !trunks.some(t => t.id === b.trunkId)) throw invalid('trunkId: one of the trunks')
-  const first = text(b, 'first', v => E164.test(v), 'an E.164 number (+ then 7 to 15 digits, no 0 after +33)')
-  if (!first) throw invalid('first: the (first) direct number is required')
-  const last = text(b, 'last', v => E164.test(v), 'an E.164 number (+ then 7 to 15 digits, no 0 after +33)') ?? first
-  if (last.length !== first.length || last < first) throw invalid('last: a number of the same length, from first on')
-  if (Number(last.slice(1)) - Number(first.slice(1)) + 1 > MAX_RANGE) throw invalid(`last: ${MAX_RANGE} numbers in a range at most`)
+  const { first, last } = blockOf(b)
   // An extension or a group: the internal plan (2 to 6 digits, not 0 first), never a number that goes out.
   const target = text(b, 'target', v => EXTENSION_FORMAT.test(v), 'an extension or a group number (2 to 6 digits, the first not 0)')
   let suffixDigits: number | undefined

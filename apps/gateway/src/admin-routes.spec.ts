@@ -31,9 +31,14 @@ describe('admin policy', () => {
     const p = adminPolicyFromEnv({ DEFAULT_TENANT: 'acme', ADMIN_USERS: ' alice, other:bob ,' })
     expect(p.adminRole).toBe('twakephone-admin')
     expect([...p.adminUsers]).toEqual(['acme:alice', 'other:bob'])
-    expect(adminPolicyFromEnv({ ADMIN_ROLE: 'phone-admin' })).toEqual({ adminRole: 'phone-admin', adminUsers: new Set() })
+    expect(adminPolicyFromEnv({ ADMIN_ROLE: 'phone-admin' })).toEqual({ adminRole: 'phone-admin', adminUsers: new Set(), orgAdminRoles: new Set() })
     // The same default tenant as the dev authenticator, so ADMIN_USERS=alice works on a dev box.
     expect([...adminPolicyFromEnv({ AUTH_MODE: 'dev', ADMIN_USERS: 'alice' }).adminUsers]).toEqual(['dev:alice'])
+  })
+  it('reads ORG_ADMIN_ROLES and PLATFORM_TOKEN, and refuses to start with a short token', () => {
+    expect(adminPolicyFromEnv({ ORG_ADMIN_ROLES: 'owner,admin' }).orgAdminRoles).toEqual(new Set(['owner', 'admin']))
+    expect(adminPolicyFromEnv({ PLATFORM_TOKEN: `${'x'.repeat(32)}\n` }).platformToken).toBe('x'.repeat(32))
+    expect(() => adminPolicyFromEnv({ PLATFORM_TOKEN: 'short' })).toThrow(/PLATFORM_TOKEN/)
   })
 })
 

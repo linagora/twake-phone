@@ -19,7 +19,7 @@ import {
 import { TargetList } from '../../admin/TargetList.js'
 import { targetLabel, useTargets } from '../../admin/targets.js'
 import { CheckBox, CheckGroup, ConfirmDelete, NoteLine, ProblemSummary, Section, SelectField, TextField, useFocusLater, useProblem, useRefresh, type Note } from '../../admin/ui.js'
-import { TRUNK_FIELDS, checkTrunk, droppedOperatorLines, emptyTrunk, newOperatorLines, refusalStatus, trunkForm, trunkRefusal, type Problems, type TrunkField, type TrunkForm } from '../../admin/validate.js'
+import { TRUNK_FIELDS, checkTrunk, droppedOperatorLines, emptyTrunk, newOperatorLines, passwordNeededAgain, refusalStatus, trunkForm, trunkRefusal, type Problems, type TrunkField, type TrunkForm } from '../../admin/validate.js'
 import { useGateway } from '../../gateway.js'
 import type { Key } from '../../i18n/index.js'
 import { useT } from '../../i18n/useT.js'
@@ -730,7 +730,7 @@ export const Trunks = () => {
             type="password"
             autoComplete="new-password"
             label={t('admin.trunk.password')}
-            hint={t(editing?.hasPassword ? 'admin.trunk.passwordKeepHint' : 'admin.trunk.passwordHint')}
+            hint={t(passwordNeededAgain(form, editing) ? 'admin.trunk.err.passwordAgain' : editing?.hasPassword ? 'admin.trunk.passwordKeepHint' : 'admin.trunk.passwordHint')}
             value={form.password}
             onChange={set('password')}
             error={field('password')}

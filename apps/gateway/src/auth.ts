@@ -17,6 +17,8 @@ export interface Identity {
   email?: string
   /** Roles the identity provider asserts (a claim of the token); what they allow is decided by the Gateway. */
   roles?: string[]
+  /** The person's role in `tenantId`, as the identity provider asserts it (owner, admin…). */
+  orgRole?: string
 }
 
 /** The roles claim as providers write it: an array, or one space- or comma-separated string. */
@@ -31,7 +33,7 @@ export interface Authenticator {
 
 const fail = (statusCode: number, message: string) => Object.assign(new Error(message), { statusCode })
 
-const bearer = (req: FastifyRequest): string | undefined => req.headers.authorization?.replace(/^Bearer\s+/i, '') || undefined
+export const bearer = (req: FastifyRequest): string | undefined => req.headers.authorization?.replace(/^Bearer\s+/i, '') || undefined
 
 /**
  * Development only: trusts a header, a query parameter or a "dev:<user>" token. Never enable outside a dev box.
@@ -47,7 +49,8 @@ export class DevAuthenticator implements Authenticator {
     const tenant = req.headers['x-dev-tenant'] ?? this.tenantId
     if (typeof id !== 'string' || !id || typeof tenant !== 'string') throw fail(401, 'Unauthenticated')
     const roles = rolesOf(req.headers['x-dev-roles'])
-    return { userId: id, tenantId: tenant, email: `${id}@${process.env.DEV_EMAIL_DOMAIN ?? 'twake.local'}`, ...(roles.length ? { roles } : {}) }
+    const orgRole = req.headers['x-dev-org-role']
+    return { userId: id, tenantId: tenant, email: `${id}@${process.env.DEV_EMAIL_DOMAIN ?? 'twake.local'}`, ...(roles.length ? { roles } : {}), ...(typeof orgRole === 'string' && orgRole ? { orgRole } : {}) }
   }
 }
 
@@ -208,7 +211,8 @@ export class OidcAuthenticator implements Authenticator {
       userId: person.userId,
       tenantId: person.organizationId,
       ...(person.name ? { displayName: person.name } : {}),
-      email: person.email
+      email: person.email,
+      ...(person.organizationRole ? { orgRole: person.organizationRole } : {})
     }
   }
 }
