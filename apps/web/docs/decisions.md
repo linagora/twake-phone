@@ -94,3 +94,9 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: rezk2ll (platform team), 2026-12-24.
 - Why: two places reading the status apart can show two answers.
 - Scope: `apps/web` (`presence.tsx`, `pages/CallRulesSettings.tsx`)
+
+## 2026-12-24, [UI] Settings are sections between thin lines
+
+- Decision: each group of settings has its title and what it is for on the left, its fields on the right, one above the other on a narrow screen. The person comes first, then what changes their calls, their devices, and the language. The address of the Gateway is a line at the bottom, for support.
+- Decided by: rezk2ll (platform team), 2026-12-24, for a lighter look. Default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Scope: `apps/web` (`ds/SettingsSection`, `pages/Settings.tsx`, `pages/CallRulesSettings.tsx`, `pages/NotificationSettings.tsx`)

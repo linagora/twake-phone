@@ -1,5 +1,6 @@
-import { Alert, Button, Card, CardContent, Stack, Typography } from '@linagora/twake-mui'
+import { Alert, Button, Stack, Typography } from '@linagora/twake-mui'
 import { useEffect, useMemo, useState } from 'react'
+import { SettingsSection } from '../ds/SettingsSection/SettingsSection.js'
 import { useGateway } from '../gateway.js'
 import type { Key } from '../i18n/index.js'
 import { useT } from '../i18n/useT.js'
@@ -46,41 +47,35 @@ export const NotificationSettings = ({ userId }: { userId: string }) => {
     }
   }
   return (
-    <Card component="section" variant="outlined" aria-labelledby="notifications" className="u-mb-1">
-      <CardContent>
-        <Typography variant="h5" component="h2" id="notifications" gutterBottom>
-          {t('settings.notifications')}
+    <SettingsSection id="notifications" title={t('settings.notifications')} hint={t('settings.notificationsHint')}>
+      {status === 'denied' ? (
+        <Alert severity="error" role="status" className="u-mb-1">
+          {t(SAYS[status])}
+        </Alert>
+      ) : (
+        <Typography variant="body2" color="textSecondary" component="p" role="status" className="u-mb-1">
+          {t(SAYS[status])}
         </Typography>
-        <Typography component="p">{t('settings.notificationsHint')}</Typography>
-        {status === 'denied' ? (
-          <Alert severity="error" role="status" className="u-mb-1">
-            {t(SAYS[status])}
-          </Alert>
-        ) : (
-          <Typography variant="body2" color="textSecondary" component="p" role="status" className="u-mb-1">
-            {t(SAYS[status])}
-          </Typography>
-        )}
-        {status === 'off' || status === 'denied' ? (
-          <Stack direction="row" spacing={1} useFlexGap className="u-flex-wrap">
-            <Button onClick={() => void change(true)} disabled={busy} aria-busy={busy}>
-              {t('settings.notificationsEnable')}
-            </Button>
-          </Stack>
-        ) : null}
-        {status === 'on' ? (
-          <Stack direction="row" spacing={1} useFlexGap className="u-flex-wrap">
-            <Button variant="outlined" onClick={() => void change(false)} disabled={busy} aria-busy={busy}>
-              {t('settings.notificationsDisable')}
-            </Button>
-          </Stack>
-        ) : null}
-        {error ? (
-          <Alert severity="error" role="alert" className="u-mt-1">
-            {t('settings.notificationsError')}
-          </Alert>
-        ) : null}
-      </CardContent>
-    </Card>
+      )}
+      {status === 'off' || status === 'denied' ? (
+        <Stack direction="row" spacing={1} useFlexGap className="u-flex-wrap">
+          <Button onClick={() => void change(true)} disabled={busy} aria-busy={busy}>
+            {t('settings.notificationsEnable')}
+          </Button>
+        </Stack>
+      ) : null}
+      {status === 'on' ? (
+        <Stack direction="row" spacing={1} useFlexGap className="u-flex-wrap">
+          <Button variant="outlined" onClick={() => void change(false)} disabled={busy} aria-busy={busy}>
+            {t('settings.notificationsDisable')}
+          </Button>
+        </Stack>
+      ) : null}
+      {error ? (
+        <Alert severity="error" role="alert" className="u-mt-1">
+          {t('settings.notificationsError')}
+        </Alert>
+      ) : null}
+    </SettingsSection>
   )
 }
