@@ -203,6 +203,59 @@ describe('Softphone', () => {
     expect(registration).toEqual(['registered', 'unregistered'])
   })
 
+  describe('with ICE servers whose credentials end', () => {
+    const session = (credential: string) => ({ type: 'sip-webrtc' as const, websocketUrl: 'wss://sip.test:443/ws', domain: 'sip.test', username: '101', credential: 'pw', iceServers: [{ urls: ['turns:turn.test'], username: 'u', credential }], iceServersTtlSec: 600 })
+    const relay = (credential: string) => expect.objectContaining({ pcConfig: { iceServers: [{ urls: ['turns:turn.test'], username: 'u', credential }] } })
+
+    it('asks for new ones at half their life, without registering again', async () => {
+      vi.useFakeTimers()
+      try {
+        const getSession = vi.fn().mockResolvedValueOnce(session('first')).mockResolvedValue(session('second'))
+        const { phone, uas, ua } = await setup({ getSession })
+        await vi.advanceTimersByTimeAsync(299_000)
+        expect(getSession).toHaveBeenCalledTimes(1)
+        await vi.advanceTimersByTimeAsync(1_000)
+        expect(getSession).toHaveBeenCalledTimes(2)
+        expect(uas).toHaveLength(1)
+        await phone.call('102')
+        expect(ua().call).toHaveBeenCalledWith('sip:102@sip.test', relay('second'))
+        await phone.stop()
+        await vi.advanceTimersByTimeAsync(600_000)
+        expect(getSession).toHaveBeenCalledTimes(2)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('keeps the ones in hand when the Gateway does not answer, and asks again a minute later', async () => {
+      vi.useFakeTimers()
+      try {
+        const getSession = vi.fn().mockResolvedValueOnce(session('first')).mockRejectedValueOnce(new Error('down')).mockResolvedValue(session('second'))
+        const { phone, ua } = await setup({ getSession })
+        await vi.advanceTimersByTimeAsync(300_000)
+        await phone.call('102')
+        expect(ua().call).toHaveBeenCalledWith('sip:102@sip.test', relay('first'))
+        await vi.advanceTimersByTimeAsync(60_000)
+        expect(getSession).toHaveBeenCalledTimes(3)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('asks before a call placed after their end, when the page slept through the timer', async () => {
+      vi.useFakeTimers()
+      try {
+        const getSession = vi.fn().mockResolvedValueOnce(session('first')).mockResolvedValue(session('second'))
+        const { phone, ua } = await setup({ getSession })
+        vi.setSystemTime(Date.now() + 601_000)
+        await phone.call('102')
+        expect(ua().call).toHaveBeenCalledWith('sip:102@sip.test', relay('second'))
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+  })
+
   it('places a call to the SIP domain and follows it from dialing to connected to ended', async () => {
     const { phone, ua, changes } = await setup()
     const call = await phone.call('102')

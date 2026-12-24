@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto'
 import dgram from 'node:dgram'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { RoutedEvent } from '@twake/telephony-provider-sdk'
@@ -27,6 +28,22 @@ describe('OpensipsProvider', () => {
   it('hands the browser where to register and as whom, with the per-user secret', async () => {
     const session = await make().getSession(user, browser)
     expect(session).toEqual({ type: 'sip-webrtc', websocketUrl: 'wss://sip.example.test:443', domain: 'sip.example.test', username: '101', credential: 'secret-101', iceServers: [] })
+  })
+
+  it('adds the relay with a credential for the person that ends, as coturn checks it', async () => {
+    vi.useFakeTimers({ now: 1_700_000_000_000 })
+    cleanups.push(() => void vi.useRealTimers())
+    const secret = 's'.repeat(32)
+    const provider = new OpensipsProvider({ websocketUrl: 'wss://sip.example.test:443', domain: 'sip.example.test', sipSecretFor: async ext => `secret-${ext}`, iceServers: [{ urls: ['stun:stun.example.test'] }], turn: { urls: ['turns:turn.example.test:443?transport=tcp'], secret, ttlSec: 3600 } })
+    const session = await provider.getSession(user, browser)
+    expect(session).toMatchObject({
+      iceServers: [
+        { urls: ['stun:stun.example.test'] },
+        { urls: ['turns:turn.example.test:443?transport=tcp'], username: '1700003600:101', credential: createHmac('sha1', secret).update('1700003600:101').digest('base64') }
+      ],
+      iceServersTtlSec: 3600
+    })
+    expect(JSON.stringify(session)).not.toContain(secret)
   })
 
   it('gives no session to a user without extension, nor to a non-browser endpoint', async () => {
