@@ -17,18 +17,21 @@ export interface MemberAccountsOptions {
 /** What the platform said of a member. Kept because `enabled` does not say the numbers again. */
 interface MemberRecord {
   username?: string
+  displayName?: string
   extension?: string
   workPhone?: string
   disabled?: true
   /** Kept once they are deleted, without their name nor their numbers: an older event cannot bring them back. */
   deleted?: true
   /** When what is known of each was said (ms), `account` for created, disabled, enabled and deleted. */
-  at?: Partial<Record<'account' | 'username' | 'extension' | 'workPhone', number>>
+  at?: Partial<Record<'account' | 'username' | 'displayName' | 'extension' | 'workPhone', number>>
 }
 
 const MEMBER = 'member:'
 
 const text = (v: unknown) => (typeof v === 'string' ? v : undefined)
+
+const nameOf = (member: MemberRecord) => member.displayName ?? member.username
 
 /**
  * The record after an event said at `at`, undefined for an event that says nothing of the phone. What is older than
@@ -45,14 +48,14 @@ const follow = (event: string, before: MemberRecord, message: Record<string, unk
     return true
   }
   if (event !== 'b2b.member.updated' && isNews('account')) {
-    if (event === 'b2b.member.deleted') return { deleted: true, at: { account: at, username: at, extension: at, workPhone: at } }
+    if (event === 'b2b.member.deleted') return { deleted: true, at: { account: at, username: at, displayName: at, extension: at, workPhone: at } }
     if (event === 'b2b.member.disabled') next.disabled = true
     if (event === 'b2b.member.enabled') delete next.disabled
   }
   const username = text(message.username)
   if (username && isNews('username')) next.username = username
   if (event === 'b2b.member.created' || event === 'b2b.member.updated')
-    for (const field of ['extension', 'workPhone'] as const) {
+    for (const field of ['displayName', 'extension', 'workPhone'] as const) {
       const value = text(message[field])
       if (value === undefined || !isNews(field)) continue
       if (value) next[field] = value
@@ -113,7 +116,8 @@ export class MemberAccounts {
     if (refusal) log?.warn({ tenantId, userId, extension: asked, reason: refusal }, 'member event: extension refused')
 
     const moved = current?.extension !== extension
-    const renamed = current?.source === 'event' && !!next.username && next.username !== current.displayName
+    const name = nameOf(next)
+    const renamed = current?.source === 'event' && !!name && name !== current.displayName
     if (moved && extension && this.opts.serves?.(tenantId) === false) log?.warn({ tenantId, userId, extension }, 'member event: extension given in an organisation that no telephony provider serves')
     // Before the mapping: an event given again after a crash in between still finds the mapping to move, and says so.
     await store.putOperatorState(tenantId, key, next)
@@ -121,7 +125,7 @@ export class MemberAccounts {
       const waiting = moved && current ? await this.waitingFor(tenantId, current.extension, userId) : undefined
       const { failed } = await store.applyMappings(tenantId, {
         remove: moved || next.deleted ? [{ userId, left: !!next.deleted }] : [],
-        write: [...(extension ? [this.mapping(tenantId, userId, extension, next.username)] : []), ...(waiting ? [waiting] : [])]
+        write: [...(extension ? [this.mapping(tenantId, userId, extension, name)] : []), ...(waiting ? [waiting] : [])]
       })
       // Even with a write refused: the removals are done, and the event given again would not see them.
       if (moved) this.tell(tenantId, [current?.extension, extension].filter((e): e is string => !!e).sort())
@@ -130,8 +134,8 @@ export class MemberAccounts {
     return refusal ? 'refused' : moved || renamed ? 'applied' : 'unchanged'
   }
 
-  private mapping(tenantId: string, userId: string, extension: string, username: string | undefined): UserMapping {
-    return { tenantId, userId, extension, ...(username ? { displayName: username } : {}), source: 'event', syncedAt: this.now().toISOString() }
+  private mapping(tenantId: string, userId: string, extension: string, displayName: string | undefined): UserMapping {
+    return { tenantId, userId, extension, ...(displayName ? { displayName } : {}), source: 'event', syncedAt: this.now().toISOString() }
   }
 
   private now(): Date {
@@ -143,7 +147,7 @@ export class MemberAccounts {
     for (const { key, value } of await this.opts.store.listOperatorState(tenantId, MEMBER)) {
       const member = value as MemberRecord
       const userId = key.slice(MEMBER.length)
-      if (userId !== holder && !member.disabled && member.extension === extension) return this.mapping(tenantId, userId, extension, member.username)
+      if (userId !== holder && !member.disabled && member.extension === extension) return this.mapping(tenantId, userId, extension, nameOf(member))
     }
     return undefined
   }
