@@ -238,3 +238,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: on a narrow screen, a frame inside the page and an icon that repeats what the row does take the room of the names.
 - Scope: `apps/web` (`main.tsx`, `components/Layout.tsx`, `components/TopBar.tsx`, `pages/Recents.tsx`, `ds/Panel`, `ds/HoverActions`, `ds/RowAvatar`).
+
+## 2026-12-24, [UI] The forms of the call window take the place of its controls
+
+- Decision: transferring a call or adding a participant shows the form in the place of the controls, as the keypad does. The button that opened it stays, filled, and closes it; hanging up stays too. The controls are four in a row, or three when a participant can be added. On a small screen the call window has the width of the page.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: with the controls and the form one above the other, the window covered most of the page, and the form needed a button of its own to close.
+- Scope: `apps/web` (`components/CallPanel.tsx`, `ds/CallButton`, `ds/CallWindow`).

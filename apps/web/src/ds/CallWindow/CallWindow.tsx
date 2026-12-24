@@ -64,7 +64,9 @@ const Frame = styled(Paper, { shouldForwardProp: prop => prop !== 'expanded' && 
         width: 'min(360px, 100vw)',
         marginBottom: `var(${SIDEBAR_MOBILE_HEIGHT}, 0px)`,
         maxHeight: `calc(100dvh - ${TOP_BAR + START.bottom + 8}px - var(${SIDEBAR_MOBILE_HEIGHT}, 0px))`,
-        borderRadius: 16
+        borderRadius: 16,
+        // The place kept is one of a large screen: on a small one, the window has the width of the page.
+        [theme.breakpoints.down('sm')]: { width: 'calc(100vw - 16px)', right: '8px !important' }
       }),
   ...(quiet ? { pointerEvents: 'none' } : {})
 }))

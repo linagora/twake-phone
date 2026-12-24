@@ -40,7 +40,7 @@ const FittedField = styled(TextField)(({ theme }) => ({
     textAlign: 'center',
     fontSize: 'clamp(14px, calc((100cqi - 16px) / var(--ems)), 22px)',
     // On a small screen the height follows the font size: the keys would move as the person types.
-    [theme.breakpoints.down('md')]: { height: 32 }
+    [theme.breakpoints.down('md')]: { height: 32, paddingBlock: 8 }
   }
 }))
 
