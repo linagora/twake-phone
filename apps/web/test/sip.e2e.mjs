@@ -900,11 +900,11 @@ try {
   })
   await step('Alice calls 102: Jean sees who is calling and refuses; Alice is told', async () => {
     await dial(alice.page, '102')
-    await alice.page.getByText('Appel de 102…').waitFor()
+    await alice.page.getByText('Appel de Jean Dupont (102)…').waitFor()
     const ringing = jean.page.getByTestId('incoming-call')
     await ringing.getByText('Appel entrant de Alice Martin (101)').waitFor()
     await ringing.getByRole('button', { name: 'Refuser' }).click()
-    await alice.page.getByText("102 a refusé l'appel.").waitFor()
+    await alice.page.getByText("Jean Dupont (102) a refusé l'appel.").waitFor()
     expectEqual((await calls(jean.page)).length, 0, 'calls left on Jean side')
   })
   await step('Alice calls again, Jean answers: both are in communication', async () => {
@@ -1347,7 +1347,7 @@ try {
     if (after < 4_000 || after > 12_000) throw new Error(`Bob rang ${after} ms after Jean's second window, about 5 s expected`)
     await jean2.page.getByTestId('incoming-call').waitFor({ state: 'hidden' })
     await ringing.getByRole('button', { name: 'Refuser' }).click()
-    await alice.page.getByText("102 a refusé l'appel.").waitFor()
+    await alice.page.getByText("Jean Dupont (102) a refusé l'appel.").waitFor()
     await jean.page.getByRole('button', { name: 'Raccrocher' }).click()
     await alice2.page.getByText('Appel avec Jean Dupont (102) terminé.').waitFor()
     await signOut(alice2)
@@ -1361,7 +1361,7 @@ try {
     const missedFrom = await lastId('missed_calls')
     const ended = await dialUntilEnded(alice.page, '102')
     expectEqual(`${ended.endStatus} ${ended.endReason} ${ended.endMessage}`, '480 unavailable undefined', 'how the call to 102 ended')
-    await alice.page.getByText('102 est injoignable.').waitFor()
+    await alice.page.getByText('Jean Dupont (102) est injoignable.').waitFor()
     expectEqual(await alice.page.getByText('Bob en congé').count(), 0, "Bob's message on Alice's screen")
     expectEqual(await jean.page.getByTestId('incoming-call').count() + (await bob.page.getByTestId('incoming-call').count()), 0, 'incoming calls on Jean and Bob sides')
     // Refused on Bob's behalf: a missed call for him, a failed one for Alice, nothing for Jean.
@@ -1389,7 +1389,7 @@ try {
     expectEqual(await jean.page.getByTestId('incoming-call').count(), 0, 'incoming calls on Jean side')
     await ringing.getByRole('button', { name: 'Refuser' }).click()
     // Bob declined it, Jean did not: Alice hears Jean's "do not disturb", with his message; the missed call is Jean's.
-    await alice.page.getByText("102 ne souhaite pas être dérangé : « En réunion jusqu'à 16 h »").waitFor()
+    await alice.page.getByText("Jean Dupont (102) ne souhaite pas être dérangé : « En réunion jusqu'à 16 h »").waitFor()
     await until('the refused call in missed_calls', async () => ((await missedSince(missedFrom)).length ? true : null))
     expectEqual(await missedSince(missedFrom), ['101>102 480'], 'missed_calls rows')
   })
@@ -1399,7 +1399,7 @@ try {
     const missedFrom = await lastId('missed_calls')
     const ended = await dialUntilEnded(alice.page, '102')
     expectEqual(`${ended.endStatus} ${ended.endReason} ${ended.endMessage}`, "480 dnd En réunion jusqu'à 16 h", 'how the call to 102 ended')
-    await alice.page.getByText("102 ne souhaite pas être dérangé : « En réunion jusqu'à 16 h »").waitFor()
+    await alice.page.getByText("Jean Dupont (102) ne souhaite pas être dérangé : « En réunion jusqu'à 16 h »").waitFor()
     expectEqual(await jean.page.getByTestId('incoming-call').count(), 0, 'incoming calls on Jean side')
     const jeanCall = await newestCall('jdupont', started)
     expectEqual(`${jeanCall.direction} ${jeanCall.remoteNumber} ${jeanCall.state}`, 'inbound 101 missed', "Jean's newest call")
@@ -1439,7 +1439,7 @@ try {
     const ringing = jean.page.getByTestId('incoming-call')
     await ringing.getByText('Appel entrant de Alice Martin (101)').waitFor({ timeout: 20_000 })
     await ringing.getByRole('button', { name: 'Refuser' }).click()
-    await alice.page.getByText("102 a refusé l'appel.").waitFor()
+    await alice.page.getByText("Jean Dupont (102) a refusé l'appel.").waitFor()
     await setStatus(jean, 'Disponible')
     expectEqual((await db.query('SELECT 1 FROM call_rules WHERE extension = $1', ['102'])).rows.length, 0, 'call_rules rows of 102 once available')
   })
@@ -1458,7 +1458,7 @@ try {
     await ringing.getByText('Appel entrant de Alice Martin (101)').waitFor({ timeout: 20_000 })
     expectEqual(await jean.page.getByTestId('incoming-call').count(), 0, 'incoming calls on Jean side')
     await ringing.getByRole('button', { name: 'Refuser' }).click()
-    await alice.page.getByText("102 a refusé l'appel.").waitFor()
+    await alice.page.getByText("Jean Dupont (102) a refusé l'appel.").waitFor()
     await setForwarding(jean, {})
     await setForwarding(bob, {})
     expectEqual((await db.query('SELECT 1 FROM call_rules')).rows.length, 0, 'call_rules rows once nothing is forwarded')
@@ -2305,7 +2305,7 @@ try {
     expectEqual(woken.vapid.publicKey, await push.publicKey(), 'the VAPID key of the push')
     expectEqual(`${woken.headers.urgency} ${woken.headers['content-encoding']}`, 'high aes128gcm', 'urgency and encoding of the push')
     expectEqual(`${woken.data.number} ${woken.data.name}`, '101 Alice Martin', 'who the push says is calling')
-    await alice.page.getByText('Appel de 102…').waitFor()
+    await alice.page.getByText('Appel de Jean Dupont (102)…').waitFor()
   })
   await step(`the notification ${PUSH_TO_WORKER ? 'the service worker shows says Alice calls (one, kept until Jean acts); clicked (notificationclick in the worker), it goes and opens' : 'opens'} TwakePhone on the call: Jean signs in by himself, his softphone registers and rings in the same call, he answers and they hear each other`, async () => {
     let path = `/?call=${encodeURIComponent(woken.data.callId)}`
@@ -2366,7 +2366,7 @@ try {
       await phoneState(page).getByText('En ligne').waitFor({ timeout: 20_000 })
       await page.getByTestId('incoming-call').getByText('Appel entrant de Alice Martin (101)').waitFor({ timeout: 20_000 })
       await page.getByTestId('incoming-call').getByRole('button', { name: 'Refuser' }).click()
-      await alice.page.getByText("102 a refusé l'appel.").waitFor()
+      await alice.page.getByText("Jean Dupont (102) a refusé l'appel.").waitFor()
     })
   }
   await step(`nobody opens the notification, Jean forwards on no answer after 5 s: Bob rings after those 5 s, not later; a missed call for Jean, whose notification ${PUSH_TO_WORKER ? 'replaces that of the call (the same one, it no longer waits for him)' : 'says so'}`, async () => {
@@ -2410,7 +2410,7 @@ try {
       return e && e.id !== before?.id ? e : null
     }, { timeout: 60_000 })
     expectEqual(`${ended.endStatus} ${ended.endReason}`, '408 no-answer', 'how the call to Jean ended')
-    await alice.page.getByText("102 n'a pas répondu.").waitFor()
+    await alice.page.getByText("Jean Dupont (102) n'a pas répondu.").waitFor()
     await pushFor('missed')
     const jeanCall = await newestCall('jdupont', started)
     expectEqual(`${jeanCall.direction} ${jeanCall.remoteNumber} ${jeanCall.state}`, 'inbound 101 missed', "Jean's newest call")
@@ -3526,7 +3526,7 @@ try {
     const after = Date.now() - dialled
     if (after > 10_000) throw new Error(`Bob rang ${after} ms after the call, at once expected`)
     await ringing.getByRole('button', { name: 'Refuser' }).click()
-    await jean.page.getByText("101 a refusé l'appel.").waitFor()
+    await jean.page.getByText("Alice Martin (101) a refusé l'appel.").waitFor()
     await until('the declined call in missed_calls', async () => ((await missedSince(missedFrom)).length ? true : null))
     expectEqual(await missedSince(missedFrom), ['102>103 603'], 'missed_calls rows of the forwarded call')
     await setForwarding(alice, {})
@@ -3536,7 +3536,7 @@ try {
     const ended = await dialUntilEnded(jean.page, '101')
     // 477 "Send failed": OpenSIPS could not reach the contact; the person reads the same as for nobody registered.
     expectEqual(`${ended.endStatus} ${ended.endReason}`, '477 unavailable', 'how the call to a dead contact ended')
-    await jean.page.getByText('101 est injoignable.').waitFor()
+    await jean.page.getByText('Alice Martin (101) est injoignable.').waitFor()
     await until('the missed call in missed_calls', async () => ((await missedSince(missedFrom)).length ? true : null))
     expectEqual(await missedSince(missedFrom), ['102>101 477'], 'missed_calls rows of the call to a dead contact')
   })
@@ -3560,7 +3560,7 @@ try {
     const ended = await dialUntilEnded(jean.page, '101')
     // 404: no contact left for 101. A registration left behind would have given 477 (dead contact) or rung.
     expectEqual(`${ended.endStatus} ${ended.endReason}`, '404 unavailable', 'how the call to 101 ended after Alice signed out')
-    await jean.page.getByText('101 est injoignable.').waitFor()
+    await jean.page.getByText('Alice Martin (101) est injoignable.').waitFor()
   })
   // ---- Step 11a (ADR 0022): the mailboxes, on Wazo behind OpenSIPS ----------------------------------------------
   /** The tenant's rows of voicemail_boxes, as "extension mailbox". */
@@ -4548,7 +4548,7 @@ try {
         }
       }
       expectEqual(`${ended.endStatus} ${ended.endReason}`, '404 unavailable', 'how the call to a mailbox Wazo does not have ended')
-      await bob.page.getByText('104 est injoignable.').waitFor()
+      await bob.page.getByText('Accueil (104) est injoignable.').waitFor()
       // Counted when it went to the mailbox, counted out when Asterisk refused it: nothing left (never -1).
       expectEqual(await hourOf(gone), 0, "Bob's calls to the mailbox Wazo does not have in the hour, after its refusal")
     } finally {
