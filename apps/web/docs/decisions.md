@@ -88,6 +88,19 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Why: Twake Workplace opens the phone at its own address, so nothing frames it.
 - Scope: `apps/web`, `packages`, `.github/workflows/ci.yml`. Another app opens the phone on a number with a `?dial=` link (ADR 0031), which calls nobody. The rule of the log removed with `apps/workplace` stays (Quentin Valmori, 2026-12-24): the phone does not ask for `io.cozy.contacts` nor reads the address book to name a number; until Common Contacts has a search by number, a number that is not in the directory shows as a number.
 
+## 2026-12-24, [UI] The home page has the look of a phone
+
+- Decision: Twake Contacts and the keypad are two bordered panels, as on the home pages of Twake Tasks and Twake Space. The keys are round, the call button is a green icon under them, and on a narrow screen the keypad comes before the contacts.
+- Decided by: rezk2ll (platform team), 2026-12-24, for the look of Twake Chat, Tasks and Space. The details: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: the same look as the other Twake apps.
+- Scope: `apps/web` (`ds/Keypad`, `ds/Panel`, `ds/CallButton`, `pages/Dialer.tsx`, `pages/Phone.tsx`)
+
+## 2026-12-24, [UI] The calls are in a window over the page
+
+- Decision: the calls show in one dark window, which the person drags by its header or moves with the arrow keys, and opens over the whole page. The browser keeps its place. A ringing call comes first, and with several calls each one takes a line instead of a picture. Escape reduces the window and never hangs up.
+- Decided by: rezk2ll (platform team), 2026-12-24, for a floating call that can be dragged and the look of the calls of Twake Chat. The details: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: the page stays usable during a call.
+- Scope: `apps/web` (`ds/CallWindow`, `components/CallPanel.tsx`)
 ## 2026-12-24, [App] One status for the whole app
 
 - Decision: the person's own status is read once and shared by every place that shows it. It follows a change made in another tab, a reconnection, and its own end. The app keeps its own status: where the deployment has no shared settings, nothing changes for the person.
@@ -100,3 +113,22 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decision: each group of settings has its title and what it is for on the left, its fields on the right, one above the other on a narrow screen. The person comes first, then what changes their calls, their devices, and the language. The address of the Gateway is a line at the bottom, for support.
 - Decided by: rezk2ll (platform team), 2026-12-24, for a lighter look. Default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Scope: `apps/web` (`ds/SettingsSection`, `pages/Settings.tsx`, `pages/CallRulesSettings.tsx`, `pages/NotificationSettings.tsx`)
+## 2026-12-24, [UI] The status is chosen from the top bar
+
+- Decision: the state of the phone in the top bar opens a menu: available, or "do not disturb" for an hour, until tomorrow morning or without an end. The settings keep the message and any other end, and follow a change made in the bar or in another tab. The trouble of the phone shows before the status.
+- Decided by: rezk2ll (platform team), 2026-12-24, for a "do not disturb" at hand. The choices of the menu: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: a status three screens away is not used, and one that shows nowhere is forgotten.
+- Scope: `apps/web` (`presence.tsx`, `components/StatusMenu.tsx`, `pages/CallRulesSettings.tsx`)
+## 2026-12-24, [UI] A person shows with the picture of their Twake Workplace
+
+- Decision: `PersonAvatar` shows the picture the Gateway gives, the initials when there is none or it does not load, and a phone for a number nobody is known to have. The colour comes from the email, so a person keeps it wherever they show. The people searched are the person's contacts in Common Contacts, which the app asks only through the Gateway (`POST /people/search`). In a search, a contact without a number shows, without a call button.
+- Decided by: default choice made while implementing, not yet confirmed by Khaled Ferjani.
+- Why: the other Twake apps show people that way. The search of Common Contacts needs a shared secret, which cannot be in a browser. A contact left out of a search would look like a contact the person does not have.
+- Scope: `apps/web` (`PersonAvatar.tsx`, `usePeopleSearch.ts`). The browser loads a picture only from the origins of `PLATFORM_ORIGINS`.
+
+## 2026-12-24, [UI] The lists show who each call is with
+
+- Decision: Recents and Voicemail show the picture of the person, else their initials, else a phone. In Recents an arrow says whether the call was made, received or missed, and the times line up.
+- Decided by: rezk2ll (platform team), 2026-12-24, for the pictures of the contacts and the look of Twake Space and Tasks. The details: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: a person is found faster by a picture and a colour than by reading each line.
+- Scope: `apps/web` (`pages/Recents.tsx`, `pages/Voicemail.tsx`, `ds/CallIcons`, `ds/HoverActions`, `ds/RowAvatar`)

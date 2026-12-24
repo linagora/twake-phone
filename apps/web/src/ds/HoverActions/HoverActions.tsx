@@ -20,3 +20,13 @@ export const HoverActions = styled('span')(({ theme }) => ({
   '@media (any-pointer: coarse)': { opacity: 1 },
   '@media (prefers-reduced-motion: reduce)': { transition: 'none' }
 }))
+
+/**
+ * Room for two actions, even in a row that has fewer: what comes before them lines up from one row to the next. A narrow
+ * screen keeps the first one, the second being what a touch on the row does.
+ */
+export const TwoActions = styled(HoverActions)(({ theme }) => ({
+  minWidth: 116,
+  justifyContent: 'flex-end',
+  [theme.breakpoints.down('sm')]: { minWidth: 56, '& > :nth-of-type(2)': { display: 'none' } }
+}))
