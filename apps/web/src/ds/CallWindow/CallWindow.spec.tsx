@@ -3,7 +3,7 @@ import { TwakeMuiThemeProvider } from '@linagora/twake-mui'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { CallWindow } from './CallWindow.js'
+import { CallWindow, CallWindowDockContext, type CallWindowDock } from './CallWindow.js'
 
 const labels = { move: 'Move', expand: 'Expand', reduce: 'Reduce' }
 
@@ -85,5 +85,44 @@ describe('CallWindow', () => {
     key(window, 'Escape')
     expect(button('Move')).not.toBeNull()
     expect(corner()).toEqual(['24px', '24px'])
+  })
+
+  it('docked in a frame of its own, fills it, and tells its height and its moves rather than moving', () => {
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(() => ({ width: 360, height: 211.4 }) as DOMRect)
+    HTMLElement.prototype.setPointerCapture = vi.fn()
+    const onSize = vi.fn()
+    const onMove = vi.fn()
+    const dock: CallWindowDock = { onSize, onMove }
+    act(() =>
+      root.render(
+        <TwakeMuiThemeProvider mode="light">
+          <CallWindowDockContext.Provider value={dock}>
+            <CallWindow title="Call" labels={labels}>
+              in progress
+            </CallWindow>
+          </CallWindowDockContext.Provider>
+        </TwakeMuiThemeProvider>
+      )
+    )
+    expect(onSize).toHaveBeenLastCalledWith(212)
+    expect(getComputedStyle(frame()).position).toBe('static')
+    expect(corner()).toEqual(['', ''])
+    expect(button('Expand')).toBeNull()
+
+    key(button('Move')!, 'ArrowLeft')
+    expect(onMove).toHaveBeenLastCalledWith(-24, expect.closeTo(0))
+    expect(localStorage.getItem('twakephone.callWindow')).toBeNull()
+
+    const pointer = (type: string, screenX: number, screenY: number) =>
+      act(() => void button('Move')!.dispatchEvent(Object.assign(new MouseEvent(type, { bubbles: true, button: 0, screenX, screenY }), { pointerId: 1 })))
+    pointer('pointerdown', 100, 100)
+    pointer('pointermove', 130, 90)
+    pointer('pointermove', 135, 90)
+    expect(onMove.mock.calls.slice(1)).toEqual([[30, -10], [5, 0]])
+
+    act(() => root.unmount())
+    root = createRoot(host)
+    expect(onSize).toHaveBeenLastCalledWith(0)
+    vi.restoreAllMocks()
   })
 })
