@@ -87,6 +87,8 @@ export const seed = async (s: SharedStore, tenantId: string) => {
     await s.upsertTrunk(r.trunk)
     await s.upsertDid({ ...r.didRange, target: r.goneExtension })
     await s.upsertDid(r.didRange)
+    // The number both organisations declare is confirmed for neither: a confirmation is one organisation's.
+    await s.decideNumbers({ tenantId, first: r.did, last: r.did, decidedAt: AT, decidedBy: r.mark, ...(key === 'shared' ? { state: 'refused', reason: 'proof_needed' } : { state: 'confirmed' }) })
     await s.upsertSite(r.site)
     await s.upsertCallFlow(r.flow)
     await s.addAlert(r.alert)
@@ -234,7 +236,9 @@ export const FOR_ONE: Calls = {
   replayWebhookDelivery: async ({ s, of }) => s.replayWebhookDelivery(A, of.uid, await failedDelivery(s, of), undefined, 9, QUOTA),
   eraseWebhookSubject: ({ s, of }) => s.eraseWebhookSubject(A, of.user),
   setWebhookState: ({ s, r, of }) => s.setWebhookState({ ...stateChange(of, 'available'), tenantId: A }, missed(r, `new-${of.user}`)),
-  listWebhookStates: ({ s }) => s.listWebhookStates(A, 'presence:')
+  listWebhookStates: ({ s }) => s.listWebhookStates(A, 'presence:'),
+  listNumberDecisions: ({ s }) => s.listNumberDecisions(A),
+  keepNumberDecisions: ({ s, of }) => s.keepNumberDecisions(A, [{ first: of.did, last: of.did }])
 }
 
 /** Methods that find a row by a key unique in the deployment: the caller checks the organisation of the row. */
@@ -272,5 +276,5 @@ export const KEY_TAKEN: Calls = {
 /** Methods that work on the rows of every organisation at once: the start, the periodic jobs and the webhook queue. */
 export const FOR_ALL = [
   'listProviders', 'listTenantIntegrations', 'purgeAlerts', 'purgeErasures', 'purgeOperatorCdrs', 'purgeSupervisionLog', 'purgeWebhookDeliveries', 'deletePurgedRecordings',
-  'claimWebhookDeliveries', 'sweepWebhookDeliveries'
+  'claimWebhookDeliveries', 'sweepWebhookDeliveries', 'listAllNumberDecisions', 'decideNumbers'
 ]
