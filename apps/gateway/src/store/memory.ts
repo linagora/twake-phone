@@ -4,6 +4,7 @@ import type { WebhookEventType } from '@twake/telephony-types'
 import { randomBytes } from 'node:crypto'
 import { EMPTY_OUTBOUND, outboundVersion, staleOutbound } from '../outbound.js'
 import { e164Of } from '../e164.js'
+import { decided, inOrder, meets, within, type NumberBlock, type NumberDecisionRecord } from '../number-claims.js'
 import { RECONCILE_EARLY_MS, RECONCILE_LATE_MS, remoteOf } from '../reconcile.js'
 
 const key = (...parts: string[]) => parts.join('\u0000')
@@ -53,6 +54,7 @@ export class MemoryStore implements ReplicaStore {
   private vapid: VapidKeysRecord | null = null
   private trunks: TrunkRecord[] = []
   private dids = new Map<string, DidRecord>()
+  private numberDecisions: NumberDecisionRecord[] = []
   private sites = new Map<string, SiteRecord>()
   private callFlows = new Map<string, CallFlowRecord>()
   private recordings = new Map<string, RecordingRecord>()
@@ -726,6 +728,30 @@ export class MemoryStore implements ReplicaStore {
     const before = this.dids.get(key(tenantId, id))
     if (before) this.changed(tenantId, 'did', before.first, before.last)
     return this.dids.delete(key(tenantId, id))
+  }
+
+  async listNumberDecisions(tenantId: string) {
+    return (await this.listAllNumberDecisions()).filter(d => d.tenantId === tenantId)
+  }
+
+  async listAllNumberDecisions() {
+    return [...this.numberDecisions].sort((a, b) => (a.tenantId < b.tenantId ? -1 : a.tenantId > b.tenantId ? 1 : inOrder(a, b))).map(d => ({ ...d }))
+  }
+
+  async decideNumbers(record: NumberDecisionRecord) {
+    if (record.first.length !== record.last.length || record.first > record.last) throw new Error(`${record.first} to ${record.last} is no range of numbers`)
+    const taken = record.state === 'confirmed' ? (await this.listAllNumberDecisions()).find(d => d.tenantId !== record.tenantId && d.state === 'confirmed' && meets(d, record)) : undefined
+    if (taken) return { takenBy: taken.tenantId }
+    this.changeNumberDecisions(record.tenantId, mine => decided(mine, { ...record, decidedAt: new Date(record.decidedAt).toISOString() }))
+    return {}
+  }
+
+  async keepNumberDecisions(tenantId: string, kept: readonly NumberBlock[]) {
+    this.changeNumberDecisions(tenantId, mine => within(mine, kept))
+  }
+
+  private changeNumberDecisions(tenantId: string, change: (mine: NumberDecisionRecord[]) => NumberDecisionRecord[]) {
+    this.numberDecisions = [...this.numberDecisions.filter(d => d.tenantId !== tenantId), ...change(this.numberDecisions.filter(d => d.tenantId === tenantId))]
   }
 
   async listSites(tenantId: string) {

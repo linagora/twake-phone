@@ -5,8 +5,30 @@ import pg from 'pg'
 import { EMPTY_OUTBOUND, outboundVersion, staleOutbound } from '../outbound.js'
 import { ALERT_DEDUP_MS, EVERY_TENANT, RecordingUnderWay, type TenantOrEvery, alertKey, clampLimit, type RecordingRecord, type AlertQuery, type AlertRecord, type StoredAlert, type ConferenceDecision, type VisioPerson, type VisioRecord, type VisioStatus, type ConferenceRecord, type DidRecord, type SiteRecord, type OutboundHand, type OutboundRecord, type OutboundRules, type HistoryEntry, type HistoryNearQuery, type HistoryPage, type HistoryQuery, type OperatorCdrOutcome, type OperatorCdrRecord, type OperatorCdrStats, type MappingSource, type ErasedCallsKept, type ProviderRecord, type IntegrationKind, type TenantIntegration, type PushSaveResult, type PushSubscriptionRecord, type ReplicaStore, type TicketIdentity, type TrunkRecord, type MappingChange, type UserMapping, type UserPresenceRecord, type VapidKeysRecord, type ClaimedDelivery, type WebhookAttemptResult, type WebhookClaimCaps, type WebhookClaimTime, allocateClaims, claimOrder, type WebhookDeliveryQuery, type WebhookLease, type WebhookSendQuota, type WebhookDeliveryRecord, type WebhookHealth, type WebhookQueueOptions, type WebhookStateChange, type WebhookStateEvent, type WebhookSubscriptionRecord, WEBHOOK_STATE_ROLE , type FencedLease, type NewTranscript, type TranscriptChange, type TranscriptLane, holderIn, holderOut, type TranscriptMatch, type TranscriptNotice, type TranscriptRecord, type CallFlowRecord } from './types.js'
 import type { OperatorCdr, Recording, SupervisionLogEntry, WebhookEventType } from '@twake/telephony-types'
+import { decided, within, type NumberBlock, type NumberDecisionRecord, type RefusalReason } from '../number-claims.js'
 
 const MIGRATIONS = fileURLToPath(new URL('../../migrations/', import.meta.url))
+
+interface NumberDecisionRow {
+  tenant_id: string
+  first_number: string
+  last_number: string
+  state: 'confirmed' | 'refused'
+  reason: RefusalReason | null
+  decided_at: Date
+  decided_by: string
+}
+const numberDecisionOf = (r: NumberDecisionRow): NumberDecisionRecord => ({
+  tenantId: r.tenant_id,
+  first: r.first_number,
+  last: r.last_number,
+  ...(r.state === 'refused' ? { state: r.state, reason: r.reason ?? 'other' } : { state: r.state }),
+  decidedAt: new Date(r.decided_at).toISOString(),
+  decidedBy: r.decided_by
+})
+const NUMBER_ORDER = 'length(first_number), first_number'
+// One change of the decisions at a time, of any tenant: what one reads of the others holds until it has written.
+const NUMBER_DECISIONS_TURN = "SELECT pg_advisory_xact_lock(hashtextextended('number_decisions', 0))"
 
 // The rows as the tables hold them (migrations/), as pg hands them: timestamptz as Date, NULL as null. `query<Row>`
 // is a claim the compiler cannot check: the storage contract (contract.ts), run against PostgreSQL, is what checks it.
@@ -258,6 +280,8 @@ export const SYSTEM_METHODS = {
     'claimVisio', 'moveVisioPerson', 'setVisioState', 'deleteVisio',
     'savePushSubscription', 'deletePushEndpoint', 'putTicket', 'takeTicket'
   ],
+  /** What the platform reads and decides of every organisation. */
+  platform: ['listAllNumberDecisions', 'decideNumbers'],
   /** What belongs to no tenant. */
   deployment: ['getVapidKeys', 'initVapidKeys', 'revokeSession', 'isSessionRevoked', 'allowRate', 'runExclusive']
 } as const satisfies Record<string, readonly (keyof PgStore)[]>
@@ -269,7 +293,7 @@ type Scope = string | { system: SystemMethod }
  * `tenant_id` too, can be in the same schema.
  */
 export const TENANT_TABLES = [
-  'call_flow_configs', 'call_history', 'conferences', 'direct_numbers', 'history_erased_calls', 'history_erasures', 'number_changes', 'operator_cdrs', 'operator_state', 'outbound_policies',
+  'call_flow_configs', 'call_history', 'conferences', 'direct_numbers', 'history_erased_calls', 'history_erasures', 'number_changes', 'number_decisions', 'operator_cdrs', 'operator_state', 'outbound_policies',
   'provider_configs', 'push_subscriptions', 'recordings', 'sip_credentials', 'site_members', 'sites', 'supervision_log', 'telephony_alerts', 'tenant_integrations', 'trunk_configs', 'user_mappings', 'user_presence',
   'visio_people', 'visios', 'voicemail_transcripts', 'webhook_deliveries', 'webhook_domains', 'webhook_sends', 'webhook_state', 'webhook_subscriptions'
 ] as const
@@ -1246,6 +1270,54 @@ export class PgStore implements ReplicaStore {
       const r = await client.query('DELETE FROM direct_numbers WHERE tenant_id = $1 AND id = $2', [tenantId, id])
       return (r.rowCount ?? 0) > 0
     })
+  }
+
+  async listNumberDecisions(tenantId: string) {
+    const { rows } = await this.queryAs<NumberDecisionRow>(tenantId, `SELECT * FROM number_decisions WHERE tenant_id = $1 ORDER BY ${NUMBER_ORDER}`, [tenantId])
+    return rows.map(numberDecisionOf)
+  }
+
+  async listAllNumberDecisions() {
+    const { rows } = await this.system('listAllNumberDecisions').query<NumberDecisionRow>(`SELECT * FROM number_decisions ORDER BY tenant_id COLLATE "C", ${NUMBER_ORDER}`)
+    return rows.map(numberDecisionOf)
+  }
+
+  // Across tenants: whether another one is confirmed for these numbers is read in the transaction that writes.
+  async decideNumbers(d: NumberDecisionRecord) {
+    return this.inTransaction({ system: 'decideNumbers' }, async client => {
+      await client.query(NUMBER_DECISIONS_TURN)
+      if (d.state === 'confirmed') {
+        const { rows } = await client.query<{ tenant_id: string }>(
+          `SELECT tenant_id FROM number_decisions
+           WHERE tenant_id <> $1 AND state = 'confirmed' AND length(first_number) = length($2) AND first_number <= $3 AND last_number >= $2 ORDER BY tenant_id COLLATE "C" LIMIT 1`,
+          [d.tenantId, d.first, d.last]
+        )
+        if (rows[0]) return { takenBy: rows[0].tenant_id }
+      }
+      await this.changeNumberDecisions(client, d.tenantId, mine => decided(mine, d))
+      return {}
+    })
+  }
+
+  async keepNumberDecisions(tenantId: string, kept: readonly NumberBlock[]) {
+    await this.inTransaction(tenantId, async client => {
+      await client.query(NUMBER_DECISIONS_TURN)
+      await this.changeNumberDecisions(client, tenantId, mine => within(mine, kept))
+    })
+  }
+
+  private async changeNumberDecisions(client: pg.PoolClient, tenantId: string, change: (mine: NumberDecisionRecord[]) => NumberDecisionRecord[]) {
+    const { rows } = await client.query<NumberDecisionRow>('DELETE FROM number_decisions WHERE tenant_id = $1 RETURNING *', [tenantId])
+    for (const d of change(rows.map(numberDecisionOf)))
+      await client.query('INSERT INTO number_decisions (tenant_id, first_number, last_number, state, reason, decided_at, decided_by) VALUES ($1, $2, $3, $4, $5, $6, $7)', [
+        tenantId,
+        d.first,
+        d.last,
+        d.state,
+        d.state === 'refused' ? d.reason : null,
+        d.decidedAt,
+        d.decidedBy
+      ])
   }
 
   async listSites(tenantId: string): Promise<SiteRecord[]> {

@@ -1,4 +1,5 @@
 import type { CallDirection, CallState, DidRange, EmergencySite, OperatorCdr, OutboundAssignment, OutboundPolicy, OutboundProfile, PresenceStatus, Recording, SupervisionLogEntry, TelephonyAlert, Trunk, WebhookEventType, CallFlowKind } from '@twake/telephony-types'
+import type { NumberBlock, NumberDecisionRecord } from '../number-claims.js'
 
 export interface ProviderRecord {
   tenantId: string
@@ -954,6 +955,17 @@ export interface Store {
   /** Adds or replaces a range; its trunk must exist in the tenant (else it throws). */
   upsertDid(record: DidRecord): Promise<void>
   deleteDid(tenantId: string, id: string): Promise<boolean>
+  /** What the platform decided for the numbers of a tenant, by first number. */
+  listNumberDecisions(tenantId: string): Promise<NumberDecisionRecord[]>
+  /** The same of every tenant, tenant by tenant: what the platform itself reads. */
+  listAllNumberDecisions(): Promise<NumberDecisionRecord[]>
+  /**
+   * Keeps a decision of the platform, in place of what was decided for the same numbers of the tenant. A confirmation
+   * of numbers another tenant is confirmed for is not kept: `takenBy` is that tenant, for the platform to read only.
+   */
+  decideNumbers(record: NumberDecisionRecord): Promise<{ takenBy?: string }>
+  /** Forgets what was decided for the numbers of a tenant that are not among `kept`. */
+  keepNumberDecisions(tenantId: string, kept: readonly NumberBlock[]): Promise<void>
   /** The sites of a tenant, by id (step 6c). */
   listSites(tenantId: string): Promise<SiteRecord[]>
   /**

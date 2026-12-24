@@ -917,6 +917,55 @@ export const storeContract = (name: string, make: () => Promise<Store>, replica:
       await s.close()
     })
 
+    it('keeps what the platform decided for the numbers of each tenant, one decision a number', async () => {
+      const s = await make()
+      const at = '2026-12-24T10:00:00.000Z'
+      const later = '2026-12-24T11:00:00.000Z'
+      const by = { decidedAt: at, decidedBy: 'platform' }
+      expect(await s.decideNumbers({ tenantId: 'A', first: '+33199000100', last: '+33199000199', state: 'confirmed', ...by })).toEqual({})
+      expect(await s.decideNumbers({ tenantId: 'B', first: '+33199000300', last: '+33199000300', state: 'refused', reason: 'proof_needed', ...by })).toEqual({})
+      // A decision replaces what was decided for its numbers, and the rest keeps who decided it and when.
+      expect(await s.decideNumbers({ tenantId: 'A', first: '+33199000110', last: '+33199000119', state: 'refused', reason: 'not_yours', decidedAt: later, decidedBy: 'someone' })).toEqual({})
+      expect(await s.listNumberDecisions('A')).toEqual([
+        { tenantId: 'A', first: '+33199000100', last: '+33199000109', state: 'confirmed', ...by },
+        { tenantId: 'A', first: '+33199000110', last: '+33199000119', state: 'refused', reason: 'not_yours', decidedAt: later, decidedBy: 'someone' },
+        { tenantId: 'A', first: '+33199000120', last: '+33199000199', state: 'confirmed', ...by }
+      ])
+      // Numbers another tenant is confirmed for are not confirmed twice, and nothing is written; refused ones can be.
+      expect(await s.decideNumbers({ tenantId: 'B', first: '+33199000195', last: '+33199000205', state: 'confirmed', ...by })).toEqual({ takenBy: 'A' })
+      expect(await s.decideNumbers({ tenantId: 'B', first: '+33199000110', last: '+33199000119', state: 'confirmed', ...by })).toEqual({})
+      expect(await s.decideNumbers({ tenantId: 'B', first: '+33199000100', last: '+33199000100', state: 'refused', reason: 'not_yours', ...by })).toEqual({})
+      // A number of another length is another number.
+      expect(await s.decideNumbers({ tenantId: 'B', first: '+3319900010', last: '+3319900019', state: 'confirmed', ...by })).toEqual({})
+      expect((await s.listNumberDecisions('B')).map(d => `${d.first} ${d.state}`)).toEqual(['+3319900010 confirmed', '+33199000100 refused', '+33199000110 confirmed', '+33199000300 refused'])
+      expect((await s.listAllNumberDecisions()).map(d => `${d.tenantId} ${d.first}`)).toEqual([
+        'A +33199000100',
+        'A +33199000110',
+        'A +33199000120',
+        'B +3319900010',
+        'B +33199000100',
+        'B +33199000110',
+        'B +33199000300'
+      ])
+      // The numbers a tenant no longer has lose their decision, in its tenant only.
+      await s.keepNumberDecisions('A', [{ first: '+33199000105', last: '+33199000114' }, { first: '+33199000150', last: '+33199000150' }])
+      expect((await s.listNumberDecisions('A')).map(d => `${d.first} ${d.last} ${d.state}`)).toEqual(['+33199000105 +33199000109 confirmed', '+33199000110 +33199000114 refused', '+33199000150 +33199000150 confirmed'])
+      expect(await s.listNumberDecisions('B')).toHaveLength(4)
+      await s.keepNumberDecisions('A', [])
+      expect(await s.listNumberDecisions('A')).toEqual([])
+      // And another tenant can then be confirmed for them.
+      expect(await s.decideNumbers({ tenantId: 'B', first: '+33199000150', last: '+33199000150', state: 'confirmed', ...by })).toEqual({})
+      // Two tenants confirmed for some of the numbers: the first by its id is the one named, whoever came last. A time
+      // comes back in one form, and numbers that go backwards are no range.
+      expect(await s.decideNumbers({ tenantId: 'a', first: '+33199000151', last: '+33199000151', state: 'confirmed', decidedAt: '2026-12-24T12:00:00+01:00', decidedBy: 'platform' })).toEqual({})
+      expect(await s.decideNumbers({ tenantId: 'C', first: '+33199000150', last: '+33199000151', state: 'confirmed', ...by })).toEqual({ takenBy: 'B' })
+      expect(await s.listNumberDecisions('a')).toEqual([{ tenantId: 'a', first: '+33199000151', last: '+33199000151', state: 'confirmed', decidedAt: '2026-12-24T11:00:00.000Z', decidedBy: 'platform' }])
+      expect((await s.listAllNumberDecisions()).map(d => d.tenantId).filter((t, i, all) => all.indexOf(t) === i)).toEqual(['B', 'a'])
+      await expect(s.decideNumbers({ tenantId: 'C', first: '+33199000199', last: '+33199000190', state: 'confirmed', ...by })).rejects.toThrow()
+      expect(await s.listNumberDecisions('C')).toEqual([])
+      await s.close()
+    })
+
     it('keeps the call flows of each tenant by number, replaces one, and removes it in its tenant only (step 11c-2)', async () => {
       const s = await make()
       const queue = { tenantId: 'A', number: '801', name: 'Support', kind: 'queue' as const, members: ['102', '103'], ringSec: 12, waitSec: 90, choices: {} }
