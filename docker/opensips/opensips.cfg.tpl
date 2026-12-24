@@ -149,9 +149,9 @@ modparam("usrloc", "nat_bflag", "NAT")
 modparam("usrloc", "working_mode_preset", "single-instance-no-db")
 # And two locations: an address of record is the extension at its domain (ADR 0036).
 modparam("usrloc", "use_domain", 1)
-# The contacts of a person in the order of their last REGISTER, the newest first: the main route removes the last one.
+# The contact refreshed last comes first: the main route removes the last one of a full list.
 modparam("usrloc", "desc_time_order", 1)
-# The contact list read from the script (the same route).
+# mi(), for the main route to read that list.
 loadmodule "mi_script.so"
 loadmodule "registrar.so"
 modparam("registrar", "received_avp", "$avp(received)")
@@ -264,6 +264,10 @@ modparam("cfgutils", "shvset", "wazo_mute_until=i:0")
 # failure_route[wazo_register_failed]), the REGISTERs are saved here only, as before.
 modparam("cfgutils", "shvset", "wazo_lines_on=i:${WAZO_LINES_ON}")
 modparam("cfgutils", "shvset", "wazo_lines_mute_until=i:0")
+# The closed connections of windows (event_route[E_CORE_TCP_DISCONNECT]), and the seconds a window has to come back: the
+# softphone waits 30 s at most between two attempts.
+modparam("cfgutils", "shvset", "gone=s:")
+modparam("cfgutils", "shvset", "gone_wait=i:30")
 # `wazo_lines` (the extensions that have a line) unreadable (the Gateway has not made it, the database cannot say): no
 # line for 30 s, as for the tables of the steps before.
 modparam("cfgutils", "shvset", "wazo_lines_nodb_until=i:0")
@@ -974,13 +978,12 @@ route {
 		fix_nated_register();
 		setbflag("NAT");
 		setflag("TCP_PERSISTENT");
-		# An unregistration: a Contact with expires=0, Expires: 0, Contact: *.
+		# An unregistration.
 		$var(leaves) = 0;
 		if ($hdr(Contact) == "*" || $hdr(Contact) =~ ";expires=0($|[;,])" || ($hdr(Expires) == "0" && !($hdr(Contact) =~ ";expires=[1-9]")))
 			$var(leaves) = 1;
-		# A full list (10 contacts) makes room for a new window: the contact refreshed the longest ago goes, the last one
-		# of the list (desc_time_order). Not by the saves' own flag, force-registration: registrar removes the last of the
-		# list, mid_registrar the first.
+		# A full list makes room for a new window: the contact refreshed the longest ago goes (desc_time_order). Not by the
+		# modules' own flag, force-registration: registrar removes the last of the list, mid_registrar the first.
 		if ($var(leaves) == 0 && $ct.fields(uri) != NULL && mi("ul_show_contact location $tU@$td", $var(contacts))) {
 			$var(known) = "\"Contact\":\"" + $ct.fields(uri) + "\"";
 			if ($var(contacts) =~ "(\"ContactID\":.*){10}" && $(var(contacts){s.index,$var(known)}) == NULL) {
@@ -989,6 +992,9 @@ route {
 					xlog("L_WARN", "registration of $tU: no room made for a new window\n");
 			}
 		}
+		# Whose window this connection is, for when it closes (event_route[E_CORE_TCP_DISCONNECT]).
+		if ($var(leaves) == 0 && $socket_in(proto) =~ "^(ws|wss)$" && $tU =~ "^[A-Za-z0-9._+-]{1,64}$")
+			cache_store("local", "conn:$si:$sp", "$tU@$td", 3600);
 		# wazo-lines: begin
 		# The extension has a line at Wazo (step 11c-1, ADR 0027): `wazo_lines`, which the Gateway writes once Wazo has the
 		# line, read through the cache (60 s for a line, never for an absence: a REGISTER is made to be read often). A database that cannot say (the table
@@ -1014,12 +1020,10 @@ route {
 				}
 			}
 		}
-		# An unregistration is made here at once, never waiting for Wazo
-		# (step 11c-2): the window that leaves closes its connection a moment after (1.5 s in the softphone), and a last
-		# window whose registration waited for Wazo's answer (REGISTER, challenge, REGISTER, 200: slow when Asterisk is busy)
-		# stayed in `location` when the answer came too late, a window gone that calls kept ringing (477) until its
-		# registration expired. Wazo keeps its contact for the extension until it expires (outgoing_expires): a call it
-		# places there finds no window and fails at once, and the next window's registration is absorbed as a refresh.
+		# An unregistration is made here at once, never waiting for Wazo (step 11c-2): the window closes its connection a
+		# moment after (1.5 s in the softphone), and would stay in `location` if Wazo answered later than that. Wazo keeps
+		# its contact for the extension until it expires (outgoing_expires): a call it places there finds no window and
+		# fails at once, and the next window's registration is absorbed as a refresh.
 		if ($var(leaves) == 1)
 			$var(wl_line) = 0;
 		if ($var(wl_line) == 1) {
@@ -1046,7 +1050,7 @@ route {
 			exit;
 		}
 		# wazo-lines: end
-		# save() answers in every case, its failures too.
+		# It answers its failures too.
 		save("location");
 		exit;
 	}
@@ -1695,6 +1699,47 @@ route[default_trunk] {
 	}
 	return(1);
 }
+
+# A window's connection closed: its registration goes $shv(gone_wait) seconds later (timer_route[gone]). $shv(gone) has
+# them in order, "time,address,port,address of record|" each. Past 15000 characters (a string of the script has 20000),
+# the others leave when their registration expires.
+event_route[E_CORE_TCP_DISCONNECT] {
+	$var(conn) = "conn:" + $param(src_ip) + ":" + $param(src_port);
+	if (!cache_fetch("local", "$var(conn)", $var(gone_aor)))
+		return;
+	cache_remove("local", "$var(conn)");
+	get_static_lock("gone");
+	if ($(shv(gone){s.len}) < 15000)
+		$shv(gone) = $shv(gone) + $Ts + "," + $param(src_ip) + "," + $param(src_port) + "," + $var(gone_aor) + "|";
+	release_static_lock("gone");
+}
+
+# Only a contact still on the closed connection goes: a window that came back registered on another one.
+timer_route[gone, 5] {
+	$var(more) = 1;
+	while ($var(more) == 1) {
+		$var(more) = 0;
+		get_static_lock("gone");
+		$var(gone) = $(shv(gone){s.select,0,|});
+		$var(due) = $(var(gone){s.select,0,,}{s.int}) + $shv(gone_wait);
+		if ($var(gone) != NULL && $var(gone) != "" && $var(due) <= $Ts) {
+			$var(more) = 1;
+			$var(cut) = $(var(gone){s.len}) + 1;
+			if ($var(cut) >= $(shv(gone){s.len}))
+				$shv(gone) = "";
+			else
+				$shv(gone) = $(shv(gone){s.substr,$var(cut),0});
+		}
+		release_static_lock("gone");
+		if ($var(more) == 1) {
+			$var(gone_ip) = $(var(gone){s.select,1,,});
+			$var(gone_port) = $(var(gone){s.select,2,,}{s.int});
+			$var(gone_aor) = "sip:" + $(var(gone){s.select,3,,});
+			remove_ip_port("$var(gone_ip)", $var(gone_port), "location", "$var(gone_aor)");
+		}
+	}
+}
+
 timer_route[default_trunk, 15] {
 	# Every organisation, its domain and its default trunk, "0" when it has none (ADR 0036). What the administrator types
 	# freely is in hexadecimal: a password may have the separator. From the one after the last whose numbers were read,

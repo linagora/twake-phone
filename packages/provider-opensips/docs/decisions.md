@@ -121,3 +121,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: a window that closes cannot unregister (its credentials take a second request), so the list fills with closed windows. The modules' own flag, `force-registration`, removes the last of the list in `registrar` and the first in `mid_registrar`: the script removes it for both.
 - Scope: the main route (`docker/opensips/opensips.cfg.tpl`).
+
+## 2026-12-25, [Tech] A window leaves the list 30 seconds after its connection closed
+
+- Decision: when the WebSocket of a window closes, OpenSIPS waits 30 seconds, then removes its registration if it is still on that connection. A window that came back meanwhile keeps its registration.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: a closed window stays listed for up to 5 minutes otherwise, and calls are sent to it. The softphone waits at most 30 seconds between two attempts to reconnect. One that comes back later registers as a new window, and a call that waits for a window rings it.
+- Scope: the main route, `event_route[E_CORE_TCP_DISCONNECT]` and `timer_route[gone]` (`docker/opensips/opensips.cfg.tpl`). Past some 300 closed connections in 30 seconds, the others leave when their registration expires.

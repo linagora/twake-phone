@@ -1050,6 +1050,45 @@ try {
     }
   })
 
+  await step('a window whose connection closed leaves the list after gone_wait (shortened, MI shv_set), not before; one that came back meanwhile keeps its registration and rings; with no window left, a call wakes the browser and rings the window that opens', async () => {
+    secrets['381'] = secret('381')
+    await prov.setSipSecret('381', secrets['381'], 'u-381')
+    const listed = async () => ((await mi('ul_show_contact', { table_name: 'location', aor: `381@${SIP_DOMAIN}` })).result?.Contacts ?? []).map(c => c.Contact)
+    const waits = value => mi('shv_set', { name: 'gone_wait', type: 'int', value })
+    const windows = []
+    try {
+      await waits(3)
+      expect('registration of 301 again', (await p301.register()) === 200)
+      const back = await phone('381', { ws: true })
+      const closed = await phone('381', { ws: true })
+      windows.push(back, closed)
+      await Promise.all([back.drop(), closed.drop()])
+      await sleep(500)
+      expect('both still there at first', (await listed()).length === 2, (await listed()).join(', '))
+      expect('registration on a new connection', (await back.reconnect()) === 200)
+      await until('the closed window gone', async () => !(await listed()).includes(closed.contactUri), 12_000)
+      await sleep(6_000)
+      expect('the window that came back still there', (await listed()).join() === back.contactUri, (await listed()).join(', '))
+      const rung = await p301.dial('381')
+      expect('a call to it', rung.final.status === 200, rung.final.first)
+      await p301.hangup(rung)
+
+      await back.drop()
+      await until('no window left', async () => !(await listed()).length, 12_000)
+      await db.query("INSERT INTO push_targets (tenant_id, extension, alive_until) VALUES ($1, '381', now() + interval '1 hour')", [TENANT])
+      const waiting = p301.dial('381')
+      await sleep(1_500)
+      expect('registration of the window that opens', (await back.reconnect()) === 200)
+      const woken = await waiting
+      expect('the call that waited', woken.final.status === 200 && woken.provisional.includes(180), `${woken.final.first}, ${woken.provisional}`)
+      await p301.hangup(woken)
+    } finally {
+      await waits(30)
+      await db.query("DELETE FROM push_targets WHERE extension = '381'")
+      for (const w of windows) await w.close()
+    }
+  })
+
   await step('the CANCEL a ringing window gets says why: no Reason when another window declined, 200 when one answered, 487 when the caller gave up, 480 when nobody answered (the web app reads it)', async () => {
     const other = await phone('303')
     for (const p of [p301, p303]) expect(`registration of ${p.user} again`, (await p.register()) === 200)

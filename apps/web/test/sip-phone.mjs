@@ -78,18 +78,22 @@ export const sipPhone = async ({ proxy, ws, domain, user, password, from = user,
   let via
   let contact
   let conn
+  let connect
   let udp
   if (ws) {
     const host = `${token()}.invalid`
     via = () => `SIP/2.0/WS ${host}`
     contact = `<sip:${user}@${host};transport=ws>`
-    conn = new WebSocket(ws, { protocols: 'sip', headers: { Origin: new URL(ws).origin.replace(/^ws/, 'http') } })
-    await new Promise((resolve, reject) => {
-      conn.onopen = resolve
-      conn.onerror = () => reject(new Error(`${user}: no WebSocket to ${ws}`))
-    })
-    conn.onerror = () => undefined
-    conn.onmessage = e => onMessage(String(e.data))
+    connect = async () => {
+      conn = new WebSocket(ws, { protocols: 'sip', headers: { Origin: new URL(ws).origin.replace(/^ws/, 'http') } })
+      await new Promise((resolve, reject) => {
+        conn.onopen = resolve
+        conn.onerror = () => reject(new Error(`${user}: no WebSocket to ${ws}`))
+      })
+      conn.onerror = () => undefined
+      conn.onmessage = e => onMessage(String(e.data))
+    }
+    await connect()
     send = async text => {
       if (conn.readyState === WebSocket.OPEN) conn.send(text)
     }
@@ -287,6 +291,11 @@ export const sipPhone = async ({ proxy, ws, domain, user, password, from = user,
         conn.onclose = resolve
         conn.close()
       })
+    },
+    /** After drop(): a new connection, and the registration again with the same Contact, as JsSIP does. */
+    async reconnect() {
+      await connect()
+      return registerFor(300)
     },
     /** Unregisters (unless asleep or dropped) and closes. */
     async close() {
