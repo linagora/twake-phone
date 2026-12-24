@@ -10,3 +10,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing the signed TURN credentials (see `apps/gateway/docs/decisions.md`, same date), not yet confirmed by Khaled Ferjani.
 - Why: the page stays open longer than a credential lasts, and the session was read once, when the softphone starts.
 - Scope: `packages/softphone/src/index.ts`. A call that arrives after the end, on a page that slept through the timer, is answered with the old credentials: its audio fails when the relay is the only way.
+
+## 2026-12-24, [Architecture] A call is answered with ICE servers read when the person answers
+
+- Decision: a call that rings takes its ICE servers when the person answers, not when it arrives, and one the far end transfers takes them when the transfer comes. Credentials past their end are asked again first, as for a call placed. This closes the limit of "The softphone asks again for ICE servers whose credentials end".
+- Decided by: default choice made while implementing, not yet confirmed by Khaled Ferjani.
+- Why: a computer that wakes up has not run the timer, and the call that woke the page was answered with credentials the relay refuses.
+- Scope: `packages/softphone/src/index.ts`. When the Gateway does not answer, the call is still answered, with the credentials in hand.
