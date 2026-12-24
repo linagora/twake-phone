@@ -9,6 +9,7 @@ import { ParentCalls, ParentDial } from './embedded.js'
 import { GatewayProvider } from './gateway.js'
 import { I18nProvider, useT } from './i18n/useT.js'
 import { CenteredPage } from './components/CenteredPage.js'
+import { ContactNamesProvider } from './contactNames.js'
 import { Layout } from './components/Layout.js'
 import { Admin } from './pages/admin/Admin.js'
 import { Alerts } from './pages/admin/Alerts.js'
@@ -37,6 +38,7 @@ const Gate = ({ config }: { config: AppConfig }) => {
     <GatewayProvider config={config}>
       <SoftphoneProvider>
         <AlertProvider>
+          <ContactNamesProvider url={config.contactsUrl}>
           <BrowserRouter>
             <ParentDial workplaceApps={config.workplaceApps} />
             <ParentCalls workplaceApps={config.workplaceApps} />
@@ -64,6 +66,7 @@ const Gate = ({ config }: { config: AppConfig }) => {
               </Route>
             </Routes>
           </BrowserRouter>
+          </ContactNamesProvider>
         </AlertProvider>
       </SoftphoneProvider>
     </GatewayProvider>

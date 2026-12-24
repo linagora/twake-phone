@@ -2,6 +2,7 @@ import { History } from '@linagora/twake-icons'
 import { Alert, Avatar, Empty, List, ListItem, ListItemAvatar, ListItemButton, ListItemText, ToggleButton, ToggleButtonGroup, Typography, useAlert } from '@linagora/twake-mui'
 import { useEffect, useState } from 'react'
 import { formatNumber, type HistoryItem } from '@twake/telephony-client'
+import { useContactNames } from '../contactNames.js'
 import { useGateway } from '../gateway.js'
 import type { Key } from '../i18n/index.js'
 import { useT } from '../i18n/useT.js'
@@ -85,6 +86,8 @@ export const Recents = () => {
     }
   }, [client, onEvent, onConnected])
 
+  const contactName = useContactNames((items ?? []).filter(it => !it.remoteName && it.remoteNumber !== me?.extension).map(it => it.remoteNumber))
+
   const heading = (
     <Typography variant="h4" component="h1" gutterBottom>
       {t('recents.title')}
@@ -127,7 +130,8 @@ export const Recents = () => {
                 const mine = it.conference && it.remoteNumber === me?.extension
                 const hidden = it.remoteNumber === 'anonymous'
                 const number = mine ? t('recents.conferenceMine') : hidden ? t('call.hiddenNumber') : formatNumber(it.remoteNumber)
-                const who = it.remoteName && !mine && !hidden ? `${it.remoteName} (${number})` : number
+                const name = mine || hidden ? undefined : it.remoteName || contactName(it.remoteNumber)
+                const who = name ? `${name} (${number})` : number
                 const label = recentLabel(it, t)
                 // Step 10b: a call the operator recorded, reconciled with ours, or that reached only it (the platform out);
                 // forwarded there to the fallback number (second review 10b, n°4): missed here, taken there perhaps.

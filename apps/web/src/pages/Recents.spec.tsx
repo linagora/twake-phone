@@ -18,6 +18,13 @@ vi.mock('../softphone.js', () => ({ usePhone: () => phone }))
 vi.mock('react-router-dom', async () => ({ ...(await vi.importActual('react-router-dom')), useNavigate: () => navigate }))
 const i18n = { lang: 'fr', t: (key: string, vars?: Record<string, string>) => (vars ? `${key} ${Object.values(vars).join(' | ')}` : key) }
 vi.mock('../i18n/useT.js', () => ({ useT: () => i18n }))
+const contacts = vi.hoisted((): { names: Record<string, string>; asked: readonly string[] } => ({ names: {}, asked: [] }))
+vi.mock('../contactNames.js', () => ({
+  useContactNames: (numbers: readonly string[]) => {
+    contacts.asked = numbers
+    return (n: string) => contacts.names[n]
+  }
+}))
 
 const now = new Date('2026-10-26T15:00:00')
 const item = (id: string, remoteNumber: string, extra: Partial<HistoryItem> = {}): HistoryItem =>
@@ -112,6 +119,15 @@ describe('the Récents page', () => {
     expect(rows()[0]!.getAttribute('aria-label')).toMatch(/^recents\.callBack Bob Durand \(103\) \| /)
     await act(async () => rows()[0]!.click())
     expect(call).toHaveBeenCalledWith('103')
+  })
+
+  it('shows the name of a contact with their number, after the one the Gateway gives, and asks only for the calls without a name', async () => {
+    contacts.names = { '+33612345678': 'Carol', '103': 'X', anonymous: 'X', '101': 'X' }
+    await render([item('a', '+33612345678'), item('b', '103', { remoteName: 'Bob Durand' }), item('c', 'anonymous'), item('d', '101', { conference: true })])
+    expect([...host.querySelectorAll('[data-testid="recent-number"]')].map(n => n.textContent)).toEqual(['Carol (+33 6 12 34 56 78)', 'Bob Durand (103)', 'call.hiddenNumber', 'recents.conferenceMine'])
+    expect(contacts.asked).not.toContain('103')
+    expect(contacts.asked).toContain('+33612345678')
+    contacts.names = {}
   })
 
   it('calls by the phone of the row too', async () => {

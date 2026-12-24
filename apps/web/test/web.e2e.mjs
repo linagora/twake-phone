@@ -175,12 +175,15 @@ const gateway = await buildApp(new ProviderRegistry(providers, [memoryPlatform])
   operatorSettleMs: 0
 })
 await gateway.listen({ host: '127.0.0.1', port: GATEWAY_PORT })
-const web = await serveApp({
-  dir: fileURLToPath(new URL('../dist/', import.meta.url)),
-  host: 'localhost',
-  port: APP_PORT,
-  config: { gatewayUrl, oidc: { authority: oidc.issuer, clientId: 'twakephone-web' } }
-})
+const serveWeb = contactsUrl =>
+  serveApp({
+    dir: fileURLToPath(new URL('../dist/', import.meta.url)),
+    host: 'localhost',
+    port: APP_PORT,
+    config: { gatewayUrl, oidc: { authority: oidc.issuer, clientId: 'twakephone-web' }, ...(contactsUrl ? { contactsUrl } : {}) },
+    policy: contactsUrl ? { contactsUrl } : {}
+  })
+let web = await serveWeb()
 // Another site that tries to embed the app: the policy must refuse it.
 const other = await new Promise(resolve => {
   const s = createHttpServer((_req, res) => {
@@ -909,6 +912,38 @@ try {
     if (/^http/.test(inside.url) && /TwakePhone/.test(inside.text + inside.title)) throw new Error(`the app rendered inside the frame: ${JSON.stringify(inside)}`)
     if (!/^chrome-error:/.test(inside.url)) throw new Error(`unexpected frame state: ${JSON.stringify(inside)}`)
     await embedder.close()
+  })
+  await step('Récents shows the name Twake Contacts gives to a number from outside, asked in a hidden frame', async () => {
+    // A page that answers as Twake Contacts does (@linagora/twake-embed), for one number.
+    const contacts = createHttpServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+      res.end(`<!doctype html><title>Contacts</title><script>
+        addEventListener('message', ({ data, origin }) => {
+          if (origin !== '${appOrigin}' || data.type !== 'twake-embed:lookup') return
+          parent.postMessage({ type: 'twake-embed:lookup-done', id: data.id, name: data.number === '+33639980003' ? 'Carol Petit' : null }, origin)
+        })
+        parent.postMessage({ type: 'twake-embed:ready' }, '${appOrigin}')
+      </script>`)
+    })
+    await new Promise(resolve => contacts.listen(0, '127.0.0.1', resolve))
+    try {
+      await web.stop()
+      web = await serveWeb(`http://127.0.0.1:${contacts.address().port}/embed/phone`)
+      for (const [id, remoteNumber] of [['e2e-contact@192.0.2.10', '+33639980003'], ['e2e-stranger@192.0.2.10', '+33639980004']]) {
+        const call = { id, direction: 'inbound', remoteNumber, startedAt: new Date(Date.now() - 5000).toISOString() }
+        platform.tell('103', { type: 'call.ringing', timestamp: call.startedAt, payload: { call: { ...call, state: 'ringing' } } })
+        const endedAt = new Date().toISOString()
+        platform.tell('103', { type: 'call.ended', timestamp: endedAt, payload: { call: { ...call, state: 'missed', endedAt } } })
+      }
+      await page.goto(`${appOrigin}/recents`)
+      const numbers = page.getByTestId('recent-number')
+      await numbers.getByText('Carol Petit (+33 6 39 98 00 03)', { exact: true }).waitFor()
+      await numbers.getByText('+33 6 39 98 00 04', { exact: true }).waitFor()
+      expectEqual(await page.locator('iframe[title="Twake Contacts"]').isVisible(), false, 'the frame of Twake Contacts on the page')
+      await shot(page, 'recents-contact')
+    } finally {
+      await new Promise(resolve => contacts.close(resolve))
+    }
   })
   await step('the built app ran under its Content Security Policy without a violation', async () => {
     // For a host that sends no header, the build writes a CSP in the page; the app's server sends its own alone.

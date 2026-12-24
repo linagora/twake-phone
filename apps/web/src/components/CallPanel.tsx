@@ -4,6 +4,8 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref,
 import type { SoftCall } from '@twake/softphone'
 import { formatNumber, toDialTarget, type CallVisio } from '@twake/telephony-client'
 import type { ConferenceParticipant } from '@twake/telephony-types'
+import { callerName } from '../callerName.js'
+import { useContactNames } from '../contactNames.js'
 import { useGateway } from '../gateway.js'
 import type { Key } from '../i18n/index.js'
 import { useT } from '../i18n/useT.js'
@@ -45,13 +47,17 @@ const REFUSAL_KEY: Record<NonNullable<SoftCall['endRefusal']>, Key> = {
 }
 
 /** The name the SIP server gave the far end, if any. */
-const nameOf = (call: SoftCall) => (call.remoteName?.toLowerCase() === 'anonymous' ? undefined : call.remoteName)
+const nameOf = (call: SoftCall) => (call.remoteName?.toLowerCase() === 'anonymous' ? undefined : callerName(call.remoteName))
 
 /** The far end, by name and number; a caller from the public network who hides their number (step 6) said so. */
-const who = (call: SoftCall, t: (key: Key) => string) => {
-  const number = call.remoteNumber === 'anonymous' ? t('call.hiddenNumber') : formatNumber(call.remoteNumber)
-  const name = nameOf(call)
-  return name ? `${name} (${number})` : number
+const useWho = () => {
+  const { t } = useT()
+  const contactName = useContactNames()
+  return (call: SoftCall) => {
+    const number = call.remoteNumber === 'anonymous' ? t('call.hiddenNumber') : formatNumber(call.remoteNumber)
+    const name = nameOf(call) || contactName(call.remoteNumber)
+    return name ? `${name} (${number})` : number
+  }
 }
 
 /**
@@ -82,7 +88,8 @@ const Actions = ({ children }: { children: ReactNode }) => (
 
 /** The far end's initials, or a phone when only a number is known. */
 const CallAvatar = ({ call }: { call: SoftCall }) => {
-  const name = nameOf(call)
+  const contactName = useContactNames()
+  const name = nameOf(call) || contactName(call.remoteNumber)
   return (
     <Avatar size="xl" aria-hidden="true">
       {name ? getInitials(name, '') : <SvgIcon component={Telephone} inheritViewBox />}
@@ -122,6 +129,7 @@ const Timer = ({ since }: { since: Date }) => {
 
 const Incoming = ({ call }: { call: SoftCall }) => {
   const { t } = useT()
+  const who = useWho()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const act = (fn: () => Promise<void>) => () => {
@@ -146,7 +154,7 @@ const Incoming = ({ call }: { call: SoftCall }) => {
         <Stack spacing={2} className="u-flex-items-center u-ta-center u-pv-1">
           <CallAvatar call={call} />
           <Typography id={`call-${call.id}`} variant="h6" component="h2">
-            {t('call.incoming', { who: who(call, t) })}
+            {t('call.incoming', { who: who(call) })}
           </Typography>
           <Stack direction="row" spacing={8} className="u-flex-justify-center">
             <RoundAction label={t('call.reject')} icon={<CallEndIcon />} color="error" onClick={act(() => call.reject())} disabled={busy} />
@@ -401,6 +409,7 @@ const Confirm = ({ id, question, children, alert = false }: { id: string; questi
  */
 const ConferenceCall = ({ call, tones, onError, onNotice }: { call: SoftCall; tones: string; onError: (message: string | null) => void; onNotice: (message: string) => void }) => {
   const { t } = useT()
+  const who = useWho()
   const phone = usePhone()
   const { client } = useGateway()
   const [adding, setAdding] = useState(false)
@@ -520,7 +529,7 @@ const ConferenceCall = ({ call, tones, onError, onNotice }: { call: SoftCall; to
     <Card component="section" variant="outlined" className="u-mb-1" aria-labelledby={`call-${call.id}`} data-testid="conference">
       <CardContent>
       <Typography id={`call-${call.id}`} ref={title} component="p" tabIndex={-1} className="u-fw-bold u-mb-1" data-testid="call-title">
-        {mine ? t('conference.title') : t('conference.titleWith', { who: who(call, t) })}
+        {mine ? t('conference.title') : t('conference.titleWith', { who: who(call) })}
       </Typography>
       {connected && call.connectedAt ? <Timer since={call.connectedAt} /> : null}
       {mine && !meetingId ? <Badge>{t('conference.starting')}</Badge> : null}
@@ -672,6 +681,7 @@ const TransferForm = ({ call, onClose, onError }: { call: SoftCall; onClose: () 
  */
 const Active = ({ call, tones, original, hasOther, onError }: { call: SoftCall; tones: string; original?: SoftCall; hasOther: boolean; onError: (message: string | null) => void }) => {
   const { t } = useT()
+  const who = useWho()
   const phone = usePhone()
   const [keypad, setKeypad] = useState(false)
   const [transfer, setTransfer] = useState(false)
@@ -706,14 +716,14 @@ const Active = ({ call, tones, original, hasOther, onError }: { call: SoftCall; 
   const room = !!call.room
   const canAdd = phone.conferenceAvailable && !room && !hasOther && !original && (call.conferencing || (call.state === 'connected' && !call.remoteHold))
   const title = call.transferring
-    ? t('call.transferringWho', { who: who(call, t) })
+    ? t('call.transferringWho', { who: who(call) })
     : !connected
-      ? t('call.dialing', { who: who(call, t) })
+      ? t('call.dialing', { who: who(call) })
       : call.state === 'held'
-        ? t('call.held', { who: who(call, t) })
+        ? t('call.held', { who: who(call) })
         : call.voicemail
-          ? t('call.voicemailOf', { who: who(call, t) })
-          : t('call.inProgress', { who: who(call, t) })
+          ? t('call.voicemailOf', { who: who(call) })
+          : t('call.inProgress', { who: who(call) })
   const originalReady = original && (original.state === 'connected' || original.state === 'held')
   // While the transfer of the original is on its way, the consultation must stay: its dialog is what the far end
   // takes over (Replaces); hanging it up first would make the transfer fail.
@@ -727,7 +737,7 @@ const Active = ({ call, tones, original, hasOther, onError }: { call: SoftCall; 
           {title}
         </Typography>
         {connected && call.connectedAt ? <Timer since={call.connectedAt} /> : null}
-        {original ? <Badge>{t('call.consulting', { who: who(original, t) })}</Badge> : null}
+        {original ? <Badge>{t('call.consulting', { who: who(original) })}</Badge> : null}
         {call.remoteHold ? <Badge>{t('call.remoteHold')}</Badge> : null}
         {original?.transferring ? <Badge>{t('call.transferring')}</Badge> : null}
         {tones ? <Badge>{t('call.tonesReceived', { tones })}</Badge> : null}
@@ -736,7 +746,7 @@ const Active = ({ call, tones, original, hasOther, onError }: { call: SoftCall; 
         <Stack direction="row" spacing={1} useFlexGap className="u-flex-wrap u-flex-justify-center u-mb-1">
           {originalReady && connected ? (
             <Button type="button" disabled={busy} onClick={guard(() => original.transferTo(call))}>
-              {t('call.transferComplete', { from: who(original, t), to: who(call, t) })}
+              {t('call.transferComplete', { from: who(original), to: who(call) })}
             </Button>
           ) : null}
           {/* Hanging the consultation up is enough: the softphone takes the person on hold back by itself. */}
@@ -807,6 +817,8 @@ const ENTER_MS = 225
 export const CallPanel = () => {
   const { t } = useT()
   const { calls, lastEnded, tones } = usePhone()
+  const who = useWho()
+  useContactNames([...calls, ...(lastEnded ? [lastEnded] : [])].filter(c => !nameOf(c)).map(c => c.remoteNumber))
   const [error, setError] = useState<string | null>(null)
   // Who came into or left a conference (review 8b, n°2 and n°11): written in a region always there, so it is read out.
   // Shown while the conference call it came from goes on only: never read again at the next one (second review 8b, n°7).
@@ -846,7 +858,7 @@ export const CallPanel = () => {
         {lastEnded ? (
           <Appear>
             <Typography component="p" className="u-mb-1">
-              {t(reasonKey(lastEnded), { who: who(lastEnded, t), message: lastEnded.endMessage ?? '' })}
+              {t(reasonKey(lastEnded), { who: who(lastEnded), message: lastEnded.endMessage ?? '' })}
             </Typography>
           </Appear>
         ) : null}
