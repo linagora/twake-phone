@@ -29,31 +29,35 @@ export const PresenceProvider = ({ children }: { children: ReactNode }) => {
   // The answer of an older request never replaces that of a newer one.
   const latest = useRef(0)
   const userId = me?.id
-  const read = useCallback(async () => {
+  const read = useCallback(() => {
     const mine = ++latest.current
-    try {
-      const answer = await client.getPresence()
-      if (mine !== latest.current) return
-      setPresence(answer)
-      setReading('ready')
-    } catch (err) {
-      if (mine !== latest.current) return
-      if ((err as { status?: unknown } | null)?.status === 404) {
-        setPresence(null)
-        setReading('absent')
-      } else setReading(before => (before === 'ready' ? before : 'failed'))
-    }
+    client.getPresence().then(
+      answer => {
+        if (mine !== latest.current) return
+        setPresence(answer)
+        setReading('ready')
+      },
+      (err: unknown) => {
+        if (mine !== latest.current) return
+        if ((err as { status?: unknown } | null)?.status === 404) {
+          setPresence(null)
+          setReading('absent')
+        } else setReading(before => (before === 'ready' ? before : 'failed'))
+      }
+    )
   }, [client])
   useEffect(() => {
     if (!userId) return
-    const stops = [onConnected(() => void read()), onEvent(event => event.type === 'presence.changed' && event.payload.userId === userId && void read())]
+    // Not left to onConnected alone: the live connection may never open.
+    read()
+    const stops = [onConnected(read), onEvent(event => event.type === 'presence.changed' && event.payload.userId === userId && read())]
     return () => stops.forEach(stop => stop())
   }, [userId, onConnected, onEvent, read])
 
   const until = presence?.choice?.until
   useEffect(() => {
     if (!until) return
-    const timer = setTimeout(() => void read(), Math.min(Math.max(Date.parse(until) - Date.now(), 0) + 1_000, LONGEST_TIMER_MS))
+    const timer = setTimeout(read, Math.min(Math.max(Date.parse(until) - Date.now(), 0) + 1_000, LONGEST_TIMER_MS))
     return () => clearTimeout(timer)
   }, [until, read])
 

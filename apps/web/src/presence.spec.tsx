@@ -16,7 +16,7 @@ const { gateway, listeners } = vi.hoisted(() => {
       client: { getPresence: vi.fn(), setPresence: vi.fn() },
       me: { id: 'alice', displayName: 'Alice Martin', extension: '101' },
       onEvent: (listener: (event: unknown) => void) => (listeners.add(listener), () => void listeners.delete(listener)),
-      onConnected: (listener: () => void) => (listener(), () => {})
+      onConnected: vi.fn((listener: () => void) => (listener(), () => {}))
     }
   }
 })
@@ -80,6 +80,12 @@ describe('the status shared by the app', () => {
     gateway.client.getPresence.mockRejectedValue(Object.assign(new Error('404'), { status: 404 }))
     await mount()
     expect(host.querySelector('#availability')).toBeNull()
+  })
+
+  it('reads the status even when the live connection never opens', async () => {
+    gateway.onConnected.mockImplementationOnce(() => () => {})
+    await mount()
+    expect(shown()).toBe('Votre statut : Disponible')
   })
 
   it('says when the status cannot be read', async () => {

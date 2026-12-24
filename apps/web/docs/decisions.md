@@ -104,7 +104,7 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 ## 2026-12-24, [App] One status for the whole app
 
 - Decision: the person's own status is read once and shared by every place that shows it. It follows a change made in another tab, a reconnection, and its own end. The app keeps its own status: where the deployment has no shared settings, nothing changes for the person.
-- Decided by: rezk2ll (platform team), 2026-12-24.
+- Decided by: default choice made while implementing, 2026-12-24, not yet confirmed by Quentin Valmori.
 - Why: two places reading the status apart can show two answers.
 - Scope: `apps/web` (`presence.tsx`, `pages/CallRulesSettings.tsx`)
 
