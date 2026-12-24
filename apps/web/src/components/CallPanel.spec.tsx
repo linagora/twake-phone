@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { TwakeMuiThemeProvider } from '@linagora/twake-mui'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -19,6 +20,13 @@ vi.mock('../softphone.js', () => ({ usePhone: () => phone }))
 // One translator for every render, as the app's (a new one would start the reads again).
 const i18n = { t: (key: string, vars?: { who?: string }) => (vars?.who ? `${key} ${vars.who}` : key) }
 vi.mock('../i18n/useT.js', () => ({ useT: () => i18n }))
+const contacts = vi.hoisted((): { names: Record<string, string>; asked: Set<string> } => ({ names: {}, asked: new Set() }))
+vi.mock('../contactNames.js', () => ({
+  useContactNames: (numbers: readonly string[] = []) => {
+    for (const n of numbers) contacts.asked.add(n)
+    return (n: string) => contacts.names[n]
+  }
+}))
 
 const ROOM = 'twake-call-0123456789abcdef'
 /** A phone in the room, its number hidden (MEET_NUMBER_PRIVACY=hide): only its name and when it came, by the room's clock. */
@@ -361,4 +369,59 @@ describe('CallPanel, a conference (step 8b): who comes in or leaves is told in t
     expect(host.textContent).toContain('conference.errorVisioUnavailable')
   })
 
+})
+
+describe('CallPanel, the name of who calls', () => {
+  let root: Root
+  let host: HTMLDivElement
+  const show = (state: SoftCall['state'], remoteNumber: string, remoteName = '') =>
+    act(async () => {
+      const call = { id: 'c1', direction: 'inbound', state, remoteNumber, remoteName, endReason: 'hangup' } as SoftCall
+      phone = { calls: state === 'ended' ? [] : [call], lastEnded: state === 'ended' ? call : null, tones: {}, rooms: {}, parties: {}, inviting: {}, awaiting: {}, confirmConference: async () => undefined, cancelAwaiting: async () => undefined }
+      root.render(
+        <TwakeMuiThemeProvider>
+          <CallPanel />
+        </TwakeMuiThemeProvider>
+      )
+    })
+  const title = () => host.querySelector('#call-c1')?.textContent
+
+  beforeEach(() => {
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    contacts.names = {}
+    contacts.asked.clear()
+    host = document.createElement('div')
+    root = createRoot(host)
+  })
+  afterEach(() => act(() => root.unmount()))
+
+  it('shows the number at once, then the name of the contact beside it, ringing, on line and ended', async () => {
+    await show('ringing', '+33612345678')
+    expect(title()).toBe('call.incoming +33 6 12 34 56 78')
+    expect(contacts.asked).toEqual(new Set(['+33612345678']))
+    contacts.names = { '+33612345678': 'Carol Petit' }
+    await show('ringing', '+33612345678')
+    expect(title()).toBe('call.incoming Carol Petit (+33 6 12 34 56 78)')
+    expect(host.querySelector('.MuiAvatar-root')?.textContent).toBe('CP')
+    await show('connected', '+33612345678')
+    expect(title()).toBe('call.inProgress Carol Petit (+33 6 12 34 56 78)')
+    await show('ended', '+33612345678')
+    expect(host.querySelector('[data-testid="call-status"]')?.textContent).toContain('Carol Petit (+33 6 12 34 56 78)')
+  })
+
+  it('keeps the name the SIP server gives, and asks for no other', async () => {
+    contacts.names = { '103': 'X' }
+    await show('ringing', '103', 'Bob Durand')
+    expect(title()).toBe('call.incoming Bob Durand (103)')
+    expect(contacts.asked.size).toBe(0)
+  })
+
+  it.each(['+33612345678', '0612345678', '06 12 34 56 78', '0033612345678'])('takes the number the operator sends as a name (%s) for no name', async sent => {
+    await show('ringing', '+33612345678', sent)
+    expect(title()).toBe('call.incoming +33 6 12 34 56 78')
+    expect(contacts.asked).toEqual(new Set(['+33612345678']))
+    contacts.names = { '+33612345678': 'Carol Petit' }
+    await show('ringing', '+33612345678', sent)
+    expect(title()).toBe('call.incoming Carol Petit (+33 6 12 34 56 78)')
+  })
 })

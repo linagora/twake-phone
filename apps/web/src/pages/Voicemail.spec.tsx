@@ -52,6 +52,14 @@ vi.mock('react-router-dom', async () => ({ ...(await vi.importActual('react-rout
 // One translator for every render: the key, then the values given.
 const i18n = { lang: 'fr', t: (key: string, vars?: Record<string, string>) => (vars ? `${key} ${Object.values(vars).join(' | ')}` : key) }
 vi.mock('../i18n/useT.js', () => ({ useT: () => i18n }))
+let contactNames: Record<string, string> = {}
+let asked: readonly string[] = []
+vi.mock('../contactNames.js', () => ({
+  useContactNames: (numbers: readonly string[]) => {
+    asked = numbers
+    return (n: string) => contactNames[n]
+  }
+}))
 
 describe('the Messagerie vocale page', () => {
   let root: Root
@@ -131,6 +139,33 @@ describe('the Messagerie vocale page', () => {
     expect(badge.querySelector('.u-visuallyhidden')!.textContent).toBe('voicemail.durationLabel 0:07')
     expect(badge.querySelector('[aria-hidden="true"]')!.textContent).toBe('0:07')
     expect(badge.querySelector('[aria-label]')).toBeNull()
+  })
+
+  it('shows the name of a contact when it comes, without reading the list again, and says it of the next message', async () => {
+    const outside = { ...v('a', at), from: '+33612345678' }
+    lists = [[outside, { ...v('b', at), fromName: 'Bob Durand' }]]
+    contactNames = {}
+    await render()
+    const names = () => [...host.querySelectorAll('[data-testid="voicemail"] strong')].map(n => n.textContent)
+    expect(names()).toEqual(['+33 6 12 34 56 78', 'Bob Durand (101)'])
+    const reads = listVoicemails.mock.calls.length
+    contactNames = { '+33612345678': 'Carol', '101': 'X' }
+    await act(async () => root.render(<TwakeMuiThemeProvider><MemoryRouter><AlertProvider><VoicemailPage /></AlertProvider></MemoryRouter></TwakeMuiThemeProvider>))
+    await flush()
+    expect(names()).toEqual(['Carol (+33 6 12 34 56 78)', 'Bob Durand (101)'])
+    expect(listVoicemails).toHaveBeenCalledTimes(reads)
+    send({ type: 'voicemail.created', timestamp: at, payload: { voicemail: { ...outside, id: 'c' } } })
+    expect(status()).toContain('Carol (+33 6 12 34 56 78)')
+    contactNames = {}
+  })
+
+  it('takes the number the operator sends as a name for no name', async () => {
+    lists = [[{ ...v('a', at), from: '+33612345678', fromName: '0612345678' }]]
+    contactNames = { '+33612345678': 'Carol' }
+    await render()
+    expect(asked).toEqual(['+33612345678'])
+    expect(host.querySelector('[data-testid="voicemail"] strong')?.textContent).toBe('Carol (+33 6 12 34 56 78)')
+    contactNames = {}
   })
 
   it("shows each message's transcription, the text alternative of its recording named by its player, and tells once it is done (step 11b)", async () => {

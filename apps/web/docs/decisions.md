@@ -80,3 +80,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Crash-- (CTO), 2026-12-24
 - Why: one address for everyone and no frame, as for Twake Mail, Space and Chat.
 - Scope: `manifest`, `apps/web`. The platform needs its `apps.enable-standalone-apps` flag; without it, the menu of apps opens the address of the app on the person's workplace, which is empty.
+
+## 2026-12-24, [Architecture] The app asks Twake Contacts for the name of a number from outside
+
+- Decision: where `CONTACTS_URL` is set, the call panel, Recents and Voicemail show the name of the contact who has the number, after the name the Gateway or the SIP server gives (a number the operator sends in place of a name is no name). The app loads that page of Twake Contacts in a hidden frame at the first number to name, and asks it about each number until it gives a name: a number without one is asked about again the next time it shows. The number shows at once and stays beside the name. The names stay in the memory of the window. Extensions and hidden numbers are never asked about.
+- Decided by: default choice made while implementing, not yet confirmed by Khaled Ferjani.
+- Why: the contacts of a person live in Twake Contacts, and the browser already holds their session there, so the Gateway neither reads nor stores them. A caller ID can be forged: the number beside the name lets the person check.
+- Scope: `apps/web`. Known limits: a national number is read as a French one; a push notification shows the number alone; a contact added or changed after the first question shows once the page is loaded again; after a later sign-in to Twake Contacts, the names come at the first question asked two minutes after the page stopped answering. Twake Contacts answers only the origin its own deployment allows.

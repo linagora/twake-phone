@@ -4,6 +4,8 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { formatNumber, type Voicemail } from '@twake/telephony-client'
 import type { TelephonyEvent } from '@twake/telephony-types'
 import { CallAction, CopyAction } from '../components/RowActions.js'
+import { callerName } from '../callerName.js'
+import { useContactNames } from '../contactNames.js'
 import { Appear } from '../ds/Appear/Appear.js'
 import { HoverActions } from '../ds/HoverActions/HoverActions.js'
 import { useGateway } from '../gateway.js'
@@ -171,8 +173,17 @@ export const VoicemailPage = () => {
   /** Which listening is the last asked: an answer to one before it is dropped. */
   const listening = useRef(0)
 
+  const contactName = useContactNames((items ?? []).flatMap(v => (v.from && !callerName(v.fromName) ? [v.from] : [])))
+  const nameOf = (v: Voicemail) => callerName(v.fromName) ?? (v.from ? contactName(v.from) : undefined)
   /** Who left a message: their name and number, the number alone, or that they hid it. */
-  const whoOf = useCallback((v: Voicemail) => (v.fromName ? (v.from ? `${v.fromName} (${formatNumber(v.from)})` : v.fromName) : v.from ? formatNumber(v.from) : t('call.hiddenNumber')), [t])
+  const whoOf = (v: Voicemail) => {
+    const name = nameOf(v)
+    if (!v.from) return name ?? t('call.hiddenNumber')
+    return name ? `${name} (${formatNumber(v.from)})` : formatNumber(v.from)
+  }
+  const latestWhoOf = useRef(whoOf)
+  // eslint-disable-next-line react-hooks/refs -- the latest names, read by an event without reading the list again
+  latestWhoOf.current = whoOf
 
   useEffect(() => {
     const time = new Intl.DateTimeFormat(lang, { timeStyle: 'short' })
@@ -198,15 +209,15 @@ export const VoicemailPage = () => {
       if (event.type === 'voicemail.created') {
         const v = event.payload.voicemail
         const count = applyVoicemailEvent(current, event).filter(i => i.unread).length
-        say(t(count === 1 ? 'voicemail.arrivedOne' : 'voicemail.arrived', { who: whoOf(v), time: time.format(new Date(v.receivedAt)), count: String(count) }))
+        say(t(count === 1 ? 'voicemail.arrivedOne' : 'voicemail.arrived', { who: latestWhoOf.current(v), time: time.format(new Date(v.receivedAt)), count: String(count) }))
       }
       // Its transcription done (step 11b): said once, the text itself is in the list; or that there is none, and why.
       if (event.type === 'voicemail.transcribed') {
         const v = current.find(i => i.id === event.payload.id)
         const now = event.payload.transcript
         if (v && v.transcript?.status !== now.status) {
-          if (now.status === 'done') say(t('voicemail.transcribedSaid', { who: whoOf(v) }))
-          if (now.status === 'none') say(t('voicemail.notTranscribedSaid', { who: whoOf(v), why: t(noTranscript(now.reason)) }))
+          if (now.status === 'done') say(t('voicemail.transcribedSaid', { who: latestWhoOf.current(v) }))
+          if (now.status === 'none') say(t('voicemail.notTranscribedSaid', { who: latestWhoOf.current(v), why: t(noTranscript(now.reason)) }))
         }
       }
     })
@@ -216,7 +227,7 @@ export const VoicemailPage = () => {
       stopConnected()
       stopEvents()
     }
-  }, [client, onEvent, onConnected, t, lang, whoOf, say])
+  }, [client, onEvent, onConnected, t, lang, say])
 
   // The recording fetched last goes with the page.
   useEffect(
@@ -336,13 +347,14 @@ export const VoicemailPage = () => {
           <List>
             {items.map(v => {
               const who = whoOf(v)
+              const name = nameOf(v)
               const at = when.format(new Date(v.receivedAt))
               const named = { who, when: at }
               const sounding = playing?.id === v.id && !paused
               return (
                 <ListItem key={v.id} divider alignItems="flex-start" className="u-flex-wrap" data-testid="voicemail" data-id={v.id} data-unread={v.unread ? '1' : '0'}>
                   <ListItemAvatar>
-                    <Avatar aria-hidden="true">{v.fromName ? getInitials(v.fromName, '') : undefined}</Avatar>
+                    <Avatar aria-hidden="true">{name ? getInitials(name, '') : undefined}</Avatar>
                   </ListItemAvatar>
                   <div className="u-flex-grow-1">
                     <Stack direction="row" spacing={1} className="u-flex-items-center">
