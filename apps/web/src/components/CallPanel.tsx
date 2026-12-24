@@ -1,5 +1,5 @@
 import { Exchange, PersonAdd, Telephone } from '@linagora/twake-icons'
-import { Alert, Avatar, Button, Card, CardContent, List, ListItem, Stack, SvgIcon, TextField, Typography, getInitials, type ButtonBaseProps } from '@linagora/twake-mui'
+import { Alert, Button, Card, CardContent, List, ListItem, Stack, SvgIcon, TextField, Typography, type ButtonBaseProps } from '@linagora/twake-mui'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref, type SyntheticEvent } from 'react'
 import type { SoftCall } from '@twake/softphone'
 import { formatNumber, toDialTarget, type CallVisio } from '@twake/telephony-client'
@@ -8,7 +8,9 @@ import { useGateway } from '../gateway.js'
 import type { Key } from '../i18n/index.js'
 import { useT } from '../i18n/useT.js'
 import { usePhone } from '../softphone.js'
+import { useColleague } from '../useColleague.js'
 import { describeCallError, describeConferenceError } from './callErrors.js'
+import { PersonAvatar } from './PersonAvatar.js'
 import { CallEndIcon, MicIcon, MicOffIcon, PauseIcon } from '../ds/MediaIcons/MediaIcons.js'
 import { Appear } from '../ds/Appear/Appear.js'
 import { CallButton, CallControls, DialpadIcon, RowBreak, type CallButtonTone } from '../ds/CallButton/CallButton.js'
@@ -112,14 +114,12 @@ const Party = ({ call, title, live, compact, children }: { call: SoftCall; title
   )
 }
 
-/** The far end's initials, or a phone when only a number is known. */
+/** The far end's picture. Nobody is looked for when they hide their name or their number. */
 const CallAvatar = ({ call, size }: { call: SoftCall; size: 'm' | 96 }) => {
   const name = nameOf(call)
-  return (
-    <Avatar size={size} aria-hidden="true">
-      {name ? getInitials(name, '') : <SvgIcon component={Telephone} inheritViewBox />}
-    </Avatar>
-  )
+  const hidden = [call.remoteName, call.remoteNumber].some(said => said?.toLowerCase() === 'anonymous')
+  const colleague = useColleague(hidden ? undefined : call.remoteNumber)
+  return <PersonAvatar {...colleague} {...(name ? { name } : {})} size={size} />
 }
 
 /**
