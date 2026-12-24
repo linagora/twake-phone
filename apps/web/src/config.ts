@@ -17,10 +17,9 @@ export interface AppConfig {
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null
 
-/** `https` origins, or a local one: `http://localhost`, a secure context too, where the tests of the Workplace app run. */
-const httpsOrigins = (name: string, value: unknown): string[] | undefined => {
+const httpsOrigins = (name: string, value: unknown, allowed = /^https:\/\//): string[] | undefined => {
   if (value === undefined) return undefined
-  if (!Array.isArray(value) || !value.every((o): o is string => typeof o === 'string' && /^(https:\/\/|http:\/\/localhost(:\d+)?$)/.test(o))) throw new Error(`config.json: ${name} must be a list of https origins`)
+  if (!Array.isArray(value) || !value.every((o): o is string => typeof o === 'string' && allowed.test(o))) throw new Error(`config.json: ${name} must be a list of https origins`)
   return value
 }
 
@@ -34,7 +33,8 @@ export const parseConfig = (raw: unknown): AppConfig => {
   if (typeof oidc.clientId !== 'string' || !oidc.clientId) throw new Error('config.json: oidc.clientId is required')
   if (contactsUrl !== undefined && (typeof contactsUrl !== 'string' || !/^https?:\/\//.test(contactsUrl))) throw new Error('config.json: contactsUrl must be an http(s) URL')
   const platformOrigins = httpsOrigins('platformOrigins', raw.platformOrigins)
-  const workplaceApps = httpsOrigins('workplaceApps', raw.workplaceApps)
+  // The browser tests of the Workplace app serve it on localhost, without https.
+  const workplaceApps = httpsOrigins('workplaceApps', raw.workplaceApps, /^(https:\/\/|http:\/\/localhost(:\d+)?$)/)
   return {
     gatewayUrl: gatewayUrl.replace(/\/+$/, ''),
     oidc: {

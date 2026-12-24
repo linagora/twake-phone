@@ -45,13 +45,15 @@ describe('ParentCalls, the orders of the Workplace widget (ADR 0034)', () => {
     expect(post).toHaveBeenLastCalledWith({ type: CALLS_MESSAGE, calls: [] }, ORIGIN)
   })
 
-  it('tells nothing to a page that is not the Workplace app, and takes no order from it', async () => {
+  it.each([
+    ['is not the Workplace app', ['https://*-phone.test']],
+    ['frames the app when the deployment names no Workplace app', undefined]
+  ])('tells nothing to a page that %s, and takes no order from it', async (_, apps) => {
     Object.assign(window, { self: {} })
     const post = vi.spyOn(window, 'postMessage').mockImplementation(message => message === 'requestParentOrigin' && setTimeout(() => from('answerParentOrigin')))
     const ringing = { id: 'r1', direction: 'inbound', state: 'ringing', remoteNumber: '102', answer: vi.fn(async () => undefined) }
     calls = [ringing] as unknown as SoftCall[]
     const root = createRoot(document.createElement('div'))
-    const apps = ['https://*-phone.test']
     await act(async () => root.render(<ParentCalls workplaceApps={apps} />))
     await act(() => new Promise(r => setTimeout(r, 20)))
     from({ type: COMMAND_MESSAGE, callId: 'r1', action: 'answer' })

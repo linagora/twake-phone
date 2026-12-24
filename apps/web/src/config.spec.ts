@@ -25,9 +25,10 @@ describe('parseConfig', () => {
     for (const platformOrigins of ['https://*.example.fr', ['http://a.example.fr'], [42]]) expect(() => parseConfig({ ...ok, platformOrigins })).toThrow(/platformOrigins/)
   })
 
-  it('keeps the origins of the Workplace app, https only', () => {
-    expect(parseConfig({ ...ok, workplaceApps: ['https://*-phone.example.fr'] }).workplaceApps).toEqual(['https://*-phone.example.fr'])
-    expect(() => parseConfig({ ...ok, workplaceApps: ['*-phone.example.fr'] })).toThrow(/workplaceApps/)
+  it('keeps the origins of the Workplace app, https only but on localhost', () => {
+    for (const workplaceApps of [['https://*-phone.example.fr'], ['http://localhost:8080']]) expect(parseConfig({ ...ok, workplaceApps }).workplaceApps).toEqual(workplaceApps)
+    for (const app of ['*-phone.example.fr', 'http://alice-phone.example.fr', 'http://localhost.example.fr', 'http://localhost:80.example.fr'])
+      expect(() => parseConfig({ ...ok, workplaceApps: [app] }), app).toThrow(/workplaceApps/)
   })
 
   it('leaves optional fields out when absent', () => {
