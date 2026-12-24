@@ -99,6 +99,13 @@ OPENSIPS_WS_URL=wss://127.0.0.1:8089 OPENSIPS_DB_URL=postgres://twake:twake@127.
   DATABASE_URL=postgres://twake:twake@127.0.0.1:54320/twake SECRETS_KEY=$(openssl rand -hex 32) yarn dev:gateway
 ```
 
+Adresses d'OpenSIPS, variables de `docker/opensips/entrypoint.sh` :
+
+- `LISTEN_IP` : l'adresse où arrivent les navigateurs (WSS, 8089)
+- `WS_LISTEN_IP` : l'adresse du WebSocket sans TLS (8088), `LISTEN_IP` par défaut. Un proxy qui termine le TLS doit pouvoir la joindre, et le réseau doit fermer ce port à l'extérieur. Sans proxy (WSS seul), ou avec un proxy sur la même machine, la mettre à `127.0.0.1`
+- `UDP_LISTEN_IP` : l'adresse du SIP en UDP des téléphones (5060), la boucle locale par défaut : seuls les agents SIP des tests s'en servent. Le trunk, Meet et Wazo ont leurs propres sockets
+- `SIP_ADVERTISE` : le nom d'hôte ou l'adresse IPv4, sans port, qu'OpenSIPS annonce aux téléphones, `SIP_DOMAIN` par défaut. Il doit résoudre au démarrage, sinon OpenSIPS s'arrête. À renseigner quand `SIP_DOMAIN` n'a pas d'enregistrement DNS
+
 OpenSIPS en actif/secours (ADR 0037), variables de `docker/opensips/entrypoint.sh` :
 
 - `REGISTRANT_ENABLED` : `1` par défaut, l'instance enregistre le trunk chez l'opérateur (`uac_registrant`). `0` sur un secours à chaud : le module n'est pas chargé, l'instance prend quand même les appels de l'opérateur et appelle par le trunk. Toute autre valeur est refusée au démarrage. La passerelle tolère l'absence du module : `reg_reload` sans effet, état d'enregistrement absent de `GET /admin/trunks/status`.

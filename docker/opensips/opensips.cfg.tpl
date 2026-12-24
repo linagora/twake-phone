@@ -59,10 +59,10 @@ alias="${SIP_DOMAIN}:${SIP_PORT}"
 alias="${SIP_DOMAIN}:${WS_PORT}"
 alias="${SIP_DOMAIN}:${WSS_PORT}"
 
-# Advertised as SIP_DOMAIN: that is what Via and Record-Route carry, never a wildcard listen address.
-socket=udp:${LISTEN_IP}:${SIP_PORT} as ${SIP_DOMAIN}:${SIP_PORT}
-socket=ws:${LISTEN_IP}:${WS_PORT} as ${SIP_DOMAIN}:${WS_PORT}
-socket=wss:${LISTEN_IP}:${WSS_PORT} as ${SIP_DOMAIN}:${WSS_PORT}
+# Advertised as SIP_ADVERTISE (SIP_DOMAIN by default): what Via and Record-Route carry, never a wildcard listen address.
+socket=udp:${UDP_LISTEN_IP}:${SIP_PORT} as ${SIP_ADVERTISE}:${SIP_PORT}
+socket=ws:${WS_LISTEN_IP}:${WS_PORT} as ${SIP_ADVERTISE}:${WS_PORT}
+socket=wss:${LISTEN_IP}:${WSS_PORT} as ${SIP_ADVERTISE}:${WSS_PORT}
 # The trunk's own socket (step 6, ADR 0016; ARCHITECTURE §13): never 5060 by default (some NATs drop what leaves from
 # it), and no other address declared unless TRUNK_ADVERTISE says so: the operator answers where the packets come from.
 socket=udp:${TRUNK_LISTEN_IP}:${TRUNK_PORT}${TRUNK_SOCKET_AS}

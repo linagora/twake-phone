@@ -45,3 +45,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Clément, 2026-12-16 (brief §B6), written up in ADR 0037.
 - Why: JsSIP reconnects and registers again by itself; an active/active pair would need shared registrations and one registrant per trunk.
 - Scope: docker/opensips (entrypoint.sh, opensips.cfg.tpl, Dockerfile), index.ts; docs/adr/0037, docs/CONFIGURATION.md.
+
+## 2026-12-24, [Architecture] Each socket of the phones has its address, and the name they are given is its own setting
+
+- Decision: WSS listens on `LISTEN_IP`, WS on `WS_LISTEN_IP` (`LISTEN_IP` by default), UDP on `UDP_LISTEN_IP` (the loopback by default). OpenSIPS announces `SIP_ADVERTISE` (`SIP_DOMAIN` by default), the only one of the two that must resolve.
+- Decided by: default choice, not yet confirmed.
+- Why: a proxy that ends TLS reaches WS from another machine, and only the user agents of the tests use UDP. The SIP domain of an organisation can be a name without a DNS record.
+- Scope: the sockets of the script, entrypoint.sh; docs/CONFIGURATION.md.

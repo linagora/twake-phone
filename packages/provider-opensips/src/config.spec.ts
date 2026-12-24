@@ -246,8 +246,35 @@ describe.skipIf(!hasEnvsubst)('docker/opensips', () => {
   it('keeps the MI on the loopback when SIP listens on a network', () => {
     const { status, cfg } = render({ LISTEN_IP: '192.0.2.10' })
     expect(status).toBe(0)
-    expect(cfg).toContain('socket=udp:192.0.2.10:5060 as 127.0.0.1:5060')
+    expect(cfg).toContain('socket=wss:192.0.2.10:8089 as 127.0.0.1:8089')
     expect(cfg).toContain('modparam("mi_datagram", "socket_name", "udp:127.0.0.1:8880")')
+  })
+
+  it('keeps UDP on the loopback when the browsers come from a network, and WS where they come in, for a proxy that ends TLS, unless told otherwise', () => {
+    const { cfg } = render({ LISTEN_IP: '192.0.2.10' })
+    expect(cfg).toContain('socket=udp:127.0.0.1:5060 as 127.0.0.1:5060')
+    expect(cfg).toContain('socket=ws:192.0.2.10:8088 as 127.0.0.1:8088')
+    const apart = render({ LISTEN_IP: '192.0.2.10', UDP_LISTEN_IP: '192.0.2.12', WS_LISTEN_IP: '127.0.0.1' }).cfg
+    expect(apart).toContain('socket=udp:192.0.2.12:5060 as 127.0.0.1:5060')
+    expect(apart).toContain('socket=ws:127.0.0.1:8088 as 127.0.0.1:8088')
+    expect(apart).toContain('socket=wss:192.0.2.10:8089 as 127.0.0.1:8089')
+    // The port of the phones' UDP socket is taken where that socket is, not where the browsers' is.
+    expect(render({ LISTEN_IP: '192.0.2.10', TRUNK_PORT: '5060' }).status).toBe(0)
+    expect(render({ LISTEN_IP: '192.0.2.10', UDP_LISTEN_IP: '192.0.2.10', TRUNK_PORT: '5060' }).stderr).toMatch(/TRUNK_PORT must differ from SIP_PORT/)
+    expect(render({ LISTEN_IP: '192.0.2.10', MEET_PORT: '5060' }).stderr).toMatch(/MEET_PORT must differ from SIP_PORT/)
+  })
+
+  it('announces SIP_ADVERTISE in place of a SIP domain that has no DNS record, and stays the server of that domain', () => {
+    const env = { SIP_DOMAIN: 'acme.example.test', SIP_ADVERTISE: 'sip.example.test', UNKNOWN: 'acme.example.test' }
+    const { status, stderr, cfg } = render(env)
+    expect(status, stderr).toBe(0)
+    for (const [socket, port] of [['udp', 5060], ['ws', 8088], ['wss', 8089]] as const) {
+      expect(cfg).toContain(`socket=${socket}:127.0.0.1:${port} as sip.example.test:${port}`)
+      expect(cfg).toContain(`alias="acme.example.test:${port}"`)
+    }
+    expect(cfg).toContain('proxy_challenge("acme.example.test", "auth");')
+    expect(render({ ...env, UNKNOWN: 'sip.example.test' }).stderr).toMatch(/SIP_ADVERTISE=sip\.example\.test does not resolve/)
+    for (const bad of ['sip.example.test:5060', 'sip example', '::1']) expect(render({ SIP_ADVERTISE: bad }).stderr, bad).toMatch(/SIP_ADVERTISE must be/)
   })
 
   it('takes a private MI address, and refuses any other one unless MI_ALLOW_PUBLIC=1', () => {
