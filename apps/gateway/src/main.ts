@@ -2,6 +2,7 @@ import { RabbitMQClient } from '@linagora/rabbitmq-client'
 import { handleSignals } from '@linagora/twake-node-server'
 import { createLogger } from '@linagora/twake-node-telemetry'
 import { LiveKitConferenceBridge, MeetApi } from '@twake/conference-livekit'
+import { checkOrgAdminRoles } from './admin.js'
 import { buildApp } from './app.js'
 import { MemberAccounts, consumeMemberEvents } from './member-events.js'
 import { createMetrics, metricsPortFromEnv, serveMetrics } from './metrics.js'
@@ -17,7 +18,7 @@ import { ProviderRegistry } from './registry.js'
 import { SERVICE } from './service.js'
 import { PgStore } from './store/pg.js'
 import { checkPublicAddresses, type TrunkAddresses } from './trunk-addresses.js'
-import { trunkFromEnv, trunkRecord } from './trunks.js'
+import { checkNumbersOnce, trunkFromEnv, trunkRecord } from './trunks.js'
 import { defaultIntegrations, seedIntegrationsFromEnv } from './tenant-integrations.js'
 import { retentionDaysOf, voicemailMismatch } from './voicemail.js'
 import { matrixFromEnv, transcriptionFromEnv } from './voicemail-transcripts.js'
@@ -103,6 +104,8 @@ if (seed && env.TRUNK_PASSWORD) log.warn('TRUNK_PASSWORD: the trunk is in the da
 
 const turn = turnFromEnv(env)
 const registry = new ProviderRegistry(await store.listProviders(), [storedOpensipsFactory({ store, logger: log, ...(key ? { key } : {}), ...(turn ? { turn } : {}) })])
+checkOrgAdminRoles(env, registry)
+await checkNumbersOnce(store, registry.tenants())
 
 // LiveKit SIP sees OpenSIPS only: it takes calls from MEET_INBOUND_ADDRESSES (OpenSIPS's address, comma-separated:
 // required, LiveKit refuses an inbound trunk without), places its dial-out calls to MEET_OUTBOUND_ADDRESS (OpenSIPS's

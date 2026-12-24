@@ -100,7 +100,7 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decision: `/admin/trunks*` and `/admin/dids*` also accept the owner and the administrators of the organisation (the roles of `ORG_ADMIN_ROLES`, empty by default, which `AUTH_MODE=oidc` reads with the organisation) and the platform's service (`PLATFORM_TOKEN`), which names the organisation in `X-Organization-Id`. The rest of the administration stays with `ADMIN_ROLE` and `ADMIN_USERS`. A trunk whose domain, servers, registrar, username or realm change needs its password again: the kept one is only for the operator it was given for.
 - Decided by: Khaled Ferjani, in ADR 081 of twake-adr (draft, https://github.com/linagora/twake-adr/pull/18)
 - Why: an organisation sets its trunk from the admin panel with its administrator's own token, and the platform's operators set it for an organisation from the dashboard. Neither needs the calls listened to, the recordings or the history.
-- Scope: `apps/gateway` (`auth.ts`, `admin.ts`, `app.ts`, `trunks.ts`). The platform's token is the one exception to "the identity gives the tenant, never the request". Known limit: an OpenSIPS database holds the trunks of one organisation (ADR 0036), and two organisations may declare the same numbers, so `ORG_ADMIN_ROLES` and `PLATFORM_TOKEN` stay empty on a shared stack until both are settled, and until the network keeps OpenSIPS from the private addresses a name may give after the trunk is saved.
+- Scope: `apps/gateway` (`auth.ts`, `admin.ts`, `app.ts`, `trunks.ts`). The platform's token is the one exception to "the identity gives the tenant, never the request". Known limit: a number belongs to the first organisation that enters it (ADR 0036). When organisations may manage their own trunks is in "An organisation manages its trunk while it is alone on the SIP server".
 
 ## 2026-12-23, [Architecture] A trunk says which numbers the operator gave, and the free ones are read from them
 
@@ -225,3 +225,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Khaled Ferjani. This holds for the whole choice: credentials that end, signed by the Gateway, the life of an hour, and the settings in the environment for every organisation.
 - Why: a brief is not a person, and an entry that names one reads as confirmed when it is not.
 - Scope: this file, and the entry "A media session carries a TURN credential made for it" of `packages/provider-opensips/docs/decisions.md`, corrected there the same way. What the relay itself must be set with is in `docs/CONFIGURATION.md`.
+
+## 2026-12-24, [Product] An organisation manages its trunk while it is alone on the SIP server
+
+- Decision: with `ORG_ADMIN_ROLES` set, the Gateway does not start when two organisations have an OpenSIPS provider. It does not start either when two organisations entered the same number, as a direct number or among the numbers of a trunk. The network of OpenSIPS is a condition of deployment, production included: of the private addresses, it reaches only the services it uses, each on its port.
+- Decided by: Crash-- (CTO), 2026-12-24
+- Why: a number belongs to the first organisation that enters it, and the platform does not confirm the numbers yet. An organisation alone on the server takes nobody's calls. The address of a trunk is checked when it is saved, and its name may give another one later.
+- Scope: `apps/gateway` (`admin.ts`, `trunks.ts`, `main.ts`), `docs/CONFIGURATION.md`. Only the organisations with a provider are compared (default choice, not yet confirmed): the numbers of the others carry no call, and one of them could otherwise keep the Gateway from starting. Known limit: two Gateways with a database each on one OpenSIPS server do not see each other here; the server's own database still refuses a number twice.

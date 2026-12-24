@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { adminPolicyFromEnv, isAdmin } from './admin.js'
+import { adminPolicyFromEnv, checkOrgAdminRoles, isAdmin } from './admin.js'
 import { buildApp } from './app.js'
+import { storedOpensipsFactory } from './providers.js'
 import { ProviderRegistry } from './registry.js'
 import { API_CSP, DOCS_CSP, securityHeadersFor } from './security.js'
 import { MemoryStore } from './store/memory.js'
+import { checkNumbersOnce } from './trunks.js'
 import { parseUserMap } from './directory.js'
 
 const policy = { adminRole: 'twakephone-admin', adminUsers: new Set(['dev:root']) }
@@ -33,6 +35,36 @@ describe('admin policy', () => {
     expect(adminPolicyFromEnv({ ORG_ADMIN_ROLES: 'owner,admin' }).orgAdminRoles).toEqual(new Set(['owner', 'admin']))
     expect(adminPolicyFromEnv({ PLATFORM_TOKEN: `${'x'.repeat(32)}\n` }).platformToken).toBe('x'.repeat(32))
     expect(() => adminPolicyFromEnv({ PLATFORM_TOKEN: 'short' })).toThrow(/PLATFORM_TOKEN/)
+  })
+  it('refuses ORG_ADMIN_ROLES where several organisations share a SIP server, and nowhere else', () => {
+    const opensips = storedOpensipsFactory({ store: new MemoryStore() })
+    const record = (type: string) => ({ tenantId: 'acme', type, config: {} })
+    const start = (env: NodeJS.ProcessEnv, ...records: { tenantId: string; type: string; config: unknown }[]) => () => checkOrgAdminRoles(env, new ProviderRegistry(records, [opensips]))
+    const shared = { MULTI_TENANT: '1', ORG_ADMIN_ROLES: 'owner,admin' }
+    const beta = (type: string) => ({ ...record(type), tenantId: 'beta' })
+    expect(start(shared)).not.toThrow()
+    expect(start(shared, record('opensips'))).not.toThrow()
+    expect(start(shared, record('opensips'), beta('asterisk'))).not.toThrow()
+    expect(start(shared, record('opensips'), beta('opensips'))).toThrow(/ORG_ADMIN_ROLES/)
+    expect(start({ ORG_ADMIN_ROLES: 'owner' }, record('opensips'), beta('opensips'))).toThrow(/ORG_ADMIN_ROLES/)
+    expect(start({ ...shared, ORG_ADMIN_ROLES: ' ,' }, record('opensips'), beta('opensips'))).not.toThrow()
+    expect(start({ MULTI_TENANT: '1' }, record('opensips'), beta('opensips'))).not.toThrow()
+  })
+  it('refuses to start when two organisations of the SIP server entered the same number, as a direct number or among those of a trunk', async () => {
+    const store = new MemoryStore()
+    const config = { auth: 'ip' as const, domain: 'operator.example', proxies: ['192.0.2.20'], codecs: ['PCMA' as const], numberFormat: 'e164' as const, defaultNumber: '+33199000110' }
+    await store.upsertTrunks(['acme', 'beta', 'gamma'].map(tenantId => ({ tenantId, id: 'main', config })))
+    const did = (tenantId: string, first: string, last = first) => store.upsertDid({ tenantId, id: 'desk', trunkId: 'main', first, last, target: '101' })
+    await did('acme', '+33199000100', '+33199000109')
+    await did('beta', '+33199000110')
+    await did('gamma', '+33199000105')
+    await expect(checkNumbersOnce(store, ['acme', 'beta'])).resolves.toBeUndefined()
+    // gamma has no SIP server: what it saved carries no call, and must not keep the others' from starting.
+    await expect(checkNumbersOnce(store, ['acme', 'beta', 'gamma'])).rejects.toThrow(/\+33199000105.*(acme.*gamma|gamma.*acme)/)
+    await store.upsertTrunk({ tenantId: 'beta', id: 'main', config: { ...config, numbers: [{ first: '+33199000108', last: '+33199000110' }] } })
+    await expect(checkNumbersOnce(store, ['acme', 'beta'])).rejects.toThrow(/acme.*beta|beta.*acme/)
+    // Twice within one organisation is that organisation's own.
+    await expect(checkNumbersOnce(store, ['beta'])).resolves.toBeUndefined()
   })
 })
 
