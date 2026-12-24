@@ -168,6 +168,60 @@ describe('OpensipsProvider', () => {
     expect(p['tracker'].activeCalls()).toEqual([])
   })
 
+  it('settles at its renewals an answered call OpenSIPS no longer has, and releases the minutes set aside for it', async () => {
+    const sips = await fakeOpensips()
+    cleanups.push(sips.close)
+    const released: string[][] = []
+    const warnings: string[] = []
+    let refuse = false
+    const outbound = {
+      release: async (ids: string[]) => {
+        released.push(ids)
+        if (refuse) throw new Error('no database')
+      }
+    } as unknown as OutboundTables
+    const p = new OpensipsProvider({ websocketUrl: 'wss://sip.example.test', domain: 'sip.example.test', sipSecretFor: async () => 's', outbound, events: { miUrl: sips.url }, logger: { info: () => undefined, warn: m => void warnings.push(m) } })
+    cleanups.push(() => p.close())
+    const ended: string[] = []
+    void (async () => {
+      for await (const e of p.subscribe()) if (e.event.type === 'call.ended') ended.push(e.extension)
+    })()
+    await until('the subscription', () => p.getStatus() === 'CONNECTED')
+    const renew = async () => {
+      await p['events']!['renew']()
+      await new Promise(r => setTimeout(r, 50))
+    }
+    const answer = async (callid: string, caller: string) => {
+      sips.push('E_TWAKEPHONE_CALLING', { callid, caller, callee: '+33199000201' })
+      sips.push('E_TWAKEPHONE_ANSWERED', { callid, caller, callee: '+33199000201' })
+      await until('the answer', () => p['tracker'].answeredCalls().includes(callid))
+    }
+    await answer('c1', '101')
+    // Another MI error than "no such dialog" says nothing of the call, nor does an answer without a dialog.
+    for (const says of ['fail', {}, { callid: 'c1', state: 4 }]) {
+      sips.state.dialogContexts.set('c1', says)
+      await renew()
+      await renew()
+    }
+    expect(ended).toEqual([])
+    expect(warnings.filter(w => /calls not settled/.test(w))).toHaveLength(2)
+    // Deleted (state 5), then forgotten: gone in two reads in a row.
+    sips.state.dialogContexts.set('c1', { callid: 'c1', state: 5 })
+    await renew()
+    expect(ended).toEqual([])
+    sips.state.dialogContexts.delete('c1')
+    refuse = true
+    await renew()
+    expect(ended).toEqual(['101'])
+    expect(warnings.some(w => /no database/.test(w))).toBe(true)
+    // The minutes that could not be released are at the next renewal, then no more.
+    refuse = false
+    await renew()
+    await renew()
+    expect(released).toEqual([['c1'], ['c1']])
+    expect(p.getStatus()).toBe('CONNECTED')
+  })
+
   it('reads OpenSIPS again when it restarted between two renewals, and lets unrefreshed registrations lapse', async () => {
     const sips = await fakeOpensips()
     cleanups.push(sips.close)

@@ -181,6 +181,8 @@ export class CallTracker {
   private readonly told = new Map<string, Presence>()
   /** The emergency calls of each extension within EMERGENCY_BURST_WINDOW_MS (ms since the epoch). */
   private readonly emergencies = new Map<string, number[]>()
+  /** The answered calls the last settleCalls() found without a dialog, and when. */
+  private absent = new Map<string, string>()
 
   private readonly emit: Emit
 
@@ -201,6 +203,34 @@ export class CallTracker {
   /** The calls known now, to take before asking `dlg_list`: a resync only ends what was known before it. */
   knownCalls(): Set<string> {
     return new Set(this.calls.keys())
+  }
+
+  /** The Call-IDs of the answered calls. */
+  answeredCalls(): string[] {
+    return [...this.calls.values()].filter(c => c.connectedAt).map(c => c.id)
+  }
+
+  /**
+   * The answered calls OpenSIPS has no dialog for (`gone`), read at each renewal: one gone twice in a row is over since
+   * the first time (its end was not told: no tombstone, a late CDR still records it). Returns those it ended.
+   */
+  settleCalls(gone: string[]): string[] {
+    const absent = new Map<string, string>()
+    const settled: string[] = []
+    for (const id of gone) {
+      const call = this.calls.get(id)
+      if (!call) continue
+      const since = this.absent.get(id)
+      if (since === undefined) {
+        absent.set(id, this.now())
+        continue
+      }
+      this.end(call, since, 'ended', 'ended', false)
+      settled.push(id)
+    }
+    this.absent = absent
+    this.tellPresences()
+    return settled
   }
 
   /**

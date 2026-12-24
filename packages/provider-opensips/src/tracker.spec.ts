@@ -373,6 +373,37 @@ describe('CallTracker', () => {
     expect(calls()).toEqual(['101:call.ended:outbound:104:ended', '104:call.ended:inbound:101:ended'])
   })
 
+  it('settles an answered call OpenSIPS lacks in two reads in a row, over since the first one', () => {
+    const { tracker, presences, calls, events, clear } = make()
+    for (const id of ['over', 'live', 'blip']) {
+      tracker.handle('E_TWAKEPHONE_CALLING', call(id, `${id}-1`, `${id}-2`))
+      tracker.handle('E_TWAKEPHONE_ANSWERED', call(id, `${id}-1`, `${id}-2`))
+    }
+    tracker.handle('E_TWAKEPHONE_CALLING', call('rings', '101', '102'))
+    tracker.handle('E_TWAKEPHONE_RINGING', call('rings', '101', '102'))
+    clear()
+    expect(tracker.answeredCalls()).toEqual(['over', 'live', 'blip'])
+    expect(tracker.settleCalls(['over', 'blip'])).toEqual([])
+    expect(calls()).toEqual([])
+    expect(tracker.settleCalls(['over'])).toEqual(['over'])
+    expect(calls()).toEqual(['over-1:call.ended:outbound:over-2:ended', 'over-2:call.ended:inbound:over-1:ended'])
+    expect(presences()).toEqual(['over-1:offline', 'over-2:offline'])
+    const ended = events[0]!.event as { timestamp: string; payload: { call: { endedAt: string } } }
+    expect(Date.parse(ended.payload.call.endedAt)).toBeLessThan(Date.parse(ended.timestamp))
+    // Seen again in between: its count starts over.
+    expect(tracker.settleCalls(['blip'])).toEqual([])
+    expect(tracker.activeCalls().map(c => c.id)).toEqual(['live', 'blip', 'rings'])
+    // A call that ended meanwhile, by its CDR, is not ended again.
+    clear()
+    tracker.handle('E_ACC_CDR', cdr('blip', 'blip-1', 'blip-2', 3, 1792002800))
+    clear()
+    expect(tracker.settleCalls(['blip'])).toEqual([])
+    expect(calls()).toEqual([])
+    // Deduced, that end leaves no tombstone: the CDR that comes late still records the call.
+    tracker.handle('E_ACC_CDR', cdr('over', 'over-1', 'over-2', 3, 1792002800))
+    expect(calls()).toEqual(['over-1:call.ended:outbound:over-2:ended', 'over-2:call.ended:inbound:over-1:ended'])
+  })
+
   it('reads every live dialog state: 1 calling, 2 ringing, 3 and 4 answered; 5 (deleted) is over', () => {
     const { tracker, calls, clear } = make()
     tracker.handle('E_TWAKEPHONE_CALLING', call('gone', '101', '102'))

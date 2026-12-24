@@ -213,6 +213,8 @@ export class OpensipsProvider implements TelephonyProvider, MediaProvider {
   private readonly events?: OpensipsEvents
   private subscribed = false
   private closed = false
+  /** The calls settled whose minutes are not released yet. */
+  private readonly toRelease = new Set<string>()
   private startTimer?: ReturnType<typeof setTimeout>
   /** Tells the end of a chosen presence (a "do not disturb" until a date) when it comes. */
   private expiryTimer?: ReturnType<typeof setTimeout>
@@ -250,7 +252,10 @@ export class OpensipsProvider implements TelephonyProvider, MediaProvider {
           if (config.tenantId === undefined || eventOfTenant(params, config.tenantId, config.domain)) this.tracker.handle(method, params)
         },
         onResync: () => this.resync(),
-        onRenewed: () => this.tracker.sweep(),
+        onRenewed: () => {
+          this.tracker.sweep()
+          void this.settleCalls().catch((err: unknown) => log.warn(`calls not settled at this renewal: ${err instanceof Error ? err.message : String(err)}`))
+        },
         // The rows of push_targets live as long as this subscription, once the Gateway heard OpenSIPS since it was
         // made or renewed: OpenSIPS holds a call for someone to wake only while a Gateway hears it (a Gateway gone, or
         // deaf, its rows lapse with its subscription).
@@ -292,6 +297,28 @@ export class OpensipsProvider implements TelephonyProvider, MediaProvider {
     this.tracker.seedRegistrations(tenantId === undefined ? registrations : registrations.filter(r => eventOfTenant({ aor: r.aor }, tenantId, this.config.domain)), contacts)
     const calls = this.tracker.knownCalls()
     this.tracker.seedDialogs(parseDlgList(await this.events.call('dlg_list')), calls)
+  }
+
+  /** Ends the answered calls OpenSIPS no longer has, and releases the minutes set aside for them. */
+  private async settleCalls() {
+    if (!this.events) return
+    const gone: string[] = []
+    // One by one: the dialogs of every tenant may not fit in one MI datagram.
+    for (const callid of this.tracker.answeredCalls()) {
+      const over = await this.events.call('dlg_list_ctx', { callid }).then(
+        answer => parseDlgContext(answer)?.state === 5,
+        (err: unknown) => {
+          if ((err as { code?: unknown }).code !== 404) throw err
+          return true
+        }
+      )
+      if (over) gone.push(callid)
+    }
+    for (const id of this.tracker.settleCalls(gone)) this.toRelease.add(id)
+    if (!this.toRelease.size || !this.config.outbound) return
+    const ids = [...this.toRelease]
+    await this.config.outbound.release(ids)
+    for (const id of ids) this.toRelease.delete(id)
   }
 
   /**
