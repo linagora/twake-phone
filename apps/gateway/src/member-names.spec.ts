@@ -55,6 +55,12 @@ describe('MemberNames', () => {
     expect(await names(WORK)).toEqual({ [WORK]: 'Alice Martin' })
   })
 
+  it('names a member who has no display name by their username', async () => {
+    const { member, names } = setup()
+    await member('created', 'alice', { extension: '201', workPhone: WORK })
+    expect(await names('201', WORK)).toEqual({ '201': 'alice', [WORK]: 'alice' })
+  })
+
   it('names nobody for a number two members have, even when only one has a name', async () => {
     const { member, names, store } = setup()
     await member('created', 'alice', { displayName: 'Alice Martin', workPhone: WORK })
