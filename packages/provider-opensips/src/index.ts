@@ -662,9 +662,10 @@ export class OpensipsProvider implements TelephonyProvider, MediaProvider {
       log.warn(`OpenSIPS: trunks written, ${failed.join(', ')} failed: not applied until it reloads them or restarts`)
       throw Object.assign(new Error(`OpenSIPS did not reload the trunks: ${failed.join(', ')}`), { statusCode: 502, code: 'TRUNK_RELOAD_FAILED' })
     }
-    // route[trunk_in] caches whose number is called: one that just changed hands would be refused until it is read again.
-    await this.events.call('cache_remove_chunk', { glob: 'did_org:*' }).catch((err: unknown) =>
-      log.warn(`OpenSIPS: trunks written, the cached owners of the numbers not removed (${err instanceof Error ? err.message : String(err)}): applied within 60 s`)
+    // route[trunk_in] caches whose number is called: one that just changed hands would be refused until it is read again,
+    // or go to the organisation it left while the database is down (`lastdid_org:`, which never expires).
+    await this.events.call('cache_remove_chunk', { glob: '*did_org:*' }).catch((err: unknown) =>
+      log.warn(`OpenSIPS: trunks written, the cached owners of the numbers not removed (${err instanceof Error ? err.message : String(err)}): applied within 60 s while the database answers`)
     )
   }
 
