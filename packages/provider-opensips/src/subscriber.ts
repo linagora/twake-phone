@@ -5,6 +5,7 @@ import { CALL_GROUPS_SCHEMA, CallGroups, DISPLAY_NAMES_SCHEMA, type CallGroupsOp
 import { CALL_RULES_SCHEMA, CallRules, type CallRulesOptions } from './call-rules.js'
 import { PUSH_TARGETS_SCHEMA, PushTargets, type PushTargetsOptions } from './push-targets.js'
 import { DialOutGrants, type DialOutGrantsOptions } from './dial-out-grants.js'
+import type { TrunkRegistration } from './events.js'
 import { ACC_EXTERNAL_SQL, OutboundTables, type OutboundTablesOptions } from './outbound.js'
 import { TRUNK_SCHEMA, TrunkTables, type TrunkTablesOptions } from './trunks.js'
 import { VOICEMAIL_BOXES_SCHEMA, VoicemailBoxes, type VoicemailBoxesOptions } from './voicemail-boxes.js'
@@ -279,6 +280,8 @@ export class SubscriberProvisioner implements SecretProvisioner {
     this.log = opts.logger ?? console
     // An idle connection closed by Postgres is emitted on the pool: without a listener it ends the process. The pool reconnects on the next query.
     this.owned?.on('error', err => this.log.warn(`postgres closed an idle connection, the pool reconnects on the next query: ${err.message}`))
+    // The same for a connection in use, which the pool does not listen to. Nothing to log: its queries reject.
+    this.owned?.on('connect', client => void client.on('error', () => undefined))
     this.removedBound = opts.accountsRemoved ?? { min: ACCOUNTS_REMOVED_MIN, ratio: ACCOUNTS_REMOVED_RATIO }
   }
 
@@ -428,13 +431,48 @@ export class SubscriberProvisioner implements SecretProvisioner {
    * Takes this provisioner's domain back from the tenant: OpenSIPS no longer serves it (within the 30 s it keeps a
    * domain read; a call under way goes on, its requests follow their route) and its accounts go, written again at each
    * person's next session once the domain is claimed again. Nothing changes when another tenant has the domain.
+   * The registrations of its trunks end too, by `disable`, until TrunkTables.set writes them with the domain back. When
+   * `disable` fails, the domain goes all the same and this rejects: call it again to end the rest.
    */
-  async releaseDomain(tenantId: string) {
-    await this.pool.query(
-      `WITH released AS (DELETE FROM sip_domains WHERE domain = $1 AND tenant_id = $2)
-       DELETE FROM subscriber WHERE domain = $1 AND NOT EXISTS (SELECT 1 FROM sip_domains WHERE domain = $1 AND tenant_id <> $2)`,
-      [this.domain, tenantId]
-    )
+  async releaseDomain(tenantId: string, disable?: (registration: TrunkRegistration) => Promise<void>) {
+    const client = this.pool.connect ? await this.pool.connect() : undefined
+    const q = client ?? this.pool
+    const ended: number[] = []
+    let failure: { err: unknown } | undefined
+    try {
+      await q.query('BEGIN')
+      // As TrunkTables.set: a write of this tenant under way is over, a later one finds the domain gone.
+      await q.query('LOCK TABLE trunks IN SHARE ROW EXCLUSIVE MODE')
+      await q.query(
+        `WITH released AS (DELETE FROM sip_domains WHERE domain = $1 AND tenant_id = $2)
+         DELETE FROM subscriber WHERE domain = $1 AND NOT EXISTS (SELECT 1 FROM sip_domains WHERE domain = $1 AND tenant_id <> $2)`,
+        [this.domain, tenantId]
+      )
+      const { rows } = (await q.query(
+        `SELECT id, aor, binding_uri AS contact, registrar FROM registrant
+         WHERE state = 0 AND aor IN (SELECT reg_aor FROM trunks WHERE tenant_id = $1 AND reg_aor <> '') AND NOT EXISTS (SELECT 1 FROM sip_domains WHERE tenant_id = $1) ORDER BY id`,
+        [tenantId]
+      )) as { rows: (TrunkRegistration & { id: number })[] }
+      for (const { id, ...registration } of rows) {
+        try {
+          await disable?.(registration)
+          ended.push(id)
+        } catch (err) {
+          // Not one timeout per trunk: the others wait for the lock.
+          failure = { err }
+          break
+        }
+      }
+      // After OpenSIPS was asked: a reload that reads it before would drop the registration without ending it.
+      if (ended.length) await q.query('UPDATE registrant SET state = 1 WHERE id = ANY($1)', [ended])
+      await q.query('COMMIT')
+    } catch (err) {
+      await q.query('ROLLBACK').catch(() => undefined)
+      throw err
+    } finally {
+      client?.release()
+    }
+    if (failure) throw failure.err
   }
 
   /** Forgets an extension: its registrations die at their next refresh. */

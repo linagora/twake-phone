@@ -8,6 +8,7 @@
 import { randomBytes } from 'node:crypto'
 import { createSocket } from 'node:dgram'
 import pg from 'pg'
+import { disableRegistration } from '../../../packages/provider-opensips/dist/events.js'
 import { SubscriberProvisioner } from '../../../packages/provider-opensips/dist/subscriber.js'
 import { MemberAccounts } from '../../gateway/dist/member-events.js'
 import { MemoryStore } from '../../gateway/dist/store/memory.js'
@@ -72,8 +73,9 @@ const org = async (name, { user, number, sources, extensions = ['101', '102'] })
   await prov.claimDomain(tenantId)
   const tables = prov.trunkTables({ tenantId, socket: `udp:${SIP_TRUNK}`, ...(TRUNK_ADVERTISE ? { advertise: TRUNK_ADVERTISE } : {}) })
   const phones = {}
+  const secrets = {}
   for (const ext of extensions) {
-    const secret = randomBytes(8).toString('hex')
+    const secret = (secrets[ext] = randomBytes(8).toString('hex'))
     await prov.setSipSecret(ext, secret, `${tenantId}-${ext}`)
     phones[ext] = await sipPhone({ proxy: SIP_UDP, domain, user: ext, password: secret })
   }
@@ -84,7 +86,7 @@ const org = async (name, { user, number, sources, extensions = ['101', '102'] })
   // The same ids in both organisations: they are only unique within one.
   const trunk = { id: 'main', auth: 'register', domain: 'operator.example', proxies: [operator.address], ...(sources ? { sources } : {}), username: user, password: PASSWORD, codecs: ['PCMA'], numberFormat: 'e164', defaultNumber: `${number}0` }
   const did = { id: 'desk', trunkId: 'main', first: `${number}1`, last: `${number}1`, target: '101' }
-  return { tenantId, prov, tables, phones, grants, operator, trunk, did }
+  return { tenantId, prov, tables, phones, secrets, grants, operator, trunk, did }
 }
 
 const acme = await org('acme', { user: 'acme-line', number: '+3319900040' })
@@ -374,6 +376,34 @@ try {
       await locker.query('ROLLBACK').catch(() => undefined)
       await locker.end()
     }
+  })
+
+  await step('a suspended organisation: its trunk is un-REGISTERed and a call to its number gets 480, the other one is served; it registers and rings again once back', async () => {
+    const { registrations } = acme.operator.state
+    // Instead of waiting the 60 s an owner and the 30 s a domain stay cached.
+    const forget = async () => {
+      for (const glob of ['*dom:*', '*did_org:*']) await mi('cache_remove_chunk', { glob })
+    }
+    await acme.prov.releaseDomain(acme.tenantId, r => disableRegistration(`udp:${miHost}:${miPort}`, r))
+    await acme.operator.until('the un-REGISTER', () => registrations.at(-1)?.expires === 0)
+    await forget()
+    await isRefused(acme.operator, acme.did.first, 480)
+    await isRefused(betaOnly, acme.did.first, 404)
+    await comesIn(acme.operator, beta.did.first, beta, acme)
+    // The reloads of another organisation's changes.
+    await reload()
+    const seen = registrations.length
+    await sleep(12_000)
+    expect('no REGISTER while suspended', registrations.length === seen, `${registrations.length - seen}`)
+
+    await acme.prov.claimDomain(acme.tenantId)
+    for (const [ext, secret] of Object.entries(acme.secrets)) await acme.prov.setSipSecret(ext, secret, `${acme.tenantId}-${ext}`)
+    await acme.tables.set([acme.trunk], [acme.did])
+    await reload()
+    await forget()
+    await acme.operator.until('the REGISTER', () => registrations.at(-1)?.expires > 0, 30_000)
+    expect('registration of 101', (await acme.phones['101'].register()) === 200)
+    await comesIn(acme.operator, acme.did.first, acme, beta)
   })
 
   await step("an organisation that removes its trunk leaves the other's in service", async () => {

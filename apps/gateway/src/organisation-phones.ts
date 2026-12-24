@@ -87,7 +87,14 @@ export class OrganisationPhones {
     }
     await this.follow()
     // Each time, not only when it changed: a crash after the record was suspended left the domain served.
-    if (!has) await registry.release(tenantId)
+    if (!has) {
+      try {
+        await registry.release(tenantId)
+      } catch (err) {
+        log?.error({ err, tenantId }, 'organisation event: the organisation is suspended but not released at the SIP server, the event is given again and the events after it wait')
+        throw err
+      }
+    }
     return changed ? 'applied' : 'unchanged'
   }
 

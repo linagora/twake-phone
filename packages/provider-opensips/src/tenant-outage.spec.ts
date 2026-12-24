@@ -671,11 +671,11 @@ describe('the organisation of a call from an operator is the one that owns the n
   const trunkIn = routeBody('route[trunk_in]')
   const step = trunkIn.slice(trunkIn.indexOf('$var(tt_found) = 0;'), trunkIn.indexOf('record_route();'))
   const operator = () => {
-    const state = { up: true, asked: 0, owners: { ...owners } }
+    const state = { up: true, asked: 0, owners: { ...owners }, domains: twoOrgs().domains }
     const world = newWorld(query => {
       if (!state.up) return -1
       if (/auth_username = /.test(query)) return [[query.includes("'0033200000101'") ? '1' : '0']]
-      if (!/FROM dids d JOIN sip_domains/.test(query)) return database(twoOrgs())(query)
+      if (!/FROM dids d (LEFT )?JOIN sip_domains/.test(query)) return database({ ...twoOrgs(), domains: state.domains })(query)
       state.asked++
       return Object.entries(state.owners).filter(([number]) => query.includes(`'${number}'`)).map(([, row]) => row)
     })
@@ -779,6 +779,30 @@ describe('the organisation of a call from an operator is the one that owns the n
     expect(answers(-2)).toEqual([404])
     expect(answers(1, '1 01')).toEqual([404])
     expect(answers(-1)).toEqual([503])
+  })
+
+  it('answers 480 for a number of a suspended organisation, to the operators its trunks declare only, and rings once it is back', () => {
+    const { world, state } = operator()
+    state.owners['+33100000101'] = ['spec-A', '-']
+    expect(incoming(['spec-A'], '+33100000101', '+33200000101', world)).toMatchObject({ replies: [480], tenant: null })
+    expect(incoming(['spec-B'], '+33100000101', '', world)).toMatchObject({ replies: [404], tenant: null })
+    state.owners['+33100000101'] = owners['+33100000101']!
+    world.now = 11
+    expect(incoming(['spec-A'], '+33100000101', '', world).tenant).toBe('spec-A')
+  })
+
+  it('answers 480 as soon as the domain of the organisation is gone, its number read before or not, and 503 while the database does not answer', () => {
+    const { world, state } = operator()
+    incoming(['spec-A'], '+33100000101', '', world)
+    delete state.domains['a.example.test']
+    state.owners['+33100000101'] = ['spec-A', '-']
+    world.now = 31
+    expect(incoming(['spec-A'], '+33100000101', '', world)).toMatchObject({ replies: [480], tenant: null })
+    world.now = 61
+    expect(incoming(['spec-A'], '+33100000101', '', world)).toMatchObject({ replies: [480], tenant: null })
+    state.up = false
+    world.now = 3600
+    expect(incoming(['spec-A'], '+33100000101', '', world)).toMatchObject({ replies: [503], tenant: null })
   })
 
   it('forgets who had a number once the database says nobody has it', () => {

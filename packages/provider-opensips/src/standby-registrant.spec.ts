@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { OpensipsProvider, type TrunkTables } from './index.js'
+import { OpensipsProvider, disableRegistration, type TrunkTables } from './index.js'
 import { fakeOpensips } from '../test/fake-opensips.js'
 
 const quiet = { info: () => undefined, warn: () => undefined }
@@ -48,5 +48,32 @@ describe('an OpenSIPS standby without uac_registrant (ADR 0037)', () => {
   it('still fails the trunk status on any other reg_list error', async () => {
     const { p } = await standby({ code: 500, message: 'Internal error' })
     await expect(p.getTrunkStatus()).rejects.toThrow()
+  })
+})
+
+describe('ending a registration (reg_disable)', () => {
+  const registration = { aor: 'sip:line@operator.example', contact: 'sip:line@192.0.2.1:5070', registrar: 'sip:operator.example' }
+  const answering = async (regError?: { code: number; message: string }) => {
+    const sips = await fakeOpensips()
+    cleanups.push(sips.close)
+    sips.state.regError = regError
+    return sips
+  }
+
+  it('asks OpenSIPS by the address of record, the contact and the registrar', async () => {
+    const sips = await answering()
+    await expect(disableRegistration(sips.url, registration)).resolves.toBeUndefined()
+    expect(sips.requests).toMatchObject([{ method: 'reg_disable', params: registration }])
+  })
+
+  it('takes a standby, and a registration OpenSIPS does not have, as ended', async () => {
+    for (const error of [NOT_FOUND, { code: 404, message: 'No such registrant' }]) await expect(disableRegistration((await answering(error)).url, registration)).resolves.toBeUndefined()
+  })
+
+  it('fails on any other error, and without an answer', async () => {
+    await expect(disableRegistration((await answering({ code: 500, message: 'Internal error' })).url, registration)).rejects.toThrow('Internal error')
+    const silent = await answering()
+    silent.state.down = true
+    await expect(disableRegistration(silent.url, registration, 100)).rejects.toThrow(/reg_disable: no reply/)
   })
 })

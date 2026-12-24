@@ -389,8 +389,15 @@ export class TrunkTables {
       trunks: await rows('SELECT id, setid, position, domain, number_format, assert_identity, auth_username, auth_password, auth_realm, codec_flags, default_number, reg_aor, allowed, countries, fallback FROM trunks WHERE tenant_id = $1 ORDER BY position'),
       dids: await rows('SELECT id, trunk_id, first_number, last_number, target, suffix_digits, fallback FROM dids WHERE tenant_id = $1 ORDER BY first_number, id'),
       dispatcher: await rows(`SELECT setid, destination, socket, state, probe_mode, weight, priority, attrs, description FROM dispatcher WHERE ${OF_TENANT} ORDER BY setid, priority DESC, id`),
-      registrant: await rows("SELECT registrar, proxy, aor, username, password, binding_uri, expiry, forced_socket FROM registrant WHERE aor IN (SELECT reg_aor FROM trunks WHERE tenant_id = $1 AND reg_aor <> '') ORDER BY id")
+      registrant: await rows("SELECT registrar, proxy, aor, username, password, binding_uri, expiry, forced_socket, state FROM registrant WHERE aor IN (SELECT reg_aor FROM trunks WHERE tenant_id = $1 AND reg_aor <> '') ORDER BY id")
     }
+  }
+
+  /** The tenant has no SIP domain any more (SubscriberProvisioner.releaseDomain): its trunks do not register. */
+  private async suspended(q: Queryable): Promise<boolean> {
+    if (!this.opts.domain) return false
+    const r = (await q.query('SELECT 1 FROM sip_domains WHERE tenant_id = $1 LIMIT 1', [this.tenantId])) as { rows?: unknown[] } | undefined
+    return !r?.rows?.length
   }
 
   /** The sites the database holds for the tenant now, in the order of projectSites. */
@@ -471,6 +478,10 @@ export class TrunkTables {
       // As current() reads them: by set (the servers of each trunk, then the sources), the highest priority first.
       wanted.dispatcher.sort((a, b) => Number(a[0]) - Number(b[0]) || Number(b[6]) - Number(a[6]))
       const now = await this.current(q)
+      const suspended = await this.suspended(q)
+      // One that OpenSIPS has not ended yet keeps its 0: releaseDomain, called again, finds it by that.
+      const toEnd = new Set(now.registrant.filter(r => Number(r[8]) === 0).map(r => r[2]))
+      wanted.registrant = wanted.registrant.map(r => [...r, suspended && !toEnd.has(r[2]) ? 1 : 0])
       const changed = {
         dispatcher: !sameRows(now.dispatcher, wanted.dispatcher),
         registrant: !sameRows(now.registrant, wanted.registrant),
@@ -501,7 +512,7 @@ export class TrunkTables {
       for (const r of wantedSites.sites) await q.query('INSERT INTO emergency_sites (tenant_id, id, trunk_id, number) VALUES ($1, $2, $3, $4)', [this.tenantId, ...r])
       for (const r of wantedSites.users) await q.query('INSERT INTO emergency_site_users (tenant_id, user_id, site_id) VALUES ($1, $2, $3)', [this.tenantId, ...r])
       for (const r of wanted.dispatcher) await q.query('INSERT INTO dispatcher (setid, destination, socket, state, probe_mode, weight, priority, attrs, description) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)', r)
-      for (const r of wanted.registrant) await q.query('INSERT INTO registrant (registrar, proxy, aor, username, password, binding_URI, expiry, forced_socket) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)', r)
+      for (const r of wanted.registrant) await q.query('INSERT INTO registrant (registrar, proxy, aor, username, password, binding_URI, expiry, forced_socket, state) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)', r)
       await q.query('COMMIT')
       return changed
     } catch (err) {
