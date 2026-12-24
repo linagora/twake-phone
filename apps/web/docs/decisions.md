@@ -73,3 +73,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori, who has to decide what the app does without the variable.
 - Why: all the apps of a workplace share one domain, and a CSP source cannot name one app of every workplace. The page checks what the policy cannot say.
 - Scope: `apps/web`. Another app of the platform can still frame the phone: it learns that a sign-in is needed, and can open the keypad on a number with a `?dial=` link, which calls nobody.
+
+## 2026-12-24, [Architecture] Without a named Workplace app, no page around the phone sees its calls
+
+- Decision: without `WORKPLACE_APP_ORIGINS`, no page that frames the phone is told the calls under way, gives orders on them or numbers to dial, nor gets the person back after a sign-in. The server says so when it starts. Replaces the last sentence of the decision of "The deployment names the Workplace app that frames the phone" (same date).
+- Decided by: Quentin Valmori, 2026-12-24
+- Why: a deployment that forgets the variable must not open the calls to every app of the domain.
+- Scope: `apps/web`. A deployment shown in the Workplace has to set the variable when it upgrades.

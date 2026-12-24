@@ -76,8 +76,8 @@ export const parseList = value => (value ?? '').split(/[\s,]+/).filter(Boolean)
  * What the server needs, from the environment: the runtime config.json it serves (GATEWAY_URL, OIDC_AUTHORITY,
  * OIDC_CLIENT_ID, optional OIDC_SCOPE, CONTACTS_URL, PLATFORM_ORIGINS, WORKPLACE_APP_ORIGINS), and the policy (CONTACTS_URL,
  * FRAME_ANCESTORS, CONNECT_SRC, PLATFORM_ORIGINS, HSTS_MAX_AGE, HSTS_INCLUDE_SUBDOMAINS=1). A missing or malformed value is a deployment
- * error, named. `ignored`: the variables of an older version still set, which no longer do anything. `anyFrameCommands`:
- * pages may frame the app, and none is named as the Workplace app, so each of them sees the calls and gives orders on them.
+ * error, named. `ignored`: the variables of an older version still set, which no longer do anything. `noWorkplaceApp`:
+ * pages may frame the app, and none is named as the Workplace app, so none sees the calls nor gives orders on them.
  */
 export const settingsFromEnv = env => {
   const need = name => {
@@ -119,7 +119,7 @@ export const settingsFromEnv = env => {
     config,
     policy,
     ignored: ['OIDC_PROMPT', 'OIDC_RESOURCE'].filter(name => env[name]),
-    anyFrameCommands: frameAncestors.length > 0 && !workplaceApps.length,
+    noWorkplaceApp: frameAncestors.length > 0 && !workplaceApps.length,
     port: Number(env.PORT ?? 8080),
     host: env.HOST ?? '0.0.0.0'
   }

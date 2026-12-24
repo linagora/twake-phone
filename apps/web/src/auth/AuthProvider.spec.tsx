@@ -17,6 +17,7 @@ vi.mock('../embedded.js', () => ({ isFramed: framed }))
 vi.mock('./workplace.js', async importOriginal => ({ ...(await importOriginal<typeof import('./workplace.js')>()), leaveFor }))
 
 const ORIGINS = ['https://*.example.org']
+const APPS = ['https://*-phone.example.org']
 
 describe('AuthProvider', () => {
   let root: Root
@@ -29,7 +30,7 @@ describe('AuthProvider', () => {
   const mount = () =>
     act(async () => {
       root.render(
-        <AuthProvider platformOrigins={ORIGINS}>
+        <AuthProvider platformOrigins={ORIGINS} workplaceApps={APPS}>
           <Probe />
         </AuthProvider>
       )
@@ -88,10 +89,10 @@ describe('AuthProvider', () => {
   })
 
   it('opened by the Workplace to sign in, goes back to it', async () => {
-    window.history.replaceState(null, '', `/?workplace=${encodeURIComponent('https://alice.example.org/#/bridge/')}`)
+    window.history.replaceState(null, '', `/?workplace=${encodeURIComponent('https://alice-phone.example.org/#/bridge/')}`)
     vi.mocked(resumeSession).mockResolvedValue({ tokenSet: { access_token: 'first' }, userinfo: { sub: 'alice' } } as unknown as SignInResult)
     await mount()
-    expect(leaveFor).toHaveBeenCalledExactlyOnceWith('https://alice.example.org/#/bridge/')
+    expect(leaveFor).toHaveBeenCalledExactlyOnceWith('https://alice-phone.example.org/#/bridge/')
     expect(auth.state.status).toBe('loading')
   })
 })

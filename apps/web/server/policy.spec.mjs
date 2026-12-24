@@ -117,11 +117,11 @@ describe('settingsFromEnv', () => {
     for (const bad of ['https://*', 'https://*.com', 'https://*.*', 'https://a-phone.*.org', 'https://*-phone.org:8443']) expect(() => settingsFromEnv({ ...base, WORKPLACE_APP_ORIGINS: bad }), bad).toThrow(/in its domain/)
     for (const good of ['https://phone.example.org', 'https://phone.*.example.org', 'https://*-phone.example.org:8443']) expect(settingsFromEnv({ ...base, WORKPLACE_APP_ORIGINS: good }).config.workplaceApps, good).toEqual([good])
   })
-  it('says when any page that frames the app can give it orders', () => {
+  it('says when pages may frame the app and none is the Workplace app', () => {
     const FRAME_ANCESTORS = 'https://*.example.org'
-    expect(settingsFromEnv(base).anyFrameCommands).toBe(false)
-    expect(settingsFromEnv({ ...base, FRAME_ANCESTORS }).anyFrameCommands).toBe(true)
-    expect(settingsFromEnv({ ...base, FRAME_ANCESTORS, WORKPLACE_APP_ORIGINS: 'https://*-phone.example.org' }).anyFrameCommands).toBe(false)
+    expect(settingsFromEnv(base).noWorkplaceApp).toBe(false)
+    expect(settingsFromEnv({ ...base, FRAME_ANCESTORS }).noWorkplaceApp).toBe(true)
+    expect(settingsFromEnv({ ...base, FRAME_ANCESTORS, WORKPLACE_APP_ORIGINS: 'https://*-phone.example.org' }).noWorkplaceApp).toBe(false)
   })
   it('names the missing value, and refuses a bad HSTS age', () => {
     expect(() => settingsFromEnv({})).toThrow(/GATEWAY_URL is required/)

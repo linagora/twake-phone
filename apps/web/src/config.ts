@@ -17,9 +17,10 @@ export interface AppConfig {
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null
 
+/** `https` origins, or a local one: `http://localhost`, a secure context too, where the tests of the Workplace app run. */
 const httpsOrigins = (name: string, value: unknown): string[] | undefined => {
   if (value === undefined) return undefined
-  if (!Array.isArray(value) || !value.every((o): o is string => typeof o === 'string' && o.startsWith('https://'))) throw new Error(`config.json: ${name} must be a list of https origins`)
+  if (!Array.isArray(value) || !value.every((o): o is string => typeof o === 'string' && /^(https:\/\/|http:\/\/localhost(:\d+)?$)/.test(o))) throw new Error(`config.json: ${name} must be a list of https origins`)
   return value
 }
 

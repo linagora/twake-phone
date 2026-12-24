@@ -136,7 +136,7 @@ const web = await serveApp({
   dir: join(here, '../../web/dist'),
   host: 'localhost',
   port: WEB_PORT,
-  config: { gatewayUrl, oidc: { authority: oidc.issuer, clientId: 'twakephone-web' } },
+  config: { gatewayUrl, oidc: { authority: oidc.issuer, clientId: 'twakephone-web' }, workplaceApps: [stackOrigin] },
   policy: { frameAncestors: [stackOrigin] }
 })
 

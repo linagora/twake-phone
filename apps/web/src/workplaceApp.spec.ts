@@ -17,7 +17,7 @@ describe('isWorkplaceApp', () => {
     for (const app of ['https://(alice|bob)-phone.example.org', 'https://alic.?-phone.example.org', 'https://[a-z]+-phone.example.org']) expect(isWorkplaceApp('https://alice-phone.example.org', [app]), app).toBe(false)
   })
 
-  it('is any page when the deployment names none', () => {
-    expect(isWorkplaceApp('https://alice-notes.example.org', undefined)).toBe(true)
+  it('is no page when the deployment names none', () => {
+    for (const none of [undefined, []]) expect(isWorkplaceApp('https://alice-phone.example.org', none)).toBe(false)
   })
 })
