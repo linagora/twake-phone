@@ -382,3 +382,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: both stores have the same contract, and a new method gets its isolation call when it is added.
 - Scope: `apps/gateway` (`isolation.spec.ts`, `test/tenant-isolation.ts`), and `MemoryStore`: a list of presences removes the expired ones of its organisation only, as `PgStore` does.
+
+## 2026-12-24, [Tech] One answer for a trunk address that is refused
+
+- Decision: `TRUNK_ADDRESS` has one message, `<field>: no public address found for <host>`, whether the address is not public or the name has none. Every name of the trunk is looked up before the answer. The trunks checked again still tell the two apart inside the Gateway: a server that has no address any more does not leave its trunk out.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: the person who saves the trunk corrects the same thing in both cases, the host they wrote.
+- Scope: `apps/gateway` (`trunk-addresses.ts`), the save of a trunk and `GET /admin/trunks/status`.

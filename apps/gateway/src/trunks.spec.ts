@@ -681,7 +681,7 @@ describe('trunk routes', () => {
       zone['main.example'] = ['10.0.0.5']
       await vi.waitFor(() => expect(last()).toEqual(withoutMain), soon)
       expect(await site()).toBeUndefined()
-      expect(await refused()).toEqual([{ id: 'main', code: 'TRUNK_ADDRESS', message: 'domain: main.example is not a public address, the only ones a trunk may have on this platform' }])
+      expect(await refused()).toEqual([{ id: 'main', code: 'TRUNK_ADDRESS', message: 'domain: no public address found for main.example' }])
 
       // A change of the other one goes through, and brings back nothing.
       expect((await put('trunks/backup', { ...trunks.backup, name: 'Renamed' })).statusCode).toBe(200)

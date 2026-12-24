@@ -62,6 +62,17 @@ describe('checkPublicAddresses', () => {
     await expect(check({ domain: 'operator.example', registrar: 'localhost', proxies: [PUBLIC] })).resolves.toBeUndefined()
   })
 
+  it('answers the same for a name without an address as for one whose address is not public', async () => {
+    const answer = (zone?: Parameters<typeof dns>[0]) =>
+      check({ domain: 'operator.example' }, zone).then(
+        () => undefined,
+        (err: Error & { statusCode?: number; code?: string }) => ({ statusCode: err.statusCode, code: err.code, message: err.message })
+      )
+    const unknown = await answer()
+    expect(unknown).toEqual({ statusCode: 400, code: 'TRUNK_ADDRESS', message: 'domain: no public address found for operator.example' })
+    expect(await answer({ a: { 'operator.example': ['10.0.0.5'] } })).toEqual(unknown)
+  })
+
   it('does not look at the registrar of a trunk that does not register', async () => {
     await expect(check({ auth: 'ip', registrar: '10.0.0.5' })).resolves.toBeUndefined()
   })
@@ -103,7 +114,7 @@ describe('TrunkAddressWatch', () => {
     expect(await check()).toBe(false)
     expect(out()).toEqual([])
     expect(await check()).toBe(true)
-    expect(watch.refusals('A', [trunk('main')]).get('main')).toEqual({ id: 'main', code: 'TRUNK_ADDRESS', message: expect.stringMatching(/^domain: main\.example is not a public address/) as string })
+    expect(watch.refusals('A', [trunk('main')]).get('main')).toEqual({ id: 'main', code: 'TRUNK_ADDRESS', message: 'domain: no public address found for main.example' })
     expect(out()).toEqual(['main'])
     expect(watch.refusals('B', [trunk('main')]).size).toBe(0)
     expect(await check()).toBe(false)
