@@ -86,6 +86,20 @@ describe('the search of the dialer', () => {
     expect(searchPeople).not.toHaveBeenCalled()
   })
 
+  it('tells a member without an extension to ask for one', async () => {
+    phone.state = 'off'
+    const alert = () => host.querySelector('.MuiAlert-message')?.textContent
+    vi.spyOn(gateway.client, 'getCapabilities').mockRejectedValue(new Error('Gateway 404 no provider'))
+    await render()
+    expect(alert()).toBe('dialer.unavailable')
+    vi.spyOn(gateway, 'me', 'get').mockReturnValue({ ...gateway.me, extension: '' })
+    act(() => root.unmount())
+    root = createRoot(host)
+    await render()
+    expect(alert()).toBe('dialer.noExtension')
+    vi.restoreAllMocks()
+  })
+
   it('shows the people found in place of the keys', async () => {
     await render()
     expect(host.querySelector('label')?.textContent).toBe('dialer.nameOrNumber')

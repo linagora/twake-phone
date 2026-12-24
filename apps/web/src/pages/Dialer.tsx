@@ -20,7 +20,7 @@ const KEYS: [string, string][] = [['1', ''], ['2', 'ABC'], ['3', 'DEF'], ['4', '
 
 export const Dialer = () => {
   const { t } = useT()
-  const { client } = useGateway()
+  const { client, me } = useGateway()
   const phone = usePhone()
   // Another page of the app sends a number to call as ?number=: taken, then the address bar is cleaned.
   const [params, setParams] = useSearchParams()
@@ -178,7 +178,7 @@ export const Dialer = () => {
       <Typography variant="h5" component="h2" id="dialer-title" gutterBottom>
         {t('dialer.title')}
       </Typography>
-      {gatewayCalls === false && phone.state === 'off' ? <Alert severity="info" role="status" className="u-mb-1">{t('dialer.unavailable')}</Alert> : null}
+      {gatewayCalls === false && phone.state === 'off' ? <Alert severity="info" role="status" className="u-mb-1">{t(me && !me.extension ? 'dialer.noExtension' : 'dialer.unavailable')}</Alert> : null}
       {dialed === null ? <Alert severity="error" role="alert" className="u-mb-1">{t('dialer.invalidDial')}</Alert> : null}
       {phone.state === 'failed' || phone.state === 'unregistered' ? <Alert severity="info" role="status" className="u-mb-1">{t('dialer.notRegistered')}</Alert> : null}
       <form

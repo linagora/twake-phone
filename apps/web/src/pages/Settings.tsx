@@ -168,9 +168,16 @@ export const Settings = ({ config }: { config: AppConfig }) => {
             <Typography component="p" noWrap>
               <strong>{name}</strong>
             </Typography>
-            <Typography variant="body2" color="textSecondary" component="p" noWrap>
-              {[user?.email, me ? (me.extension ? t('auth.extension', { extension: me.extension }) : t('auth.noExtension')) : null].filter(Boolean).join(' · ')}
-            </Typography>
+            {user?.email ? (
+              <Typography variant="body2" color="textSecondary" component="p" noWrap>
+                {user.email}
+              </Typography>
+            ) : null}
+            {me ? (
+              <Typography variant="body2" color="textSecondary" component="p" noWrap>
+                {me.extension ? t('auth.extension', { extension: me.extension }) : t('auth.noExtension')}
+              </Typography>
+            ) : null}
           </div>
         </Stack>
         {meError ? (

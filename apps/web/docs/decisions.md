@@ -174,3 +174,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: hanging up the consultation stays in sight in the call window. The top bar takes its colour from the name, so a person has one colour on the page.
 - Scope: `apps/web` (`components/CallPanel.tsx`, `components/PersonAvatar.tsx`, `useColleague.ts`).
+
+## 2026-12-24, [UI] A member without an extension is told to ask for one
+
+- Decision: the dialer tells a member without an extension to ask an administrator for one. "Calling is not available on this platform yet" stays for a platform without telephony. The page takes the focus after a change of page, without a ring around it.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: the member can act on the first message, not on the second. Nobody reaches the page itself with the keyboard, so a ring there shows nothing useful.
+- Scope: `apps/web` (`pages/Dialer.tsx`, `ds/AppFrame/AppFrame.tsx`).
