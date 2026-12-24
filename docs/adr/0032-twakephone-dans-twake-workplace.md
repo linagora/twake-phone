@@ -9,7 +9,7 @@ Le POC était une app Cozy ; 0006 l'a remplacée par une app web autonome (OIDC)
 ## Décision
 
 - `apps/workplace` : une app Cozy (slug `phone`, drapeau `phone.embedded-app-url`), barre Twake, `apps/web` dans une iframe `allow="microphone; autoplay; clipboard-write"`. Aucune dépendance Cozy dans `apps/web`. `FRAME_ANCESTORS` nomme les instances.
-- Encadrée, l'app reprend sans clic la session que la personne a chez le fournisseur d'identité (`@linagora/twake-oidc`). Sans session, la connexion s'ouvre dans une fenêtre, au clic seulement : le fournisseur d'identité refuse de montrer sa page dans un cadre. Le jeton se renouvelle de la même façon, sans `offline_access`.
+- Encadrée, l'app reprend sans clic la session que la personne a chez le fournisseur d'identité (`@linagora/twake-oidc`). Sans session, le cadre le dit à la coquille (`twake-embed:login-required`) et toute la page passe par TwakePhone pour se connecter, puis revient à l'adresse donnée dans `?workplace=`, si `PLATFORM_ORIGINS` la liste. Une fois par cinq minutes et par onglet ; sinon la connexion s'ouvre dans une fenêtre, au clic : le fournisseur d'identité refuse de montrer sa page dans un cadre. Le jeton se renouvelle de la même façon, sans `offline_access`.
 - L'intent `CALL` (`io.twake.phone.number`) : le service `/intents` valide (`toDialTarget`) et confie le numéro par `BroadcastChannel` à une fenêtre visible qui prend un Web Lock (`dial-claim`, `twakephone.dial`, accusé `twakephone.dial-ack` 1 s). Sans fenêtre en 400 ms : `phone-link` ouvre `#/bridge/?dial=<numéro>`. Rien n'est composé.
 - La coquille n'a aucun droit sur les contacts de la personne (`io.cozy.contacts`). Le serveur SIP et l'annuaire nomment les numéros ; un numéro qu'ils ne connaissent pas s'affiche tel quel.
 
@@ -46,4 +46,4 @@ Source : `apps/workplace/src/dialRelay.js`, `apps/web/src/embedded.ts:27`.
 
 ## Code
 
-`apps/workplace/` (`manifest.webapp`, `src/dialRelay.js`, `test/workplace.e2e.mjs`), `apps/web/src/embedded.ts`, `apps/web/src/auth/AuthProvider.tsx`, `packages/phone-link/src/index.tsx`.
+`apps/workplace/` (`manifest.webapp`, `src/dialRelay.js`, `src/frameSignIn.js`, `test/workplace.e2e.mjs`), `apps/web/src/embedded.ts`, `apps/web/src/auth/AuthProvider.tsx`, `apps/web/src/auth/workplace.ts`, `packages/phone-link/src/index.tsx`.

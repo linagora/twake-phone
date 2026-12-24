@@ -93,7 +93,7 @@ export default defineConfig(
     languageOptions: { globals: { ...globals.node } }
   },
   {
-    files: ['apps/workplace/test/**'],
+    files: ['apps/workplace/test/**', 'apps/workplace/src/**/*.spec.mjs'],
     languageOptions: { globals: { ...globals.browser } }
   }
 )

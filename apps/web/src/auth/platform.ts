@@ -8,7 +8,7 @@ const HOST = /^[a-z0-9.-]+(:\d+)?$/i
 const WAITING_TIMEOUT_MS = 5_000
 
 /** As the browser reads the same list in the CSP: `https://*.example.org` is any host under example.org, not example.org. */
-const isListed = (host: string, origins: string[]) =>
+export const isListed = (host: string, origins: string[]) =>
   origins.some(origin => {
     const listed = origin.toLowerCase().replace('https://', '')
     return listed.startsWith('*.') ? host.toLowerCase().endsWith(listed.slice(1)) : host.toLowerCase() === listed

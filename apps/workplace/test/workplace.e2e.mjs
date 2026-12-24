@@ -157,7 +157,15 @@ const signedOutWindow = async () => {
 }
 let failed = false
 try {
-  await step('Twake Workplace shows TwakePhone in the frame of its Phone app, under the Twake bar', async () => {
+  await step('the frame needs the identity provider: the whole page goes there, without a click', async () => {
+    const leaving = workplace.waitForRequest(req => req.isNavigationRequest() && req.url().startsWith(`${webOrigin}/?workplace=`))
+    await workplace.goto(`${stackOrigin}/`)
+    const back = new URL((await leaving).url()).searchParams.get('workplace')
+    expectEqual(new URL(back).origin, stackOrigin, 'the page to come back to')
+    await workplace.waitForURL(`${oidc.issuer}/**`)
+    await workplace.locator('input[name=login]').waitFor()
+  })
+  await step('Twake Workplace shows TwakePhone in the frame of its Phone app, under the Twake bar; back without a session, the page stays', async () => {
     await workplace.goto(`${stackOrigin}/`)
     await workplace.waitForFunction(origin => document.getElementById('embeddedApp')?.src.startsWith(origin), webOrigin)
     expectEqual(await workplace.locator('#embeddedApp').getAttribute('allow'), 'microphone; autoplay; clipboard-write', 'what the frame may use')
