@@ -133,14 +133,14 @@ describe('what is measured', () => {
 
   it('counts HTTP requests and times them by route template and status', async () => {
     const { app, metrics } = await setup()
-    await app.inject('/health')
-    await app.inject('/health')
+    await app.inject('/health/live')
+    await app.inject('/health/live')
     await app.inject({ url: '/api/v1/me', headers: as('alice') })
     await app.inject('/api/v1/me') // 401
     const text = await metrics.render()
-    expect(total(text, 'twakephone_http_requests_total', { route: '/health', status: '200' })).toBe(2)
+    expect(total(text, 'twakephone_http_requests_total', { route: '/health/live', status: '200' })).toBe(2)
     expect(total(text, 'twakephone_http_requests_total', { route: '/api/v1/me', status: '401' })).toBe(1)
-    expect(total(text, 'twakephone_http_request_duration_seconds_count', { route: '/health' })).toBe(2)
+    expect(total(text, 'twakephone_http_request_duration_seconds_count', { route: '/health/live' })).toBe(2)
     expect(text).toMatch(/^twakephone_http_request_duration_seconds_bucket\{[^}]*le="/m)
   })
 
@@ -151,7 +151,7 @@ describe('what is measured', () => {
     const routes = samples(await metrics.render(), 'twakephone_http_requests_total').map(s => s.labels.route!)
     expect(routes.some(r => /^\/api\/v1\/calls\/:\w+\/hold$/.test(r))).toBe(true)
     expect(routes.filter(r => /call-aaa|call-bbb|nope|wp-admin/.test(r))).toEqual([])
-    expect(new Set(routes.filter(r => !r.startsWith('/api') && r !== '/health')).size).toBeLessThanOrEqual(1)
+    expect(new Set(routes.filter(r => !r.startsWith('/api'))).size).toBeLessThanOrEqual(1)
   })
 
   it('follows the open WebSocket connections up and down', async () => {

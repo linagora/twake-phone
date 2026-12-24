@@ -1,7 +1,8 @@
 import { createHmac, hkdfSync, randomBytes } from 'node:crypto'
+import { STATUS_CODES } from 'node:http'
 import { menusLeadingTo, parseCallFlow, publicFlow } from './call-flows.js'
 import { Readable } from 'node:stream'
-import Fastify, { type FastifyBaseLogger, type FastifyReply, type FastifyRequest } from 'fastify'
+import type { FastifyError, FastifyReply, FastifyRequest } from 'fastify'
 import type { Logger } from 'pino'
 import cors from '@fastify/cors'
 import websocket from '@fastify/websocket'
@@ -9,6 +10,7 @@ import swagger from '@fastify/swagger'
 import swaggerUi from '@fastify/swagger-ui'
 import type { Oidc } from '@linagora/twake-node-oidc'
 import { registerOidc } from '@linagora/twake-node-oidc/fastify'
+import { createServer } from '@linagora/twake-node-server'
 import { createLogger, genReqId } from '@linagora/twake-node-telemetry'
 import { LiveKitError, PIN_DIGITS, maskNumber, splitParticipantId, verifyWebhook, type LiveKitConferenceBridge, type MeetApi, type MeetRoom, type ParticipantCall } from '@twake/conference-livekit'
 import { OUTBOUND_ALLOWED, REPLACES, classify, countryAllowed } from '@twake/provider-opensips'
@@ -575,20 +577,9 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
     if (event.type === 'call.ended' || event.type === 'call.failed') setTimeout(() => callOwners.delete(call.id), 5 * 60_000).unref()
   }
 
-  const loggerInstance: FastifyBaseLogger = logger.child(
-    {},
-    {
-      serializers: {
-        // Tickets and dev tokens travel in the query string of the WebSocket: never log them.
-        req: (req: FastifyRequest) => ({ method: req.method, url: req.url.split('?')[0] })
-      }
-    }
-  )
-  const app = Fastify({
-    maxParamLength: 256,
-    genReqId,
-    loggerInstance
-  })
+  // DEGRADED (events lost, calls still going through) does not take the Gateway out of service.
+  const isReady = () => registry.all().every(p => ['CONNECTED', 'DEGRADED'].includes(p.getStatus()))
+  const app = createServer({ fastify: { maxParamLength: 256, genReqId }, logger, isReady: async () => isReady() })
   // The operator and the voicemail server of each tenant (ADR 0036): kept in step with the store at each request of a
   // tenant and at each round of the schedules, so what an administrator changes on one Gateway is served by all.
   const integrationError = (what: string) => (tenantId: string, err: unknown) => app.log.error({ err, tenantId }, `${what} of the tenant not built from its stored configuration`)
@@ -1780,13 +1771,11 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
     await store.close()
   })
 
-  app.get('/health', async () => ({ status: 'ok' }))
-  // Ready while every provider can place calls: DEGRADED (events lost, calls still going through) says so in the
-  // body without taking the Gateway out of service.
+  // What /health/ready answers, with what is degraded and why.
   app.get('/ready', async (_req, reply) => {
     const providers = registry.all()
     const statuses = providers.map(p => p.getStatus())
-    const ready = statuses.every(s => s === 'CONNECTED' || s === 'DEGRADED')
+    const ready = isReady()
     // The voicemail servers (step 11a): calls go through without them, a mailbox left out; degraded, never not ready.
     const mailboxes = [...heardVoicemail]
     const degraded = statuses.filter(s => s === 'DEGRADED').length + mailboxes.filter(v => v.getStatus() !== 'CONNECTED').length
@@ -1820,6 +1809,15 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
 
   app.register(
     async v1 => {
+      // The app reads the code and the message of the 5xx the Gateway answers on purpose, which the library's handler
+      // would drop: plain errors given a status. Those of Fastify and its plugins have a class of their own, and go on
+      // to the library with every other error.
+      v1.setErrorHandler((error: FastifyError, req, reply) => {
+        const { statusCode, code, message } = error
+        if (error.constructor !== Error || statusCode === undefined || statusCode < 500) return reply.send(error)
+        reply.log.error({ req, err: error }, message)
+        return reply.code(statusCode).send({ statusCode, ...(code ? { code } : {}), error: STATUS_CODES[statusCode], message })
+      })
       const whoIs = async (req: FastifyRequest) => resolve(await auth.authenticate(req))
       const who = async (req: FastifyRequest) => {
         const user = await whoIs(req)
