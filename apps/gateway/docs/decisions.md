@@ -415,3 +415,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: 404 tells the operator that the number does not exist, and 503 can make it try elsewhere. The servers are kept because OpenSIPS recognises the operator by them, and answers 480 to that operator only.
 - Scope: `packages/provider-opensips` (`subscriber.ts`, `trunks.ts`, `events.ts`), `route[trunk_in]` of `docker/opensips/opensips.cfg.tpl`, `apps/gateway` (`providers.ts`). An OpenSIPS on standby has no registration to remove, and its answer is accepted. Without `events.miUrl`, the registrations are only disabled in the database: OpenSIPS stops them at its next reload or restart.
+
+## 2026-12-25, [Architecture] With several organisations, the alerts of the access number go to the platform
+
+- Decision: with `MULTI_TENANT=1`, the two alerts of the access number of the rooms (`meet-calls`, `pin-tries`) go to the Gateway's log and to `twakephone_access_number_alerts_total`. No organisation is named, and none sees them in its administration. With one organisation, they stay in Administration > Alerts.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: these counts cover the callers of all the organisations. The people who run the platform can act on them.
+- Scope: `apps/gateway` (`app.ts`, `metrics.ts`, `main.ts`). Without `METRICS_PORT`, only the log has them. With several Gateways, each one logs them, and the one that holds the lease of the provider counts them.
