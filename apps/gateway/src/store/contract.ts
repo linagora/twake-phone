@@ -417,6 +417,15 @@ export const storeContract = (name: string, make: () => Promise<Store>, replica:
       await s.close()
     })
 
+    it('keeps the trunks that register saved by many tenants at the same moment', async () => {
+      const s = await make()
+      const tenants = Array.from({ length: 12 }, (_, n) => `T${n}`)
+      const config = (n: number) => ({ auth: 'register' as const, domain: 'operator.example', username: `line-${n}`, codecs: ['PCMA' as const], numberFormat: 'e164' as const, defaultNumber: `+331990003${10 + n}` })
+      await Promise.all(tenants.map((tenantId, n) => s.upsertTrunks([{ tenantId, id: 'main', config: config(n) }])))
+      expect((await Promise.all(tenants.map(t => s.listTrunks(t)))).map(l => l.length)).toEqual(tenants.map(() => 1))
+      await s.close()
+    }, 15_000)
+
     it('says when an extension or a range of direct numbers changed hands, lately (second review 10b, n°3)', async () => {
       const s = await make()
       await s.upsertTrunks([{ tenantId: 'A', id: 'main', config: { auth: 'ip', domain: 'operator.example', codecs: ['PCMA'], numberFormat: 'e164', defaultNumber: '+33199000100' } }])

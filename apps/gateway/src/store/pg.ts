@@ -1227,26 +1227,24 @@ export class PgStore implements ReplicaStore {
   async upsertTrunks(records: TrunkRecord[]) {
     if (!records[0]) return
     const { tenantId } = records[0]
-    const write = () =>
-      this.inTransaction(tenantId, async client => {
-        for (const t of records)
-          await client.query(
-            `INSERT INTO trunk_configs (tenant_id, id, config, password_enc) VALUES ($1, $2, $3, $4)
-             ON CONFLICT (tenant_id, id) DO UPDATE SET config = EXCLUDED.config, password_enc = EXCLUDED.password_enc`,
-            [t.tenantId, t.id, JSON.stringify(t.config), t.passwordEnc ?? null]
-          )
-      })
     const registrations = records.flatMap(t => registrationOf(t.config) ?? [])
-    if (!registrations.length) return write()
-    // Across tenants: whether another one registers as these is read in a turn that lasts until the write is kept.
-    await this.inTransaction({ system: 'upsertTrunks' }, async client => {
-      await client.query(TRUNK_REGISTRATIONS_TURN)
-      const taken = await client.query(
-        `SELECT 1 FROM trunk_configs WHERE tenant_id <> $1 AND config->>'auth' = 'register' AND lower((config->>'username') || '@' || (config->>'domain')) = ANY($2::text[]) LIMIT 1`,
-        [tenantId, registrations]
-      )
-      if (taken.rowCount) throw registrationTaken()
-      await write()
+    // Across tenants: whether another one registers as these is read in the transaction that writes, in a turn that
+    // lasts until it is kept. On one connection: a second one, asked for while the turn is held, may never come.
+    await this.inTransaction(registrations.length ? { system: 'upsertTrunks' } : tenantId, async client => {
+      if (registrations.length) {
+        await client.query(TRUNK_REGISTRATIONS_TURN)
+        const taken = await client.query(
+          `SELECT 1 FROM trunk_configs WHERE tenant_id <> $1 AND config->>'auth' = 'register' AND lower((config->>'username') || '@' || (config->>'domain')) = ANY($2::text[]) LIMIT 1`,
+          [tenantId, registrations]
+        )
+        if (taken.rowCount) throw registrationTaken()
+      }
+      for (const t of records)
+        await client.query(
+          `INSERT INTO trunk_configs (tenant_id, id, config, password_enc) VALUES ($1, $2, $3, $4)
+           ON CONFLICT (tenant_id, id) DO UPDATE SET config = EXCLUDED.config, password_enc = EXCLUDED.password_enc`,
+          [t.tenantId, t.id, JSON.stringify(t.config), t.passwordEnc ?? null]
+        )
     })
   }
 
