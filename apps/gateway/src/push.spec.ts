@@ -253,6 +253,15 @@ describe('/me/push-subscriptions and the calls woken for', () => {
     await app.close()
   })
 
+  it('names a colleague who calls from their work number', async () => {
+    const { app, as, rec } = await setup({ prepare: store => store.putOperatorState('A', 'member:bob', { displayName: 'Bob Durand', workPhone: '+33199000101' }) })
+    const browser = service.subscribe()
+    await app.inject({ method: 'POST', url: '/api/v1/me/push-subscriptions', headers: as('jean'), payload: browser })
+    rec.emit('102', { type: 'call.wake', timestamp: new Date().toISOString(), payload: { call: call('n1', '+33199000101'), waitSec: 30 } })
+    expect((await service.next(browser.id)).data).toMatchObject({ type: 'call', number: '+33199000101', name: 'Bob Durand' })
+    await app.close()
+  })
+
   it('wakes the browsers of the person a call is held for, with the caller\'s directory name; a missed call follows if nobody answered', async () => {
     const { app, as, rec, bus } = await setup()
     const browser = service.subscribe()
@@ -303,17 +312,17 @@ describe('/me/push-subscriptions and the calls woken for', () => {
     const browser = service.subscribe()
     await app.inject({ method: 'POST', url: '/api/v1/me/push-subscriptions', headers: as('jean'), payload: browser })
     // A slow directory for the caller's name: the call ends while it is read.
-    const byExtension = store.getMappingByExtension.bind(store)
-    store.getMappingByExtension = async (tenantId, extension) => {
-      if (extension === '101') await new Promise(r => setTimeout(r, 100))
-      return byExtension(tenantId, extension)
+    const list = store.listMappings.bind(store)
+    store.listMappings = async tenantId => {
+      await new Promise(r => setTimeout(r, 100))
+      return list(tenantId)
     }
     rec.emit('102', { type: 'call.wake', timestamp: new Date().toISOString(), payload: { call: call('s1', '101'), waitSec: 30 } })
     rec.emit('102', { type: 'call.ended', timestamp: new Date().toISOString(), payload: { call: call('s1', '101', 'missed') } })
-    expect((await service.next(browser.id, m => m.data?.callId === 's1')).data).toEqual({ type: 'missed', callId: 's1', number: '101', name: 'Alice Martin' })
     // Answered meanwhile: nothing at all.
     rec.emit('102', { type: 'call.wake', timestamp: new Date().toISOString(), payload: { call: call('s2', '101'), waitSec: 30 } })
     rec.emit('102', { type: 'call.connected', timestamp: new Date().toISOString(), payload: { call: call('s2', '101', 'connected') } })
+    expect((await service.next(browser.id, m => m.data?.callId === 's1')).data).toEqual({ type: 'missed', callId: 's1', number: '101', name: 'Alice Martin' })
     // The same wake twice: one push.
     rec.emit('102', { type: 'call.wake', timestamp: new Date().toISOString(), payload: { call: call('s3', '101'), waitSec: 30 } })
     rec.emit('102', { type: 'call.wake', timestamp: new Date().toISOString(), payload: { call: call('s3', '101'), waitSec: 30 } })

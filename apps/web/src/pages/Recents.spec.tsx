@@ -106,6 +106,14 @@ describe('the Récents page', () => {
     expect(icons).toEqual([['actions.copyNumberWhen', 'actions.callNumberWhen'], [], [], ['actions.copyNumberWhen', 'actions.callNumberWhen']])
   })
 
+  it('shows the name of a colleague with their number, and never on a hidden number or one\'s own conference', async () => {
+    await render([item('a', '103', { remoteName: 'Bob Durand' }), item('b', '104'), item('c', 'anonymous', { remoteName: 'X' }), item('d', '101', { conference: true, remoteName: 'Alice Martin' })])
+    expect([...host.querySelectorAll('[data-testid="recent-number"]')].map(n => n.textContent)).toEqual(['Bob Durand (103)', '104', 'call.hiddenNumber', 'recents.conferenceMine'])
+    expect(rows()[0]!.getAttribute('aria-label')).toMatch(/^recents\.callBack Bob Durand \(103\) \| /)
+    await act(async () => rows()[0]!.click())
+    expect(call).toHaveBeenCalledWith('103')
+  })
+
   it('calls by the phone of the row too', async () => {
     await render([item('a', '103')])
     await act(async () => button(/^actions\.callNumberWhen 103 /)!.click())

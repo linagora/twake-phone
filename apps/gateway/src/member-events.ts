@@ -15,7 +15,7 @@ export interface MemberAccountsOptions {
 }
 
 /** What the platform said of a member. Kept because `enabled` does not say the numbers again. */
-interface MemberRecord {
+export interface MemberRecord {
   username?: string
   displayName?: string
   extension?: string
@@ -27,11 +27,11 @@ interface MemberRecord {
   at?: Partial<Record<'account' | 'username' | 'displayName' | 'extension' | 'workPhone', number>>
 }
 
-const MEMBER = 'member:'
+export const MEMBER = 'member:'
 
 const text = (v: unknown) => (typeof v === 'string' ? v : undefined)
 
-const nameOf = (member: MemberRecord) => member.displayName ?? member.username
+export const nameOf = (member: MemberRecord) => member.displayName ?? member.username
 
 /**
  * The record after an event said at `at`, undefined for an event that says nothing of the phone. What is older than

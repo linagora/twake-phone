@@ -897,8 +897,8 @@ try {
     expectEqual((await calls(alice.page)).length, 0, 'calls left on Alice side')
   })
   await step('the Gateway heard the calls from OpenSIPS: Récents on both sides (Jean declined one, it reads Refusé), the CDR in acc', async () => {
-    expectEqual(await recents(alice.page, 3), ['102: Sortant', '102: Sortant', '105: Sortant'], "Alice's recent calls")
-    expectEqual(await recents(jean.page, 2), ['101: Entrant', '101: Refusé'], "Jean's recent calls")
+    expectEqual(await recents(alice.page, 3), ['Jean Dupont (102): Sortant', 'Jean Dupont (102): Sortant', '105: Sortant'], "Alice's recent calls")
+    expectEqual(await recents(jean.page, 2), ['Alice Martin (101): Entrant', 'Alice Martin (101): Refusé'], "Jean's recent calls")
     const { rows } = await db.query('SELECT caller, callee, sip_code, duration FROM acc WHERE id > $1 ORDER BY id', [since.acc])
     expectEqual(rows.map(r => `${r.caller}>${r.callee} ${r.sip_code} ${r.duration > 0 ? 'talked' : 'silent'}`), ['101>102 200 talked'], 'CDRs in acc')
     const missed = await db.query('SELECT caller, callee, sip_code FROM missed_calls WHERE id > $1 ORDER BY id', [since.missed_calls])
@@ -937,8 +937,8 @@ try {
     await jean.page.getByTestId('incoming-call').waitFor()
     await alice.page.getByRole('button', { name: 'Raccrocher' }).click()
     await jean.page.getByTestId('incoming-call').waitFor({ state: 'hidden' })
-    expectEqual((await recents(jean.page, 4))[0], '101: Manqué', "Jean's newest recent call")
-    expectEqual((await recents(alice.page, 5)).slice(0, 2), ['102: Sortant', '102: Entrant'], "Alice's newest recent calls")
+    expectEqual((await recents(jean.page, 4))[0], 'Alice Martin (101): Manqué', "Jean's newest recent call")
+    expectEqual((await recents(alice.page, 5)).slice(0, 2), ['Jean Dupont (102): Sortant', 'Jean Dupont (102): Entrant'], "Alice's newest recent calls")
     const missed = await db.query("SELECT caller, callee, sip_code FROM missed_calls WHERE sip_code = '487' AND id > $1", [since.missed_calls])
     expectEqual(missed.rows.map(r => `${r.caller}>${r.callee}`), ['101>102'], 'cancelled call in missed_calls')
     // The tool hears it from the Gateway: who called whom, for whom, signed with the secret it was shown.
@@ -1230,7 +1230,7 @@ try {
     await bob.page.getByText('Appel avec Alice Martin (101) terminé.').waitFor()
     const jeanCall = await newestCall('jdupont', started)
     expectEqual(`${jeanCall.direction} ${jeanCall.remoteNumber} ${jeanCall.state}`, 'inbound 101 missed', "Jean's newest call")
-    expectEqual((await recents(jean.page, 1))[0], '101: Manqué', "Jean's newest recent call")
+    expectEqual((await recents(jean.page, 1))[0], 'Alice Martin (101): Manqué', "Jean's newest recent call")
     const bobCall = await newestCall('bdurand', started)
     expectEqual(`${bobCall.direction} ${bobCall.remoteNumber} ${bobCall.answered}`, 'inbound 101 true', "Bob's newest call")
     // Answered in the end: no missed call in OpenSIPS's tables, and the CDR names Bob.
@@ -1249,7 +1249,7 @@ try {
     expectEqual(`${jeanCall.direction} ${jeanCall.remoteNumber} ${jeanCall.state}`, 'inbound 101 missed', "Jean's newest call")
     const bobCall = await newestCall('bdurand', started)
     expectEqual(`${bobCall.direction} ${bobCall.remoteNumber} ${bobCall.state}`, 'inbound 101 missed', "Bob's newest call")
-    expectEqual((await recents(bob.page, 1))[0], '101: Manqué', "Bob's newest recent call")
+    expectEqual((await recents(bob.page, 1))[0], 'Alice Martin (101): Manqué', "Bob's newest recent call")
     await until('the missed call in missed_calls', async () => ((await missedSince(missedFrom)).length ? true : null))
     expectEqual(await missedSince(missedFrom), ['101>103 487'], 'missed_calls rows of the call given up')
   })
@@ -1587,7 +1587,7 @@ try {
       await who.page.getByText('Appel de Accueil (104) pris sur un autre poste ou abandonné.').waitFor()
       const call = await newestCall(who === alice ? 'amartin' : 'jdupont', started)
       expectEqual(`${call.direction} ${call.remoteNumber} ${call.state}`, 'inbound 104 missed', `${who.name}'s newest call`)
-      expectEqual((await recents(who.page, 1))[0], '104: Manqué', `${who.name}'s newest recent call`)
+      expectEqual((await recents(who.page, 1))[0], 'Accueil (104): Manqué', `${who.name}'s newest recent call`)
     }
     // The transaction is over (its missed call is written once every window answered): had Bob been rung, his page
     // would have shown it by now.
@@ -4309,7 +4309,7 @@ try {
     expectEqual(`${item.from} ${item.unread}`, '103 true', 'the message as the Gateway serves it')
     if (!(item.durationSec >= 2)) throw new Error(`the message lasts ${item.durationSec} s, Bob spoke 4 s`)
     // For Bob the mailbox answered; for Jean it is a missed call.
-    expectEqual((await recents(bob.page, 1))[0], '102: Messagerie vocale', "Bob's newest recent call")
+    expectEqual((await recents(bob.page, 1))[0], 'Jean Dupont (102): Messagerie vocale', "Bob's newest recent call")
     const jeanCall = await newestCall('jdupont', started)
     expectEqual(`${jeanCall.direction} ${jeanCall.remoteNumber} ${jeanCall.state}`, 'inbound 103 missed', "Jean's newest call")
     // Answered, by the mailbox: a CDR that says so, no row in OpenSIPS's missed_calls (Jean's history says it).
@@ -4350,8 +4350,8 @@ try {
   })
   await step('Jean calls Bob back from his Récents (the row): Bob\'s browser rings, they talk', async () => {
     const lines = await recents(jean.page, 1)
-    if (!lines.some(l => l.startsWith('103: '))) throw new Error(`Jean's Récents: ${JSON.stringify(lines)}`)
-    await jean.page.getByRole('button', { name: /^Rappeler 103 \(/ }).first().click()
+    if (!lines.some(l => l.startsWith('Bob Durand (103): '))) throw new Error(`Jean's Récents: ${JSON.stringify(lines)}`)
+    await jean.page.getByRole('button', { name: /^Rappeler Bob Durand \(103\) \(/ }).first().click()
     const ringing = bob.page.getByTestId('incoming-call')
     await ringing.getByText('Appel entrant de Jean Dupont (102)').waitFor({ timeout: 20_000 })
     await ringing.getByRole('button', { name: 'Répondre' }).click()

@@ -143,3 +143,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Khaled Ferjani.
 - Why: ADR 067 asks for row level security, and its policies read this setting. A transaction open for a whole request would hold a database connection while the Gateway waits for the SIP server.
 - Scope: `apps/gateway` (`store/pg.ts`). The schema does not change. A read of one statement makes three round trips to the database instead of one, and holds its connection for the three: accepted because the database is next to the Gateway, not yet confirmed. Measured on four common reads (median): 0.1 to 0.4 ms before and after with the database on the same machine; with 1 ms added each way, about 3 ms before and 7 ms after, and with 50 callers at once 1900 to 3900 reads per second before, 1000 to 1400 after.
+
+## 2026-12-24, [Product] A number of a colleague goes with their name
+
+- Decision: the history, the messages of the mailbox and the push notifications name the member who has the number, by their extension or their work number, from what the `b2b.member.*` events said. A number that two members have names nobody. In the mailbox, that name replaces the one the call gave, which the caller chooses.
+- Decided by: default choice made while implementing, 2026-12-24. Not yet confirmed by Khaled Ferjani.
+- Why: the Gateway already has these names, so it asks no other app for them (ADR 067 of twake-adr).
+- Scope: `apps/gateway` (`member-names.ts`, `app.ts`), `packages/telephony-client` (`HistoryItem.remoteName`), `apps/web` (Récents). Known limits: the name is that of whoever has the number now, so an old call from an extension given to someone else since shows the new holder; a caller from outside can forge the number they show, so a name always comes with its number; national numbers are read as French ones (`e164.ts`); a change of name or number shows within 10 seconds; a push for a caller from outside the organisation shows the number alone; the notices in Chat keep the name the call gave.
