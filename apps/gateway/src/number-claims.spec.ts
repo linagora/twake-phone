@@ -150,12 +150,7 @@ describe('confirmedOnly', () => {
     expect(confirmedOnly(ACME, set,[])).toEqual({
       trunks: [],
       dids: [],
-      sites: [],
-      left: [
-        { trunkId: 'a', code: 'NUMBERS_WAITING' },
-        { trunkId: 'b', code: 'NUMBERS_WAITING' },
-        { trunkId: 'c', code: 'NUMBERS_WAITING' }
-      ]
+      sites: []
     })
   })
 
@@ -163,11 +158,7 @@ describe('confirmedOnly', () => {
     expect(confirmedOnly(ACME, set,[confirmed(0, 24), confirmed(510, 519), refused(900)])).toEqual({
       trunks: [{ id: 'a', defaultNumber: n(0) }],
       dids: [did('a1', 'a', 10, 19)],
-      sites: [site('paris', 'a', 0), site('lyon', 'a', 12)],
-      left: [
-        { trunkId: 'b', code: 'NUMBERS_WAITING' },
-        { trunkId: 'c', code: 'NUMBERS_REFUSED' }
-      ]
+      sites: [site('paris', 'a', 0), site('lyon', 'a', 12)]
     })
   })
 
@@ -182,7 +173,7 @@ describe('confirmedOnly', () => {
   })
 
   it('hands everything back once all is confirmed', () => {
-    expect(confirmedOnly(ACME, set,[confirmed(0, 999)])).toEqual({ ...set, left: [] })
+    expect(confirmedOnly(ACME, set,[confirmed(0, 999)])).toEqual(set)
   })
 })
 

@@ -1,6 +1,6 @@
 import { Alert, Button, FormControl, FormControlLabel, FormLabel, List, ListItem, Radio, RadioGroup, Stack, Typography } from '@linagora/twake-mui'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import type { DidRange, Trunk } from '@twake/telephony-client'
+import type { DidRange, HeldDid, Trunk } from '@twake/telephony-client'
 import { TargetList } from '../../admin/TargetList.js'
 import { targetLabel, useTargets } from '../../admin/targets.js'
 import { ConfirmDelete, NoteLine, ProblemSummary, Section, SelectField, TextField, useFocusLater, useProblem, type Note } from '../../admin/ui.js'
@@ -21,6 +21,7 @@ export const Numbers = () => {
   const { client } = useGateway()
   const targets = useTargets(client)
   const [dids, setDids] = useState<DidRange[] | null>(null)
+  const [held, setHeld] = useState<HeldDid[]>([])
   const [trunks, setTrunks] = useState<Trunk[]>([])
   const [unavailable, setUnavailable] = useState(false)
   const [form, setForm] = useState<DidForm>(() => emptyDid())
@@ -41,6 +42,10 @@ export const Numbers = () => {
         if (statusOf(err) === 501 || statusOf(err) === 404) setUnavailable(true)
         else setNote({ kind: 'error', text: t('admin.loadError') })
       }
+    )
+    client.getTrunkStatus().then(
+      s => setHeld(s.heldDids ?? []),
+      () => setHeld([])
     )
   }, [client, t])
   useEffect(load, [load])
@@ -131,6 +136,16 @@ export const Numbers = () => {
   const field = (key: DidField) => say(problems[key])
   const count = Object.keys(problems).length
   const numbers = (r: DidRange) => (r.first === r.last ? r.first : t('admin.did.range', { first: r.first, last: r.last }))
+  const heldWords = (id: string) => {
+    const code = held.find(h => h.id === id)?.code
+    if (!code) return null
+    const refused = code === 'NUMBERS_REFUSED'
+    return (
+      <Typography component="p" variant="body2" color={refused ? 'error' : 'textSecondary'}>
+        {t(refused ? 'admin.did.refused' : 'admin.did.waiting')}
+      </Typography>
+    )
+  }
   const trunkName = (id: string) => {
     const trunk = trunks.find(x => x.id === id)
     return trunk?.name ? `${trunk.name} (${id})` : id
@@ -189,6 +204,7 @@ export const Numbers = () => {
                       </Stack>
                     ) : null}
                   </Typography>
+                  {heldWords(range.id)}
                 </div>
                 <Stack direction="row" spacing={1} useFlexGap className="u-flex-wrap">
                   <Button variant="outlined" onClick={() => edit(range)} disabled={busy} aria-label={t('admin.did.edit', { id: range.id })}>

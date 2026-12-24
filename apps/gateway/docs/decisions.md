@@ -307,7 +307,7 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 ## 2026-12-24, [Architecture] The numbers an organisation no longer declares lose their confirmation
 
 - Decision: each change of a trunk or a direct number, once saved, removes the confirmations of the numbers the organisation no longer declares. Another organisation can then be confirmed for them. A number declared again waits for the platform. A refusal stays: a number refused, removed and added again is still refused, until the platform decides otherwise. The platform's decisions are taken in the same turn as these changes.
-- Decided by: the brief of the task (main session, 2026-12-24), for the confirmations that go and for a refusal that is not erased. Keeping the refusal, where the brief also allowed the number to wait: default choice made while implementing, not yet confirmed by Quentin Valmori or Khaled Ferjani.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: a confirmation kept for a number nobody declares would keep it from the organisation that has it now.
 - Scope: `apps/gateway` (`app.ts`, `number-routes.ts`, `number-claims.ts`, the store). The store reads what the organisation declares in the transaction that removes the confirmations. If that fails after the change, the change stands, an error is logged, and the next change of the trunks or the next start of a Gateway that serves the organisation removes them. The turn is one Gateway's own, as for the trunks.
 
@@ -317,3 +317,12 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Quentin Valmori (CTO), 2026-12-24, for seats as the trigger and for the form of the domain. Keeping the configuration and the trunks of a suspended organisation, suspending on deletion, the refusal of an id that is no DNS label, and applying this only with `MULTI_TENANT=1`: default choice made while implementing, not yet confirmed by Quentin Valmori or Khaled Ferjani.
 - Why: an organisation gets the phone without a row written by hand, and one that no longer has it keeps no account that registers or calls. Its settings are kept so that getting the seats back is not a new installation.
 - Scope: `apps/gateway` (`organisation-phones.ts`, `registry.ts`, `providers.ts`, the store, migration 034), `packages/provider-opensips` (`subscriber.ts`), `packages/provider-sdk`. Not done: the trunks of a suspended organisation stay registered at their operator. Not tested on a SIP server: that a call from the operator to such a trunk is refused.
+
+## 2026-12-24, [Architecture] No trunk is handed over before the numbers in use are confirmed, by a change either
+
+- Decision: with `MULTI_TENANT=1`, a change of a trunk, a direct number or a site first waits for the numbers in use to be confirmed. When that fails, or takes more than five seconds, nothing is changed and the answer is 503 `NUMBERS_NOT_READY`: try again. This replaces "Nothing is held back until this confirmation went through" of an earlier entry.
+- When an organisation is handed its trunks for the first time since the start, the organisations with a number or a registration left out because the SIP server still had it for another one are handed theirs again.
+- `GET /admin/trunks/status` also says which direct numbers wait for the platform or are refused (`heldDids`), and the direct numbers screen shows it. A range is kept back whole.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: the SIP server is never handed a number that waits, and a confirmed number rings after a restart without anyone changing its trunk. An administrator reads why a saved direct number does not ring.
+- Scope: `apps/gateway` (`app.ts`, `number-claims.ts`), `apps/web` (`Numbers.tsx`), `packages/telephony-client`, `packages/telephony-types`.

@@ -208,6 +208,31 @@ describe('the administration screens (step 7)', () => {
     expect(deleteTrunk).not.toHaveBeenCalled()
   })
 
+  it('says which direct numbers wait for the platform or are refused by it, and nothing of the others', async () => {
+    const did = (id: string, first: string) => ({ id, trunkId: 'operator', first, last: first, target: '101' })
+    gateway = {
+      client: client({
+        listDids: vi.fn(async () => ({ items: [did('desk', '+33199000101'), did('new', '+33199000102'), did('other', '+33199000103')] })),
+        getTrunkStatus: vi.fn(async () => ({
+          available: true,
+          active: true,
+          items: [],
+          heldDids: [
+            { id: 'new', code: 'NUMBERS_WAITING' },
+            { id: 'other', code: 'NUMBERS_REFUSED' }
+          ]
+        }))
+      }),
+      me: { id: 'alice', displayName: 'Alice', features: { admin: true } },
+      meError: null
+    }
+    await render('/admin/numbers', <Numbers />)
+    const [desk, waiting, refusal] = [...document.querySelectorAll('h3')].map(h => h.closest('li')!.textContent)
+    expect(desk).not.toContain("l'équipe de la plateforme")
+    expect(waiting).toContain("En attente : l'équipe de la plateforme n'a pas encore confirmé tous ces numéros.")
+    expect(refusal).toContain("L'équipe de la plateforme a refusé au moins un de ces numéros")
+  })
+
   it('refuses a range of direct numbers ending with emergency numbers, and shows a target the Gateway does not know', async () => {
     const setDid = vi.fn(async () => {
       throw refused(400, 'DID_TARGET', 'target: 555 is neither an extension nor a group')

@@ -1,4 +1,4 @@
-import type { Call, Capabilities, ConferenceParticipant, DialInConfiguration, DidRange, EmergencySite, ForwardingRules, FraudRule, MediaSession, OperatorLineForwards, OutboundAssignment, OutboundCaps, OutboundPolicy, OutboundProfile, Presence, PresenceStatus, Recording, RingGroup, SupervisedCall, SupervisionLogEntry, SupervisionMode, TelephonyAlert, TelephonyEvent, Trunk, TrunkInput, TrunkRefusal, TrunkStatus, Voicemail, WebhookEventType, CallFlow } from '@twake/telephony-types'
+import type { Call, Capabilities, ConferenceParticipant, DialInConfiguration, DidRange, EmergencySite, ForwardingRules, FraudRule, HeldDid, MediaSession, OperatorLineForwards, OutboundAssignment, OutboundCaps, OutboundPolicy, OutboundProfile, Presence, PresenceStatus, Recording, RingGroup, SupervisedCall, SupervisionLogEntry, SupervisionMode, TelephonyAlert, TelephonyEvent, Trunk, TrunkInput, TrunkRefusal, TrunkStatus, Voicemail, WebhookEventType, CallFlow } from '@twake/telephony-types'
 
 export type {
   CallFlow,
@@ -8,6 +8,7 @@ export type {
   ForwardingRules,
   FraudRule,
   FraudThreshold,
+  HeldDid,
   OperatorFallback,
   OperatorForward,
   OperatorForwardNature,
@@ -491,10 +492,11 @@ export class TelephonyClient {
   /**
    * How each trunk is doing (registration, servers); `available` false when the platform cannot say now, `active`
    * false while the trunks are only saved: no SIP server has them, and they carry no call. `refused`, when there are
-   * some: the trunks left out, and why.
+   * some: the trunks left out, and why. `heldDids`, when there are some: the direct numbers that wait for the platform,
+   * or that it refused.
    */
   getTrunkStatus() {
-    return this.request<{ available: boolean; active: boolean; items: TrunkStatus[]; refused?: TrunkRefusal[] }>('/admin/trunks/status')
+    return this.request<{ available: boolean; active: boolean; items: TrunkStatus[]; refused?: TrunkRefusal[]; heldDids?: HeldDid[] }>('/admin/trunks/status')
   }
 
   /**
