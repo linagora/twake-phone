@@ -27,10 +27,22 @@ import { Settings } from './pages/Settings.js'
 import { SignIn } from './pages/SignIn.js'
 import { PresenceProvider } from './presence.js'
 import { SoftphoneProvider } from './softphone.js'
+import { BarCalls, BarSignedOut, isBarPage } from './barCalls.js'
 
 const Gate = ({ config }: { config: AppConfig }) => {
   const { t } = useT()
   const { state } = useAuth()
+  if (isBarPage()) {
+    if (state.status === 'loading') return null
+    if (state.status === 'anonymous') return <BarSignedOut allowed={config.barOrigins ?? []} />
+    return (
+      <GatewayProvider config={config}>
+        <SoftphoneProvider>
+          <BarCalls allowed={config.barOrigins ?? []} />
+        </SoftphoneProvider>
+      </GatewayProvider>
+    )
+  }
   if (state.status === 'loading') return <CenteredPage><p role="status">{t('auth.loading')}</p></CenteredPage>
   if (state.status === 'anonymous') return <SignIn />
   return (
