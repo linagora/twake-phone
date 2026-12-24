@@ -14,6 +14,7 @@ import { AppFrame, FillContainer, FrameContent, FrameLayout, FrameMain } from '.
 import { NavRouteLink } from '../ds/NavRouteLink/NavRouteLink.js'
 import { SkipLink } from '../ds/SkipLink/SkipLink.js'
 import { CallPanel } from './CallPanel.js'
+import { NewVersion } from './NewVersion.js'
 import { TopBar } from './TopBar.js'
 
 const LINKS: [string, Key, typeof Telephone][] = [
@@ -97,6 +98,7 @@ export const Layout = () => {
       <SkipLink href="#main">{t('app.skip')}</SkipLink>
       <TopBar onSignOut={() => void signOutHere()} />
       <CallPanel />
+      <NewVersion />
       <FrameLayout withTopBar={false}>
         <Sidebar aria-label={t('nav.label')}>
           <Nav>

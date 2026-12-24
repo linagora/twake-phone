@@ -103,7 +103,7 @@ export const serveApp = ({ dir, port, host = '127.0.0.1', config, policy = {} })
     }
     const type = TYPES[extname(file)] ?? 'application/octet-stream'
     // Hashed assets live under /static/ and never change; the page and anything else may change at each deploy.
-    const cache = file.startsWith(join(root, 'static') + sep) ? 'public, max-age=31536000, immutable' : 'no-cache'
+    const cache = file === join(root, 'version.json') ? 'no-store' : file.startsWith(join(root, 'static') + sep) ? 'public, max-age=31536000, immutable' : 'no-cache'
     res.writeHead(200, { 'content-type': type, 'cache-control': cache, 'content-length': body.length })
     res.end(req.method === 'HEAD' ? undefined : body)
   }

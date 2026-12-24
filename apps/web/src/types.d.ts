@@ -1,5 +1,10 @@
 declare module '*.css'
 
+interface ImportMeta {
+  /** Written by the build (rsbuild.config.ts), and served at /version.json. */
+  readonly env: { readonly BUILD_ID?: string }
+}
+
 /** Read-only view of the page's phone for end-to-end tests: states and counters, never actions. */
 interface Window {
   twakephone?: {
