@@ -892,7 +892,10 @@ export interface Store {
 
   /** The first user to claim a meeting owns it. Meeting ids are unique across tenants (one LiveKit serves all). */
   claimConference(record: ConferenceRecord): Promise<ConferenceRecord>
-  getConference(meetingId: string): Promise<ConferenceRecord | null>
+  /** Null for another tenant's meeting. */
+  getConference(meetingId: string, tenantId: string): Promise<ConferenceRecord | null>
+  /** Any tenant's, for who only has the meeting's id: LiveKit's events, the sweep at start. */
+  findConference(meetingId: string): Promise<ConferenceRecord | null>
   setConferencePin(meetingId: string, pin: string | null): Promise<void>
   /**
    * Sets the room's PIN to `to` only if it is still `from` (null: none): true when it did. Of two Gateways drawing a
@@ -906,8 +909,8 @@ export interface Store {
   decideConference(meetingId: string, decision: ConferenceDecision): Promise<ConferenceDecision | null>
   /** The passage of a call's room to Meet, once: the first to claim it wins, what comes back is the one that stands (step 8d). */
   claimVisio(record: Omit<VisioRecord, 'people'>, people: Omit<VisioPerson, 'status'>[]): Promise<VisioRecord>
-  getVisio(oldRoom: string): Promise<VisioRecord | null>
-  getVisioByMeetRoom(meetRoom: string): Promise<VisioRecord | null>
+  getVisio(oldRoom: string, tenantId: string): Promise<VisioRecord | null>
+  getVisioByMeetRoom(meetRoom: string, tenantId: string): Promise<VisioRecord | null>
   listVisios(tenantId: string, ownerUserId: string): Promise<VisioRecord[]>
   /** Moves one person from a status to another only if it is still in the first (true when it did): two Gateways never call the same one. */
   moveVisioPerson(oldRoom: string, key: string, from: VisioStatus, to: VisioStatus, patch?: { newId?: string; reason?: string }): Promise<boolean>
@@ -1000,8 +1003,7 @@ export interface Store {
   getRecording(tenantId: string, id: string): Promise<RecordingRecord | null>
   /** The recording under way of a call, null when none. */
   getRecordingUnderWay(tenantId: string, callId: string): Promise<RecordingRecord | null>
-  /** The recordings under way of a tenant (of every tenant when none is named). */
-  listRecordingsUnderWay(tenantId?: string): Promise<RecordingRecord[]>
+  listRecordingsUnderWay(tenantId: TenantOrEvery): Promise<RecordingRecord[]>
   /** The recordings of a tenant, newest first, `limit` at most (clamped as a page). */
   listRecordings(tenantId: string, limit?: number): Promise<RecordingRecord[]>
   /**
@@ -1013,9 +1015,9 @@ export interface Store {
   updateRecording(tenantId: string, id: string, from: Recording['state'][], change: Partial<Pick<RecordingRecord, 'state' | 'endedAt' | 'sizeBytes'>> & { forget?: boolean }): Promise<RecordingRecord | null>
   /**
    * The recordings whose audio is to go: those `erasing`, and, with `before` (ISO), those ready or failed that began
-   * before it (the retention period); oldest first, `limit` at most. Of every tenant when `tenantId` is undefined.
+   * before it (the retention period); oldest first, `limit` at most.
    */
-  listRecordingsToErase(before: string | null, limit: number, tenantId?: string): Promise<RecordingRecord[]>
+  listRecordingsToErase(before: string | null, limit: number, tenantId: TenantOrEvery): Promise<RecordingRecord[]>
   /**
    * Marks `erasing` the recordings of a person's calls that are closed (ready or failed); how many. One under way is not:
    * it is stopped first, then marked (its file does not exist yet, or is being written).
@@ -1168,6 +1170,10 @@ export interface ReplicaStore extends Store {
   /** True when `count` events more fit in `limit` per `windowMs` for `key`, counted by every Gateway; then they all count, otherwise none. */
   allowRate(key: string, count: number, limit: number, windowMs: number): Promise<boolean>
 }
+
+/** Given in the place of a tenant by the periodic jobs: a tenant left out is an error, never every tenant. */
+export const EVERY_TENANT = Symbol('every tenant')
+export type TenantOrEvery = string | typeof EVERY_TENANT
 
 export const MAX_PAGE = 200
 export const clampLimit = (limit?: number) => Math.min(Math.max(limit ?? 50, 1), MAX_PAGE)

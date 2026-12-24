@@ -1,5 +1,5 @@
 import type { OperatorCdr, Recording, SupervisionLogEntry } from '@twake/telephony-types'
-import { RecordingUnderWay, clampLimit, isDeclined, isMissed, type HistoryEntry, type HistoryNearQuery, type HistoryPage, type HistoryQuery, type OperatorCdrOutcome, type OperatorCdrRecord, type OperatorCdrStats, type ConferenceDecision, type VisioPerson, type VisioRecord, type VisioStatus, type ConferenceRecord, type AlertRecord, type AlertQuery, type DidRecord, type RecordingRecord, type SiteRecord, type OutboundHand, type OutboundRecord, type OutboundRules, ALERT_DEDUP_MS, alertKey, type ProviderRecord, type IntegrationKind, type TenantIntegration, type StoredAlert, type PushSaveResult, type PushSubscriptionRecord, type ReplicaStore, type TicketIdentity, type TrunkRecord, type MappingChange, type UserMapping, type UserPresenceRecord, type VapidKeysRecord, type ClaimedDelivery, type ErasedCall, type ErasedCallsKept, type WebhookAttemptResult, type WebhookClaimCaps, type WebhookClaimTime, allocateClaims, type WebhookDeliveryQuery, type WebhookLease, type WebhookSendQuota, type WebhookDeliveryRecord, type WebhookQueueOptions, type WebhookStateChange, type WebhookStateEvent, type WebhookSubscriptionRecord, WEBHOOK_STATE_ROLE, type FencedLease, type NewTranscript, type TranscriptChange, type TranscriptLane, type TranscriptMatch, type TranscriptNotice, type TranscriptRecord, type CallFlowRecord } from './types.js'
+import { EVERY_TENANT, RecordingUnderWay, type TenantOrEvery, clampLimit, isDeclined, isMissed, type HistoryEntry, type HistoryNearQuery, type HistoryPage, type HistoryQuery, type OperatorCdrOutcome, type OperatorCdrRecord, type OperatorCdrStats, type ConferenceDecision, type VisioPerson, type VisioRecord, type VisioStatus, type ConferenceRecord, type AlertRecord, type AlertQuery, type DidRecord, type RecordingRecord, type SiteRecord, type OutboundHand, type OutboundRecord, type OutboundRules, ALERT_DEDUP_MS, alertKey, type ProviderRecord, type IntegrationKind, type TenantIntegration, type StoredAlert, type PushSaveResult, type PushSubscriptionRecord, type ReplicaStore, type TicketIdentity, type TrunkRecord, type MappingChange, type UserMapping, type UserPresenceRecord, type VapidKeysRecord, type ClaimedDelivery, type ErasedCall, type ErasedCallsKept, type WebhookAttemptResult, type WebhookClaimCaps, type WebhookClaimTime, allocateClaims, type WebhookDeliveryQuery, type WebhookLease, type WebhookSendQuota, type WebhookDeliveryRecord, type WebhookQueueOptions, type WebhookStateChange, type WebhookStateEvent, type WebhookSubscriptionRecord, WEBHOOK_STATE_ROLE, type FencedLease, type NewTranscript, type TranscriptChange, type TranscriptLane, type TranscriptMatch, type TranscriptNotice, type TranscriptRecord, type CallFlowRecord } from './types.js'
 import type { WebhookEventType } from '@twake/telephony-types'
 import { randomBytes } from 'node:crypto'
 import { EMPTY_OUTBOUND, outboundVersion, staleOutbound } from '../outbound.js'
@@ -552,7 +552,12 @@ export class MemoryStore implements ReplicaStore {
     return record
   }
 
-  async getConference(meetingId: string) {
+  async getConference(meetingId: string, tenantId: string) {
+    const c = this.conferences.get(meetingId)
+    return c?.tenantId === tenantId ? c : null
+  }
+
+  async findConference(meetingId: string) {
     return this.conferences.get(meetingId) ?? null
   }
 
@@ -588,13 +593,13 @@ export class MemoryStore implements ReplicaStore {
     return structuredClone(v)
   }
 
-  async getVisio(oldRoom: string) {
+  async getVisio(oldRoom: string, tenantId: string) {
     const v = this.visios.get(oldRoom)
-    return v ? structuredClone(v) : null
+    return v?.tenantId === tenantId ? structuredClone(v) : null
   }
 
-  async getVisioByMeetRoom(meetRoom: string) {
-    const v = [...this.visios.values()].find(x => x.meetRoom === meetRoom)
+  async getVisioByMeetRoom(meetRoom: string, tenantId: string) {
+    const v = [...this.visios.values()].find(x => x.meetRoom === meetRoom && x.tenantId === tenantId)
     return v ? structuredClone(v) : null
   }
 
@@ -1178,8 +1183,8 @@ export class MemoryStore implements ReplicaStore {
     return r ? structuredClone(r) : null
   }
 
-  async listRecordingsUnderWay(tenantId?: string) {
-    return [...this.recordings.values()].filter(x => (tenantId === undefined || x.tenantId === tenantId) && x.state === 'recording').map(x => structuredClone(x))
+  async listRecordingsUnderWay(tenantId: TenantOrEvery) {
+    return [...this.recordings.values()].filter(x => (tenantId === EVERY_TENANT || x.tenantId === tenantId) && x.state === 'recording').map(x => structuredClone(x))
   }
 
   async listRecordings(tenantId: string, limit?: number) {
@@ -1204,9 +1209,9 @@ export class MemoryStore implements ReplicaStore {
     return structuredClone(next)
   }
 
-  async listRecordingsToErase(before: string | null, limit: number, tenantId?: string) {
+  async listRecordingsToErase(before: string | null, limit: number, tenantId: TenantOrEvery) {
     return [...this.recordings.values()]
-      .filter(x => (tenantId === undefined || x.tenantId === tenantId) && (x.state === 'erasing' || (before !== null && (x.state === 'ready' || x.state === 'failed') && x.startedAt < before)))
+      .filter(x => (tenantId === EVERY_TENANT || x.tenantId === tenantId) && (x.state === 'erasing' || (before !== null && (x.state === 'ready' || x.state === 'failed') && x.startedAt < before)))
       .sort((a, b) => (a.startedAt < b.startedAt ? -1 : a.startedAt > b.startedAt ? 1 : a.id < b.id ? -1 : 1))
       .slice(0, Math.max(limit, 0))
       .map(x => structuredClone(x))

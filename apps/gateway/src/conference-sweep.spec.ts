@@ -34,7 +34,7 @@ describe('sweepDialIns', () => {
     // Logged without the PINs.
     expect(dropped).toEqual(['twake-0123456789abcdef 10', 'twake-00000000000000aa 6', 'abc-defg-hij 10', 'twake-00000000000000cc 10'])
     // The records stay: a short PIN is drawn again at the next read.
-    expect((await store.getConference('twake-00000000000000aa'))?.pin).toBe('123456')
+    expect((await store.findConference('twake-00000000000000aa'))?.pin).toBe('123456')
   })
 })
 
