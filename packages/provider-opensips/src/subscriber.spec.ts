@@ -146,6 +146,38 @@ if (process.env.TEST_DATABASE_URL) {
       expect((await pool.query("SELECT username FROM subscriber WHERE username IN ('101', '102')")).rows).toEqual([{ username: '102' }])
     })
 
+    it("releases a tenant's domain with its accounts, and nothing of another tenant's", async () => {
+      await pool.query('DROP SCHEMA IF EXISTS spec_release CASCADE; CREATE SCHEMA spec_release')
+      const own = new pg.Pool({ connectionString: process.env.TEST_DATABASE_URL, max: 1, options: '-c search_path=spec_release' })
+      try {
+        const a = new SubscriberProvisioner({ pool: own, realm: 'a.sip.example.test' })
+        const b = new SubscriberProvisioner({ pool: own, realm: 'b.sip.example.test' })
+        await a.ensureSchema()
+        await a.claimDomain('spec-A')
+        await b.claimDomain('spec-B')
+        await a.setSipSecret('101', 'x', 'alice')
+        await b.setSipSecret('101', 'y', 'bob')
+        const left = async () => ({
+          domains: (await own.query('SELECT domain, tenant_id FROM sip_domains ORDER BY domain')).rows,
+          accounts: (await own.query('SELECT username, domain FROM subscriber ORDER BY domain')).rows
+        })
+        const before = await left()
+        // Another tenant's domain: neither it nor its accounts go.
+        await a.releaseDomain('spec-B')
+        expect(await left()).toEqual(before)
+        await a.releaseDomain('spec-A')
+        await a.releaseDomain('spec-A')
+        expect(await left()).toEqual({ domains: [{ domain: 'b.sip.example.test', tenant_id: 'spec-B' }], accounts: [{ username: '101', domain: 'b.sip.example.test' }] })
+        // Claimed again: the account comes back with the person's next session.
+        await a.claimDomain('spec-A')
+        await a.setSipSecret('101', 'x', 'alice')
+        expect((await left()).accounts).toHaveLength(2)
+      } finally {
+        await own.end()
+        await pool.query('DROP SCHEMA spec_release CASCADE')
+      }
+    })
+
     it('removes only the accounts it wrote whose holder no longer holds the extension, within a bound, never on an empty mapping', async () => {
       // A subscriber table from before the holder column, with an account written by hand; in a schema of its own:
       // the other specs use the same database at the same time.
