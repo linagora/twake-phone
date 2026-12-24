@@ -310,11 +310,12 @@ export class WebhookHub {
 
   /**
    * Whether this Gateway tells the changes of state (presences, trunks) of every tenant now: it holds the lease of
-   * WEBHOOK_STATE_ROLE, and what the Gateway that held it before could still write is done. The others hear the same
+   * WEBHOOK_STATE_ROLE, and what the Gateway that held it before could still write is done (writeFrom), even if the
+   * clock read last was late by all it may be: the store refuses a change told sooner. The others hear the same
    * changes and leave them to it.
    */
   get leading() {
-    return this.leads && this.clock() >= this.writableAt
+    return this.leads && this.clock() - this.skewError >= this.writableAt
   }
 
   /**
@@ -412,14 +413,6 @@ export class WebhookHub {
     }
   }
 
-  /**
-   * Whether the store takes this Gateway's writes now, whatever its reckoning of the database's clock is off by: it
-   * holds the lease, and its write window opened (writeFrom) even if the clock read last was late by all it may be.
-   */
-  private mayTell() {
-    return this.leads && this.clock() - this.skewError >= this.writableAt
-  }
-
   /** Tells again the changes of `tenants` (all of them when undefined): due until done (resumeTelling). */
   private tellAgain(tenants?: readonly string[]) {
     const pending = this.tellPending
@@ -446,7 +439,7 @@ export class WebhookHub {
       return
     }
     this.telling = (async () => {
-      while (this.tellPending && !this.closed && this.mayTell()) {
+      while (this.tellPending && !this.closed && this.leading) {
         const round = this.tellPending
         this.tellPending = undefined
         for (const listener of this.leadListeners)
@@ -454,7 +447,7 @@ export class WebhookHub {
             .then(() => listener(round === 'all' ? undefined : [...round]))
             .catch((err: unknown) => this.logger.error({ err }, 'webhook changes of state not told again'))
         // Cut short (the lease's window closed meanwhile): told again in full.
-        if (!this.closed && !this.mayTell()) {
+        if (!this.closed && !this.leading) {
           const now = this.tellPending
           this.tellPending = round === 'all' || now === 'all' ? 'all' : new Set([...round, ...(now ?? [])])
         }

@@ -799,6 +799,27 @@ describe('the webhook hub', () => {
     expect(rounds).toEqual([false, true])
   })
 
+  it('does not say it tells the changes while the store may still refuse them, its reading of the clock being off', async () => {
+    let now = Date.parse('2026-10-16T10:00:00.000Z')
+    const opens = now + 20_000
+    const store = await setup({ events: ['presence.changed'] }, () => now)
+    const { hub } = hubOn(store, () => 204, { stateLeaseMs: 60_000, now: () => now })
+    await store.takeWebhookLease(WEBHOOK_STATE_ROLE, 'gw_other', 60_000)
+    await store.takeWebhookLease(WEBHOOK_STATE_ROLE, 'gw_other', 0)
+    // The request takes 10 ms to reach the database and its answer none: the clock read is 5 ms ahead.
+    const clock = store.clock.bind(store)
+    store.clock = () => {
+      now += 10
+      return clock()
+    }
+    await hub.renewLease()
+    const change = () => hub.publishChange('acme', 'presence:jdupont', 'busy', ['presence.changed'], (_p, at) => presenceEvent('acme', 'jdupont', '102', 'busy', at))
+    now = opens - 3
+    expect([hub.leading, await change()]).toEqual([false, 0])
+    now = opens
+    expect([hub.leading, await change()]).toEqual([true, 1])
+  })
+
   it('tells the changes of a lease that changed hands between two of them, with a second Gateway whose clock lags (review 10a, second, n°14)', async () => {
     const store = await setup({ events: ['presence.changed'] })
     const first = hubOn(store, () => 204)
@@ -914,6 +935,17 @@ if (process.env.TEST_DATABASE_URL) {
       expect(told.map(e => e.presence.status)).toEqual(['busy', 'available'])
       for (const h of [one.hub, two.hub]) await h.stop()
     }, 20_000)
+
+    it('lets the next holder write from the very date it is given, not a fraction of a millisecond later', async () => {
+      const a = store()
+      await a.takeWebhookLease('exact', 'gw_1', 60_000)
+      await a.takeWebhookLease('exact', 'gw_1', 0)
+      const lease = await a.takeWebhookLease('exact', 'gw_2', 60_000)
+      const db = new pg.Pool({ connectionString: own.toString(), max: 1 })
+      const { rows } = await db.query<{ same: boolean }>("SELECT write_from = $1::timestamptz AS same FROM webhook_leases WHERE role = 'exact'", [lease!.writeFrom])
+      await db.end()
+      expect(rows).toEqual([{ same: true }])
+    })
 
     it('tells the changes in order across a lease changing hands, the second Gateway\u2019s clock lagging (review 10a, second, n°14)', async () => {
       const [a, b] = [store(), store()]
