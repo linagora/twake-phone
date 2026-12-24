@@ -1,6 +1,6 @@
 // Upstream candidate: a row of a list for one thing with a name, its facts and its actions, readable from 320px.
 import { ListItem, Stack, styled, Typography } from '@linagora/twake-mui'
-import type { ReactNode } from 'react'
+import type { ReactNode, Ref } from 'react'
 
 const Row = styled(ListItem)({
   flexWrap: 'wrap',
@@ -11,8 +11,9 @@ const Row = styled(ListItem)({
 /** The actions go under the text when the two do not fit side by side. */
 const Text = styled('div')({ flex: '1 1 16rem', minWidth: 0, overflowWrap: 'anywhere' })
 
-export const EntityRow = ({ title, note, actions, children }: { title: ReactNode; note?: string | undefined; actions: ReactNode; children?: ReactNode }) => (
-  <Row divider disableGutters>
+/** `rowRef`: the row can take the focus. */
+export const EntityRow = ({ title, note, actions, rowRef, children }: { title: ReactNode; note?: string | undefined; actions?: ReactNode; rowRef?: Ref<HTMLLIElement> | undefined; children?: ReactNode }) => (
+  <Row divider disableGutters ref={rowRef} tabIndex={rowRef ? -1 : undefined}>
     <Text>
       <Typography variant="h6" component="h3" gutterBottom>
         {title}
@@ -25,9 +26,11 @@ export const EntityRow = ({ title, note, actions, children }: { title: ReactNode
       </Typography>
       {children}
     </Text>
-    <Stack direction="row" spacing={1} useFlexGap className="u-flex-wrap">
-      {actions}
-    </Stack>
+    {actions ? (
+      <Stack direction="row" spacing={1} useFlexGap className="u-flex-wrap u-flex-items-center">
+        {actions}
+      </Stack>
+    ) : null}
   </Row>
 )
 

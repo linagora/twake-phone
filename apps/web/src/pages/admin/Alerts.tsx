@@ -1,8 +1,9 @@
-import { Button, Chip, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography } from '@linagora/twake-mui'
+import { Button, List, Stack, Typography } from '@linagora/twake-mui'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { FRAUD_PARAMS, OUTBOUND_CAPS, TRUNK_OUTBOUND_CLASSES, type AdminAlert, type AdminUser, type AlertFilter } from '@twake/telephony-client'
 import { CheckBox, NoteLine, Section, SelectField, useLatest, useProblem, useRefresh, type Note } from '../../admin/ui.js'
 import { refusalCode, refusalOf, refusalStatus } from '../../admin/validate.js'
+import { EntityRow, Fact, Facts } from '../../ds/EntityRow/EntityRow.js'
 import { useGateway } from '../../gateway.js'
 import type { Key } from '../../i18n/index.js'
 import { useT } from '../../i18n/useT.js'
@@ -119,7 +120,7 @@ export const Alerts = () => {
   const [users, setUsers] = useState<AdminUser[]>([])
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<Note>(null)
-  const firstNew = useRef<HTMLTableRowElement | null>(null)
+  const firstNew = useRef<HTMLLIElement | null>(null)
   // The row to take the focus once shown: given once, when asked (a new page), never again as the rows change
   // (review 7 ter, n°7). An object, so that the same index asked again is asked.
   const [focusAt, setFocusAt] = useState<{ at: number } | null>(null)
@@ -134,7 +135,7 @@ export const Alerts = () => {
   // A read, a page or an acknowledgement asked by the administrator going on: the screen reads nothing on its own.
   const asked = useRef(0)
   // The list and its buttons: while the focus is there, nothing moves under it.
-  const list = useRef<HTMLDivElement | null>(null)
+  const list = useRef<HTMLUListElement | null>(null)
 
   const query = useCallback(
     (f: typeof filter, before?: string): AlertFilter => ({
@@ -268,7 +269,7 @@ export const Alerts = () => {
     timeStyle: 'medium'
   })
   const who = (a: AdminAlert) => {
-    if (!a.extension) return a.scope === 'tenant' ? t('admin.alert.tenant') : '—'
+    if (!a.extension) return t('admin.alert.tenant')
     const user = users.find(u => u.extension === a.extension)
     return user ? `${a.extension} (${user.displayName ?? user.userId})` : a.extension
   }
@@ -289,7 +290,7 @@ export const Alerts = () => {
   const opt = (value: string, label: string) => ({ value, label })
   return (
     <Section id="alerts" title={t('admin.nav.alerts')}>
-      <Typography component="p" gutterBottom>
+      <Typography component="p" className="u-mb-1">
         {t('admin.alert.help')}
       </Typography>
       <form onSubmit={apply}>
@@ -321,84 +322,37 @@ export const Alerts = () => {
         </Stack>
       </form>
       {items === null ? null : items.length ? (
-        <TableContainer role="region" tabIndex={0} aria-label={t('admin.alert.list')} ref={list}>
-          <Table size="small">
-            <caption className="u-visuallyhidden">{t('admin.alert.list')}</caption>
-            <TableHead>
-              <TableRow>
-                <TableCell component="th" scope="col">
-                  {t('admin.alert.when')}
-                </TableCell>
-                <TableCell component="th" scope="col">
-                  {t('admin.alert.kind')}
-                </TableCell>
-                <TableCell component="th" scope="col">
-                  {t('admin.alert.param')}
-                </TableCell>
-                <TableCell component="th" scope="col">
-                  {t('admin.alert.who')}
-                </TableCell>
-                <TableCell component="th" scope="col">
-                  {t('admin.alert.number')}
-                </TableCell>
-                <TableCell component="th" scope="col">
-                  {t('admin.alert.count')}
-                </TableCell>
-                <TableCell component="th" scope="col">
-                  {t('admin.alert.state')}
-                </TableCell>
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {items.map((a, i) => (
-                <TableRow key={a.id} ref={i === focusAt?.at ? firstNew : undefined} tabIndex={i === focusAt?.at ? -1 : undefined}>
-                  <TableCell>
-                    <time dateTime={a.lastAt}>{when.format(new Date(a.lastAt))}</time>
-                  </TableCell>
-                  <TableCell>
-                    <Chip
-                      size="small"
-                      variant="outlined"
-                      color={a.kind === 'fraud-critical' ? 'error' : a.kind === 'fraud-warning' ? 'warning' : 'default'}
-                      label={t(`admin.alert.kind.${a.kind}` as Key)}
-                    />
-                  </TableCell>
-                  <TableCell>{cause(a)}</TableCell>
-                  <TableCell>{who(a)}</TableCell>
-                  <TableCell>{a.number ?? '—'}</TableCell>
-                  <TableCell>
-                    {a.count > 1
-                      ? t('admin.alert.repeated', {
-                          count: a.count,
-                          first: when.format(new Date(a.at))
-                        })
-                      : '1'}
-                  </TableCell>
-                  <TableCell>
-                    {a.acknowledgedAt ? (
-                      t('admin.alert.acknowledgedBy', {
-                        date: when.format(new Date(a.acknowledgedAt)),
-                        by: byName(a.acknowledgedBy)
-                      })
-                    ) : (
-                      <Button
-                        variant="outlined"
-                        onClick={() => void acknowledge(a)}
-                        disabled={busy}
-                        aria-label={t('admin.alert.acknowledgeOf', {
-                          cause: cause(a),
-                          when: when.format(new Date(a.lastAt))
-                        })}
-                      >
-                        {t('admin.alert.acknowledge')}
-                      </Button>
-                    )}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </TableContainer>
+        <List aria-label={t('admin.alert.list')} ref={list}>
+          {items.map((a, i) => (
+            <EntityRow
+              key={a.id}
+              rowRef={i === focusAt?.at ? firstNew : undefined}
+              title={cause(a)}
+              actions={
+                a.acknowledgedAt ? null : (
+                  <Button variant="outlined" onClick={() => void acknowledge(a)} disabled={busy} aria-label={t('admin.alert.acknowledgeOf', { cause: cause(a), when: when.format(new Date(a.lastAt)) })}>
+                    {t('admin.alert.acknowledge')}
+                  </Button>
+                )
+              }
+            >
+              <Facts>
+                <Fact term={t('admin.alert.kind')}>
+                  <Typography component="span" variant="inherit" color={a.kind === 'fraud-critical' ? 'error' : undefined}>
+                    {t(`admin.alert.kind.${a.kind}` as Key)}
+                  </Typography>
+                </Fact>
+                <Fact term={t('admin.alert.when')}>
+                  <time dateTime={a.lastAt}>{when.format(new Date(a.lastAt))}</time>
+                </Fact>
+                {a.extension || a.scope === 'tenant' ? <Fact term={t('admin.alert.who')}>{who(a)}</Fact> : null}
+                {a.number ? <Fact term={t('admin.alert.number')}>{a.number}</Fact> : null}
+                {a.count > 1 ? <Fact term={t('admin.alert.count')}>{t('admin.alert.repeated', { count: a.count, first: when.format(new Date(a.at)) })}</Fact> : null}
+                {a.acknowledgedAt ? <Fact term={t('admin.alert.state')}>{t('admin.alert.acknowledgedBy', { date: when.format(new Date(a.acknowledgedAt)), by: byName(a.acknowledgedBy) })}</Fact> : null}
+              </Facts>
+            </EntityRow>
+          ))}
+        </List>
       ) : (
         <Typography component="p" variant="body2" color="textSecondary">
           {t('admin.alert.none')}

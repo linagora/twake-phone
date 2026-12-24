@@ -562,10 +562,10 @@ try {
   await step('the alerts the SIP server raised are listed, and acknowledged', async () => {
     await store.addAlert({ tenantId: 'e2e', at: new Date().toISOString(), alert: { kind: 'rights', param: 'international', scope: 'user', extension: '101', number: '+442079460123' } })
     await subnav.getByRole('link', { name: 'Alertes' }).click()
-    const table = page.getByRole('table', { name: 'Alertes' })
-    await table.getByText('Hors des droits, appel refusé').waitFor()
-    await table.getByText('101 (Alice Martin)').waitFor()
-    await table.getByText('+442079460123').waitFor()
+    const list = page.getByRole('list', { name: 'Alertes' })
+    await list.getByText('Hors des droits, appel refusé').waitFor()
+    await list.getByText('101 (Alice Martin)').waitFor()
+    await list.getByText('+442079460123').waitFor()
     await page.getByRole('button', { name: /^Acquitter l'alerte International/ }).click()
     await page.getByText('Alerte acquittée.').waitFor()
     await page.getByText('Aucune alerte.').waitFor()
@@ -751,17 +751,17 @@ try {
     receiver.answer = () => 204
     await receiver.waitFor((e, d) => e?.id === first.event.id && d !== first, 'the retry')
     await page.getByRole('button', { name: `Journal des envois à ${url}` }).click()
-    const log = page.getByRole('table', { name: `Journal des envois à ${url}` })
+    const log = page.getByRole('list', { name: `Journal des envois à ${url}` })
     await log.waitFor()
+    const row = log.getByRole('listitem').filter({ hasText: first.event.id })
     // Read again until the retry's outcome is in.
-    for (let i = 0; i < 30 && !(await log.getByText(first.event.id).locator('xpath=ancestor::tr').getByText('Livré').count()); i++) {
+    for (let i = 0; i < 30 && !(await row.getByText('Livré').count()); i++) {
       await page.getByRole('button', { name: 'Actualiser le journal' }).click()
       await page.waitForTimeout(200)
     }
-    const row = log.getByText(first.event.id).locator('xpath=ancestor::tr')
     await row.getByText('Livré').waitFor()
     await row.getByText('réponse 204').waitFor()
-    await row.getByRole('cell', { name: '2', exact: true }).waitFor()
+    await row.getByRole('definition').getByText('2', { exact: true }).waitFor()
     await log.getByText('Appel manqué').first().waitFor()
     // The missed call sent again: the same event, the same id.
     const missedId = receiver.received.find(d => d.event?.type === 'call.missed').event.id

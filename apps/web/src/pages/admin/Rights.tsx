@@ -1,4 +1,4 @@
-import { Alert, Button, List, NativeSelect, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography } from '@linagora/twake-mui'
+import { Alert, Button, List, Stack, TextField as MuiTextField, Typography } from '@linagora/twake-mui'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { OUTBOUND_CAPS, TRUNK_OUTBOUND_CLASSES, type AdminUser, type OutboundProfile, type OutboundSettings } from '@twake/telephony-client'
 import { CapFields } from '../../admin/CapFields.js'
@@ -395,67 +395,39 @@ export const Rights = () => {
           {t('admin.rights.peopleHelp')}
         </Typography>
         {users.length ? (
-          <TableContainer role="region" tabIndex={0} aria-label={t('admin.rights.people')}>
-            <Table size="small">
-              <caption className="u-visuallyhidden">{t('admin.rights.people')}</caption>
-              <TableHead>
-                <TableRow>
-                  <TableCell component="th" scope="col">
-                    {t('admin.rights.person')}
-                  </TableCell>
-                  <TableCell component="th" scope="col">
-                    {t('admin.rights.extension')}
-                  </TableCell>
-                  <TableCell component="th" scope="col">
-                    {t('admin.rights.profile')}
-                  </TableCell>
-                  <TableCell component="th" scope="col">
-                    <span className="u-visuallyhidden">{t('admin.rights.apply')}</span>
-                  </TableCell>
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {users.map(u => {
-                  const name = u.displayName ?? u.userId
-                  const value = chosen[u.userId] ?? NONE
-                  return (
-                    <TableRow key={u.userId}>
-                      <TableCell component="th" scope="row">
-                        {name}
-                      </TableCell>
-                      <TableCell>{u.extension}</TableCell>
-                      <TableCell>
-                        <NativeSelect
-                          inputProps={{
-                            'aria-label': t('admin.rights.profileOf', { name })
-                          }}
-                          value={value}
-                          onChange={e =>
-                            setChosen(c => ({
-                              ...c,
-                              [u.userId]: e.target.value
-                            }))
-                          }
-                          disabled={busy}
-                        >
-                          {options.map(o => (
-                            <option key={o.value} value={o.value}>
-                              {o.label}
-                            </option>
-                          ))}
-                        </NativeSelect>
-                      </TableCell>
-                      <TableCell>
-                        <Button variant="outlined" onClick={() => void assign(u)} disabled={busy || value === assigned(u.userId)} aria-label={t('admin.rights.applyFor', { name })}>
-                          {t('admin.rights.apply')}
-                        </Button>
-                      </TableCell>
-                    </TableRow>
-                  )
-                })}
-              </TableBody>
-            </Table>
-          </TableContainer>
+          <List aria-label={t('admin.rights.people')}>
+            {users.map(u => {
+              const name = u.displayName ?? u.userId
+              const value = chosen[u.userId] ?? NONE
+              return (
+                <EntityRow
+                  key={u.userId}
+                  title={name}
+                  note={`${t('admin.rights.extension')} ${u.extension}`}
+                  actions={
+                    <>
+                      <MuiTextField
+                        select
+                        value={value}
+                        onChange={e => setChosen(c => ({ ...c, [u.userId]: e.target.value }))}
+                        disabled={busy}
+                        slotProps={{ select: { native: true }, htmlInput: { 'aria-label': t('admin.rights.profileOf', { name }) } }}
+                      >
+                        {options.map(o => (
+                          <option key={o.value} value={o.value}>
+                            {o.label}
+                          </option>
+                        ))}
+                      </MuiTextField>
+                      <Button variant="outlined" onClick={() => void assign(u)} disabled={busy || value === assigned(u.userId)} aria-label={t('admin.rights.applyFor', { name })}>
+                        {t('admin.rights.apply')}
+                      </Button>
+                    </>
+                  }
+                />
+              )
+            })}
+          </List>
         ) : (
           <Typography component="p" variant="body2" color="textSecondary">
             {t('admin.rights.nobody')}
