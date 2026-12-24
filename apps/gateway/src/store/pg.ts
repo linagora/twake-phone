@@ -33,7 +33,7 @@ const NUMBER_DECISIONS_TURN = "SELECT pg_advisory_xact_lock(hashtextextended('nu
 // The rows as the tables hold them (migrations/), as pg hands them: timestamptz as Date, NULL as null. `query<Row>`
 // is a claim the compiler cannot check: the storage contract (contract.ts), run against PostgreSQL, is what checks it.
 type Timestamp = Date | string
-type ProviderRow = { tenant_id: string; site: string; type: string; config: unknown }
+type ProviderRow = { tenant_id: string; site: string; type: string; config: unknown; suspended: boolean }
 type IntegrationRow = { tenant_id: string; kind: IntegrationKind; type: string; config: unknown; secrets_enc: string }
 const integration = (r: IntegrationRow): TenantIntegration => ({ tenantId: r.tenant_id, kind: r.kind, type: r.type, config: r.config, secretsEnc: r.secrets_enc })
 type MappingRow = { tenant_id: string; user_id: string; extension: string; display_name: string | null; department: string | null; source: MappingSource; synced_at: Timestamp | null }
@@ -411,16 +411,16 @@ export class PgStore implements ReplicaStore {
   }
 
   async listProviders(): Promise<ProviderRecord[]> {
-    const { rows } = await this.system('listProviders').query<ProviderRow>('SELECT tenant_id, site, type, config FROM provider_configs ORDER BY id')
-    return rows.map(r => ({ tenantId: r.tenant_id, site: r.site, type: r.type, config: r.config }))
+    const { rows } = await this.system('listProviders').query<ProviderRow>('SELECT tenant_id, site, type, config, suspended FROM provider_configs ORDER BY id')
+    return rows.map(r => ({ tenantId: r.tenant_id, site: r.site, type: r.type, config: r.config, ...(r.suspended ? { suspended: true as const } : {}) }))
   }
 
   async upsertProvider(r: ProviderRecord) {
     await this.queryAs(
       r.tenantId,
-      `INSERT INTO provider_configs (tenant_id, site, type, config) VALUES ($1, $2, $3, $4)
-       ON CONFLICT (tenant_id, site) DO UPDATE SET type = EXCLUDED.type, config = EXCLUDED.config`,
-      [r.tenantId, r.site ?? 'default', r.type, JSON.stringify(r.config)]
+      `INSERT INTO provider_configs (tenant_id, site, type, config, suspended) VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (tenant_id, site) DO UPDATE SET type = EXCLUDED.type, config = EXCLUDED.config, suspended = EXCLUDED.suspended`,
+      [r.tenantId, r.site ?? 'default', r.type, JSON.stringify(r.config), !!r.suspended]
     )
   }
 

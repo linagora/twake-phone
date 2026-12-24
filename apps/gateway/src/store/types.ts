@@ -7,6 +7,8 @@ export interface ProviderRecord {
   type: string
   /** JSON as stored: secrets appear as references, resolved when the provider is built. */
   config: unknown
+  /** Kept and not served: its organisation no longer has the phone. */
+  suspended?: true
 }
 
 export type IntegrationKind = 'operator' | 'voicemail'

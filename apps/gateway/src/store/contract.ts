@@ -40,6 +40,11 @@ export const storeContract = (name: string, make: () => Promise<Store>, replica:
       const all = await s.listProviders()
       expect(all).toHaveLength(2)
       expect(all.find(p => p.tenantId === 'A')?.config).toEqual({ mi: { host: 'y' } })
+      // Suspended and served again: the configuration is kept.
+      await s.upsertProvider({ tenantId: 'B', type: 'opensips', config: { mi: { host: 'z' } }, suspended: true })
+      expect((await s.listProviders()).map(p => [p.tenantId, p.suspended])).toEqual([['A', undefined], ['B', true]])
+      await s.upsertProvider({ tenantId: 'B', type: 'opensips', config: { mi: { host: 'z' } } })
+      expect((await s.listProviders()).find(p => p.tenantId === 'B')).toEqual({ tenantId: 'B', site: 'default', type: 'opensips', config: { mi: { host: 'z' } } })
       await s.close()
     })
 

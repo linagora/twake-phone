@@ -1,0 +1,94 @@
+import { readPlatformQueue, type PlatformQueueClient, type PlatformQueueOptions } from './platform-queue.js'
+import type { StoredOpensipsConfig } from './providers.js'
+import type { ProviderRegistry } from './registry.js'
+import type { ProviderRecord, Store } from './store/types.js'
+
+/** `refused`: the organisation has seats and cannot be given a provider configuration. */
+export type OrganisationOutcome = 'applied' | 'unchanged' | 'refused' | 'ignored'
+
+export interface OrganisationPhonesOptions {
+  store: Store
+  registry: ProviderRegistry
+  /** The provider configuration of an organisation that has none; undefined when it cannot be given one. */
+  settingsFor: (tenantId: string) => Pick<ProviderRecord, 'type' | 'config'> | undefined
+  log?: { warn: (o: object, msg: string) => void; error: (o: object, msg: string) => void }
+}
+
+const ORGANISATION = 'organisation'
+/** The account table of OpenSIPS takes no longer domain. */
+const DOMAIN_MAX = 64
+
+const hostOf = (address: string | undefined) => address?.replace(/:\d+$/, '')
+
+/**
+ * The provider configuration of an organisation that gets the phone: the deployment's own, on the SIP domain
+ * `<organisation>.<SIP domain of the platform>`. Its event listener takes a free port: the deployment's is in use.
+ * Nothing for an organisation whose id is no DNS label, or whose domain the account table cannot hold.
+ */
+export const opensipsSettingsFor =
+  (base: StoredOpensipsConfig, sipDomain: string) =>
+  (tenantId: string): { type: 'opensips'; config: StoredOpensipsConfig } | undefined => {
+    const label = tenantId.toLowerCase()
+    const domain = `${label}.${sipDomain.toLowerCase()}`
+    if (!/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(label) || domain.length > DOMAIN_MAX) return undefined
+    const { events, ...deployment } = base
+    const [listen, advertise] = [hostOf(events?.listen), hostOf(events?.advertise)]
+    return {
+      type: 'opensips',
+      config: { ...deployment, domain, ...(events ? { events: { miUrl: events.miUrl, ...(listen ? { listen } : {}), ...(advertise ? { advertise } : {}), ...(events.from ? { from: events.from } : {}) } } : {}) }
+    }
+  }
+
+/**
+ * Which organisations have the phone, kept from the organisation events of the platform: seats give an organisation
+ * its provider configuration and start its provider, no seat (or the organisation deleted) suspends it. The
+ * configuration, the extensions and the trunks are kept: they serve again when the seats come back.
+ */
+export class OrganisationPhones {
+  constructor(private readonly opts: OrganisationPhonesOptions) {}
+
+  /** Applying an event again changes nothing. Rejects when the store or the SIP server fails: the event is to be given again. */
+  async apply(event: string, message: unknown): Promise<OrganisationOutcome> {
+    const { store, registry, log } = this.opts
+    const body = (typeof message === 'object' && message !== null ? message : {}) as Record<string, unknown>
+    const tenantId = typeof body.organizationId === 'string' ? body.organizationId : undefined
+    // An update that says nothing of the seats is about something else.
+    const seats = event === 'b2b.organization.deleted' ? 0 : event === 'b2b.organization.updated' && typeof body.phoneSeats === 'number' ? body.phoneSeats : undefined
+    if (!tenantId || seats === undefined) return 'ignored'
+    // Without a valid time it counts as the oldest, as a member event does.
+    const at = (typeof body.timestamp === 'string' && Date.parse(body.timestamp)) || 0
+    const known = (await store.getOperatorState(tenantId, ORGANISATION)) as { at?: number } | undefined
+    if (at < (known?.at ?? 0)) return 'unchanged'
+    // Before the rest: an event given again after a crash in between is not older than itself, and does it again.
+    await store.putOperatorState(tenantId, ORGANISATION, { seats, at })
+
+    const has = seats > 0
+    const record = (await store.listProviders()).find(r => r.tenantId === tenantId)
+    let changed = false
+    if (!record && has) {
+      const settings = this.opts.settingsFor(tenantId)
+      if (!settings) {
+        log?.warn({ tenantId }, 'organisation event: seats given to an organisation that cannot have a SIP domain of its own, nothing written')
+        return 'refused'
+      }
+      await store.upsertProvider({ tenantId, ...settings })
+      changed = true
+    } else if (record && !record.suspended !== has) {
+      const { suspended: _, ...kept } = record
+      await store.upsertProvider(has ? kept : { ...kept, suspended: true })
+      changed = true
+    }
+    await this.follow()
+    // Each time, not only when it changed: a crash after the record was suspended left the domain served.
+    if (!has) await registry.release(tenantId)
+    return changed ? 'applied' : 'unchanged'
+  }
+
+  /** Starts and closes the providers after the stored records: what another Gateway of the deployment applied too. */
+  async follow() {
+    for (const { tenantId, err } of await this.opts.registry.follow(await this.opts.store.listProviders())) this.opts.log?.error({ err, tenantId }, 'organisation: its provider could not be started')
+  }
+}
+
+export const consumeOrganisationEvents = (client: PlatformQueueClient, phones: OrganisationPhones, options?: PlatformQueueOptions) =>
+  readPlatformQueue(client, { exchange: 'b2b', routingKey: 'b2b.organization.*', queue: 'twake-phone.organizations' }, (event, message) => phones.apply(event, message), options)

@@ -10,6 +10,7 @@ import { authenticatorFromEnv, oidcFromEnv } from './auth.js'
 import { sweepDialIns, webhookKeyFromEnv } from './conference-sweep.js'
 import { contactSearchFromEnv } from './contact-search.js'
 import { parseKey } from './crypto.js'
+import { OrganisationPhones, consumeOrganisationEvents, opensipsSettingsFor } from './organisation-phones.js'
 import { StoreDirectory, accessNumberInUse, meetAccessMismatch, reservedInUse } from './directory.js'
 import { PgEventBus } from './events.js'
 import { refuseOwnDatabase, storedOpensipsFactory, turnFromEnv, type StoredOpensipsConfig } from './providers.js'
@@ -272,6 +273,18 @@ if (memberAccounts) {
 if (languages) {
   const userSettings = consumeUserSettings(new RabbitMQClient({ url: need('RABBITMQ_URL'), logger: log }), need('USER_SETTINGS_EXCHANGE'), languages, { log })
   app.addHook('onClose', userSettings.close)
+}
+// With one SIP server for every organisation (MULTI_TENANT), the organisation events of the platform say who has the
+// phone: seats give an organisation the deployment's settings on a SIP domain of its own, their loss suspends it.
+const deployment = (await store.listProviders()).find(p => p.tenantId === tenant && p.type === 'opensips')?.config as StoredOpensipsConfig | undefined
+if (env.RABBITMQ_URL && env.MULTI_TENANT === '1' && deployment) {
+  const phones = new OrganisationPhones({ store, registry, settingsFor: opensipsSettingsFor(deployment, env.SIP_DOMAIN ?? deployment.domain), log })
+  const organisationEvents = consumeOrganisationEvents(new RabbitMQClient({ url: env.RABBITMQ_URL, logger: log }), phones, { log })
+  app.addHook('onClose', organisationEvents.close)
+  // One Gateway reads the queue: the others follow what it stored.
+  const following = setInterval(() => void phones.follow().catch((err: unknown) => log.warn({ err }, 'organisations: the stored providers not followed')), 60_000)
+  following.unref()
+  app.addHook('onClose', async () => clearInterval(following))
 }
 // Extensions and groups kept from before step 6a that are emergency numbers (or other short numbers of the French
 // plan): a call to them goes to the operator, never to whoever has them. Said at each start until changed.

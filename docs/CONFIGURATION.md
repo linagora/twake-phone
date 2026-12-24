@@ -76,6 +76,14 @@ Avec `USER_SETTINGS_EXCHANGE`, l'exchange où les réglages communs de Twake pub
 - La file `twake-phone.user-settings` est déclarée au premier démarrage, avec les mêmes arguments que `twake-phone.members`.
 - Le message porte tous les réglages de la personne. La passerelle ne garde que la langue, et seulement pour un membre d'une organisation qui a la téléphonie, reconnu à son e-mail. Elle ne la connaît qu'après un premier changement dans Twake.
 
+Avec `MULTI_TENANT=1`, les événements `b2b.organization.*` disent quelles organisations ont la téléphonie, lus sur la file `twake-phone.organizations` (mêmes arguments que `twake-phone.members`).
+
+- `b2b.organization.updated` porte `organizationId`, `phoneSeats` et `timestamp`. Des sièges donnent à l'organisation la configuration du déploiement (celle de `DEFAULT_TENANT`) sur son propre domaine SIP, `<organisation>.<SIP_DOMAIN>`, et démarrent son provider. Rien n'est écrit pour une organisation sans siège.
+- Sans siège, ou à `b2b.organization.deleted`, l'organisation est suspendue : OpenSIPS ne sert plus son domaine dans les 30 s, ses comptes SIP sont supprimés, un appel en cours se termine de lui-même. Sa configuration, ses postes et ses trunks restent en base et resservent au retour des sièges.
+- Une organisation dont l'identifiant n'est pas un label DNS, ou dont le domaine dépasse 64 caractères, n'est pas servie : le journal le dit.
+- Une organisation qui avait déjà sa ligne dans `provider_configs` la garde telle quelle, domaine compris.
+- Les autres passerelles du déploiement suivent ce qui est en base, dans la minute.
+
 ## Recherche de contacts
 
 La passerelle cherche parmi les membres de l'organisation et dans les contacts de la personne (Common Contacts, l'API `POST /api/people/search` du side service du calendrier) avec deux variables, à renseigner ensemble. Sans elles, l'app n'a pas de recherche.
