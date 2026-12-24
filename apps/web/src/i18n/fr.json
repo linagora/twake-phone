@@ -246,6 +246,7 @@
   "admin.flowInUse": "Un standard mène à ce parcours : changez ou retirez le standard d'abord.",
   "admin.flowKindInvalid": "Choisissez un type.",
   "call.endedAnsweredElsewhere": "Appel de {who} pris sur un autre poste.",
+  "call.endedNoNetwork": "L'appel avec {who} n'a pas pu commencer : ce navigateur n'a trouvé aucun réseau pour lui. Vérifiez votre connexion, puis réessayez.",
   "settings.notifications": "Notifications d'appel",
   "settings.notificationsHint": "Quand aucune fenêtre de TwakePhone n'est ouverte, ce navigateur vous montre vos appels : cliquez sur la notification pour répondre. Le navigateur doit rester lancé.",
   "settings.notificationsOn": "Activées sur ce navigateur.",

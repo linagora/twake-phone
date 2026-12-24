@@ -24,3 +24,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Crash-- (CTO), 2026-12-24, in review, for the bound. The 3 s: default choice made while implementing, not yet confirmed by Khaled Ferjani.
 - Why: the request to the Gateway has no time limit of its own, so a Gateway that neither answers nor refuses left the call ringing after the click. Old credentials still carry the call when the relay is not needed; no answer carries none.
 - Scope: `packages/softphone/src/index.ts` (`freshIceServers`). The `getSession` the application gives is left as it is: the softphone bounds its own wait.
+
+## 2026-12-24, [Architecture] A call gathers its ICE candidates for five seconds at most
+
+- Decision: a call placed or answered gathers its ICE candidates for 5 s at most, then goes with the ones found. With none, the call ends and the person reads that the browser found no network for it. This limit starts once the microphone is open, after the 3 s of "A call waits three seconds at most for new ICE servers".
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori (maintainer).
+- Why: JsSIP sends a call only when the gathering is over and sets no limit, so a gathering that does not end leaves the person on "call in progress" without anyone called.
+- Scope: `packages/softphone/src/index.ts` (`limitGathering`). A relay that answers after 5 s is left out of the call: its audio fails when the relay is the only way.

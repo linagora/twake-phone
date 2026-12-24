@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { answeredElsewhere, assertedIdentity, Softphone, type RingerLike, type SoftCall, type UserAgentLike } from './index.js'
 
 /** The ringtone as the test sees it: whether it rings, where it goes, and whether the browser "blocks" it. */
@@ -322,6 +322,72 @@ describe('Softphone', () => {
       } finally {
         vi.useRealTimers()
       }
+    })
+  })
+
+  describe('when the ICE gathering of a call never ends', () => {
+    beforeEach(() => void vi.useFakeTimers())
+    afterEach(() => void vi.useRealTimers())
+    /** JsSIP's terminate() before the far end answered: the call fails here. */
+    const failing = (s: FakeSession, cause: string) => s.terminate.mockImplementation(() => void s.emit('failed', { originator: 'local', cause }))
+
+    it('sends the call after five seconds with the candidates found', async () => {
+      const { phone, ua } = await setup()
+      const call = await phone.call('102')
+      const s = ua().lastCall!
+      const ready = vi.fn()
+      s.emit('connecting', {})
+      s.emit('icecandidate', { candidate: {}, ready })
+      await vi.advanceTimersByTimeAsync(4_999)
+      expect(ready).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(ready).toHaveBeenCalledTimes(1)
+      expect(s.terminate).not.toHaveBeenCalled()
+      expect(call.state).toBe('new')
+    })
+
+    it('ends the call after five seconds, saying there is no network, when no candidate was found', async () => {
+      const { phone, ua } = await setup()
+      const call = await phone.call('102')
+      const s = ua().lastCall!
+      failing(s, 'Canceled')
+      s.emit('connecting', {})
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(call.state).toBe('ended')
+      expect(call.endReason).toBe('no-network')
+    })
+
+    it('ends a call answered here the same way', async () => {
+      const { ua, incoming } = await setup()
+      const s = new FakeSession('incoming')
+      failing(s, 'Rejected')
+      ua().emit('newRTCSession', { originator: 'remote', session: s })
+      await incoming[0]!.answer()
+      s.emit('sdp', { originator: 'remote' })
+      s.emit('connecting', {})
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(incoming[0]!.endReason).toBe('no-network')
+    })
+
+    it('leaves alone a call whose gathering ended in time, or that ended meanwhile', async () => {
+      const { phone, ua } = await setup()
+      await phone.call('102')
+      const s = ua().lastCall!
+      const ready = vi.fn()
+      s.emit('connecting', {})
+      s.emit('icecandidate', { candidate: {}, ready })
+      s.emit('sdp', { originator: 'local' })
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(ready).not.toHaveBeenCalled()
+      s.emit('failed', { originator: 'remote', cause: 'Busy' })
+
+      const call = await phone.call('102')
+      const given = ua().lastCall!
+      given.emit('connecting', {})
+      given.emit('failed', { originator: 'local', cause: 'Canceled' })
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(given.terminate).not.toHaveBeenCalled()
+      expect(call.endReason).toBe('cancelled')
     })
   })
 

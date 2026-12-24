@@ -33,7 +33,8 @@ const REASON_KEY: Record<NonNullable<SoftCall['endReason']>, Key> = {
   dnd: 'call.endedDnd',
   'answered-elsewhere': 'call.endedAnsweredElsewhere',
   refused: 'call.endedRefusedNotAllowed',
-  conference: 'call.endedConference'
+  conference: 'call.endedConference',
+  'no-network': 'call.endedNoNetwork'
 }
 
 /** Why the SIP server did not put a number through to the public network (step 6): an emergency number first. */

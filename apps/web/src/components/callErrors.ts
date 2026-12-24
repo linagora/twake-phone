@@ -16,7 +16,8 @@ const TRANSFER_REASON_KEY: Record<EndReason, Key> = {
   dnd: 'call.errorTransferDnd',
   'answered-elsewhere': 'call.errorTransferFailed',
   refused: 'call.errorTransferNotAllowed',
-  conference: 'call.errorTransferFailed'
+  conference: 'call.errorTransferFailed',
+  'no-network': 'call.errorTransferFailed'
 }
 
 const CODE_KEY: Partial<Record<CallError['code'], Key>> = {
