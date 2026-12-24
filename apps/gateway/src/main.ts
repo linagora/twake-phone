@@ -106,7 +106,7 @@ if (seed && env.TRUNK_PASSWORD) log.warn('TRUNK_PASSWORD: the trunk is in the da
 const turn = turnFromEnv(env)
 const registry = new ProviderRegistry(await store.listProviders(), [storedOpensipsFactory({ store, logger: log, ...(key ? { key } : {}), ...(turn ? { turn } : {}) })])
 checkOrgAdminRoles(env, registry)
-await checkNumbersOnce(store, registry.tenants())
+await checkNumbersOnce(env, store, registry.tenants())
 
 // LiveKit SIP sees OpenSIPS only: it takes calls from MEET_INBOUND_ADDRESSES (OpenSIPS's address, comma-separated:
 // required, LiveKit refuses an inbound trunk without), places its dial-out calls to MEET_OUTBOUND_ADDRESS (OpenSIPS's

@@ -207,9 +207,11 @@ export const sharesNumbers = (numbers: readonly NumberBlock[], others: readonly 
 
 /**
  * `tenants`: those with a provider only. The numbers of the others carry no call, and one of them entering a number
- * that is not its own must not keep the Gateway from starting.
+ * that is not its own must not keep the Gateway from starting. With MULTI_TENANT=1 nothing is checked here: a number
+ * is confirmed for one organisation at a time, and the other one waits (number-claims.ts).
  */
-export const checkNumbersOnce = async (store: Pick<Store,'listTrunks' | 'listDids'>, tenants: readonly string[]): Promise<void> => {
+export const checkNumbersOnce = async (env: NodeJS.ProcessEnv, store: Pick<Store,'listTrunks' | 'listDids'>, tenants: readonly string[]): Promise<void> => {
+  if (env.MULTI_TENANT === '1') return
   const seen: (NumberBlock & { tenantId: string })[] = []
   for (const tenantId of tenants) {
     const [trunks, dids] = await Promise.all([store.listTrunks(tenantId), store.listDids(tenantId)])
