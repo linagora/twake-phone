@@ -53,6 +53,13 @@ describe('the language of the common settings', () => {
     expect((await me('alice', 'acme')).language).toBe('fr')
   })
 
+  it('takes the last of two messages that carry no version', async () => {
+    const { said, me } = await setup()
+    await said('alice@acme.example', 'fr', undefined, { version: undefined })
+    await said('alice@acme.example', 'en', undefined, { version: undefined })
+    expect((await me('alice', 'acme')).language).toBe('en')
+  })
+
   it('takes the messages again of a language kept before versions were', async () => {
     const { store, said, me } = await setup()
     await store.putOperatorState('acme', 'language:uuid-alice', { language: 'fr', at: 9000 })
