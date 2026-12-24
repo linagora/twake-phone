@@ -19,11 +19,24 @@ writeFileSync(join(tmp, 'cert.pem'), 'test')
 writeFileSync(join(tmp, 'key.pem'), 'test')
 writeFileSync(join(tmp, 'opensips'), '#!/bin/sh\nexit 0\n')
 chmodSync(join(tmp, 'opensips'), 0o755)
+// The names of the tests, without a DNS: they resolve, but those in UNKNOWN, and LATE from the third try on.
+const bin = join(tmp, 'bin')
+mkdirSync(bin)
+writeFileSync(
+  join(bin, 'getent'),
+  `#!/bin/sh
+echo "$2" >> "$CFG_OUT.names"
+case " \${UNKNOWN:-} " in *" $2 "*) exit 2 ;; esac
+[ "$2" != "\${LATE:-}" ] || [ "$(grep -cxF "$2" "$CFG_OUT.names")" -ge 3 ]
+`
+)
+writeFileSync(join(bin, 'sleep'), '#!/bin/sh\n')
+for (const command of ['getent', 'sleep']) chmodSync(join(bin, command), 0o755)
 
 const renderWhole = (env: Record<string, string> = {}) => {
   const out = join(tmp, `opensips-${Math.random().toString(36).slice(2)}.cfg`)
   const run = spawnSync('sh', [join(dir, 'entrypoint.sh')], {
-    env: { PATH: process.env.PATH ?? '/usr/bin:/bin', CFG_TEMPLATE: join(dir, 'opensips.cfg.tpl'), CFG_OUT: out, OPENSIPS_BIN: join(tmp, 'opensips'), TLS_CERT: join(tmp, 'cert.pem'), TLS_KEY: join(tmp, 'key.pem'), ...env },
+    env: { PATH: `${bin}:${process.env.PATH ?? '/usr/bin:/bin'}`,CFG_TEMPLATE: join(dir, 'opensips.cfg.tpl'), CFG_OUT: out, OPENSIPS_BIN: join(tmp, 'opensips'), TLS_CERT: join(tmp, 'cert.pem'), TLS_KEY: join(tmp, 'key.pem'), ...env },
     encoding: 'utf8'
   })
   return { status: run.status, stderr: run.stderr, cfg: run.status === 0 ? readFileSync(out, 'utf8') : '' }
@@ -43,6 +56,20 @@ const render = (env: Record<string, string> = {}) => {
 describe.skipIf(!hasEnvsubst)('docker/opensips', () => {
   it('looks a name up as written, as the Gateway does when it checks the addresses of a trunk', () => {
     expect(render().cfg).toMatch(/^dns_use_search_list=no$/m)
+  })
+
+  it('does not start when a name it announces does not resolve, since OpenSIPS would start without that socket; a DNS that is late is waited for', () => {
+    for (const [env, error] of [
+      [{ SIP_DOMAIN: 'sip.example.test', UNKNOWN: 'sip.example.test' }, /SIP_DOMAIN=sip\.example\.test does not resolve/],
+      [{ TRUNK_ADVERTISE: 'trunk.example.test:5070', UNKNOWN: 'trunk.example.test' }, /TRUNK_ADVERTISE=trunk\.example\.test does not resolve/]
+    ] as const) {
+      const { status, stderr } = render(env)
+      expect(status, JSON.stringify(env)).toBe(1)
+      expect(stderr).toMatch(error)
+    }
+    const late = render({ SIP_DOMAIN: 'sip.example.test', LATE: 'sip.example.test' })
+    expect(late.status).toBe(0)
+    expect(late.cfg).toContain('as sip.example.test:8089')
   })
 
   it("gives Wazo's lines a socket of their own, on another address than the mailboxes', and nothing at all when they are off (step 11c-1, ADR 0027)", () => {

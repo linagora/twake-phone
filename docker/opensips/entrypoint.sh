@@ -507,6 +507,22 @@ else
   METRICS_MODULES='# None: no metrics (OPENSIPS_METRICS_PORT empty).'
 fi
 
+# OpenSIPS starts without the sockets whose advertised name does not resolve, and looks healthy: refused here, once a
+# DNS that is late at boot has had 30 tries.
+must_resolve() {
+  tries=1
+  until getent ahosts "$2" >/dev/null; do
+    if [ "$tries" -ge 30 ]; then
+      echo "$1=$2 does not resolve: OpenSIPS announces this name and cannot listen without its address" >&2; exit 1
+    fi
+    [ "$tries" -gt 1 ] || echo "$1=$2 does not resolve yet: trying again" >&2
+    tries=$((tries + 1))
+    sleep 1
+  done
+}
+must_resolve SIP_DOMAIN "$SIP_DOMAIN"
+if [ -n "$TRUNK_ADVERTISE" ]; then must_resolve TRUNK_ADVERTISE "${TRUNK_ADVERTISE%%:*}"; fi
+
 if [ ! -f "$TLS_CERT" ] || [ ! -f "$TLS_KEY" ]; then
   echo "No certificate at $TLS_CERT: making a self-signed one for $SIP_DOMAIN (dev and CI only)" >&2
   mkdir -p "$(dirname "$TLS_CERT")" "$(dirname "$TLS_KEY")"
