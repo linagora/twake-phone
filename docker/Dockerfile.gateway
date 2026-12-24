@@ -16,4 +16,4 @@ ENV NODE_ENV=production PORT=8080
 EXPOSE 8080
 USER node
 ENTRYPOINT ["/usr/bin/tini", "--"]
-CMD ["node", "apps/gateway/dist/main.js"]
+CMD ["node", "--import", "./apps/gateway/dist/instrument.js", "apps/gateway/dist/main.js"]

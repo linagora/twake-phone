@@ -251,20 +251,23 @@ export class PgStore implements ReplicaStore {
   /** Transactions run again after a deadlock or a serialization failure (inTransaction): read by the tests. */
   private retried = 0
 
-  constructor(connectionString: string) {
+  constructor(
+    connectionString: string,
+    private readonly log: { warn(what: unknown, message?: string): void } = console
+  ) {
     this.pool = new pg.Pool({ connectionString, max: 10 })
     this.leasePool = new pg.Pool({ connectionString, max: 1 })
     // Times read and written in ISO whatever the server's or the role's DateStyle (fourth review 10b, n°8): pg reads
     // ISO dates only, and a time sent back as text must read as the same one. Queued before any query of the client.
     for (const pool of [this.pool, this.leasePool]) pool.on('connect', client => void client.query("SET DateStyle = 'ISO, MDY'").catch(() => undefined))
     // Postgres closing an idle connection (restart, failover, kill) is emitted on the pool: without a listener it ends the process. The pool drops that client and connects again on the next query.
-    for (const pool of [this.pool, this.leasePool]) pool.on('error', err => console.warn('postgres closed an idle connection, the pool reconnects on the next query', err))
+    for (const pool of [this.pool, this.leasePool]) pool.on('error', err => this.log.warn({ err }, 'postgres closed an idle connection, the pool reconnects on the next query'))
   }
 
   /**
    * Applies the SQL files of migrations/ not yet applied, in order, each in a transaction: one Gateway at a time (two
    * started at once, the second waits, then finds them applied). The wait is said every `waitLogMs` (a Gateway stuck
-   * in a migration holds the others): `log` (console.warn by default).
+   * in a migration holds the others): `log` (the store's logger by default).
    */
   async migrate(options: { waitLogMs?: number; pollMs?: number; log?: (message: string) => void } = {}) {
     const client = await this.pool.connect()
@@ -278,7 +281,7 @@ export class PgStore implements ReplicaStore {
         if (rows[0]?.ok) break
         if (Date.now() - said >= (options.waitLogMs ?? 10_000)) {
           said = Date.now()
-          ;(options.log ?? console.warn)(`database migrations: waiting for another Gateway that applies them (${Math.round((said - started) / 1000)} s)`)
+          ;(options.log ?? (message => this.log.warn(message)))(`database migrations: waiting for another Gateway that applies them (${Math.round((said - started) / 1000)} s)`)
         }
         await new Promise(resolve => setTimeout(resolve, options.pollMs ?? 250))
       }

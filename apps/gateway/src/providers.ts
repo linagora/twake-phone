@@ -103,7 +103,7 @@ export const storedOpensipsFactory = ({ store, key, env = process.env, provision
           schema = undefined
           throw err
         }))
-      ensureSchema().catch((err: unknown) => console.error(`OpenSIPS subscriber database of tenant ${tenantId} not ready: ${err instanceof Error ? err.message : String(err)}`))
+      ensureSchema().catch((err: unknown) => (logger?.error ? logger : console).error?.(`OpenSIPS subscriber database of tenant ${tenantId} not ready: ${err instanceof Error ? err.message : String(err)}`))
       const secrets = new SipSecrets({
         store,
         key,
