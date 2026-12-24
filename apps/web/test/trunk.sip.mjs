@@ -1391,7 +1391,7 @@ try {
       await gone([first.callId])
       // Two at the same time: the next one is busy, not a try.
       const held = [p301.dial(MEET_NUMBER, { giveUpMs: 6_000 }), p301.dial(MEET_NUMBER, { giveUpMs: 6_000 })]
-      await allCounted('the two calls of 301', 2, '301')
+      await allCounted('the two calls of 301', 2, `301@${TENANT}`)
       if (MEET_CALLS_PER_CALLER === 2) refusedFor('the third call of 301 at the same time', (await p301.dial(MEET_NUMBER, { giveUpMs: 3_000 })).final, 486, 'meet-busy')
       const pair = await Promise.all(held)
       expect('the two calls of 301, let through', pair.every(letThrough), pair.map(c => c.final?.first).join(', '))

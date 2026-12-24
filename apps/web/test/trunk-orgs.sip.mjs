@@ -2,7 +2,8 @@
 // same operator, which calls from one address, and both have an extension 101 and 102; gamma has no trunk. Same stack
 // and variables as trunk.sip.mjs (SIP_UDP, SIP_TRUNK, TRUNK_ADVERTISE, OPENSIPS_DB_URL, OPENSIPS_MI_URL), and
 // the stack's TRUNK_DENSITY, to run after it, never at the same time. These steps play LiveKit SIP (SIP_MEET,
-// MEET_SIP_USER, MEET_SIP_PASSWORD, as there) and Wazo's Asterisk (SIP_WAZO_LINES, the stack's socket for its lines).
+// MEET_SIP_USER, MEET_SIP_PASSWORD, MEET_NUMBER, MEET_PIN_TRIES, MEET_CALLS_PER_CALLER, as there) and Wazo's Asterisk
+// (SIP_WAZO_LINES, the stack's socket for its lines).
 // Fictional numbers only. What it writes is removed at the end.
 import { randomBytes } from 'node:crypto'
 import { createSocket } from 'node:dgram'
@@ -24,6 +25,9 @@ const SIP_MEET = process.env.SIP_MEET ?? '127.0.0.1:5090'
 const MEET_SIP_USER = process.env.MEET_SIP_USER ?? 'livekit'
 // The development stack's, never a real one.
 const MEET_SIP_PASSWORD = process.env.MEET_SIP_PASSWORD ?? 'twake-meet-dev-only'
+const MEET_NUMBER = process.env.MEET_NUMBER ?? '8000'
+const MEET_PIN_TRIES = Number(process.env.MEET_PIN_TRIES ?? 10)
+const MEET_CALLS_PER_CALLER = Number(process.env.MEET_CALLS_PER_CALLER ?? 2)
 const SIP_WAZO_LINES = process.env.SIP_WAZO_LINES ?? '127.0.0.2:5096'
 const PASSWORD = 'not-a-real-password'
 /** timer_route[default_trunk] reads the default trunks every 15 s. */
@@ -159,6 +163,37 @@ try {
       expect('its 101 rang', rang(o.phones['101'], call.callId))
       expect("the other organisation's 101 did not", !rang(other.phones['101'], call.callId))
       await o.phones['102'].hangup(call)
+    }
+  })
+
+  await step(`the access number: ${MEET_CALLS_PER_CALLER} calls at the same time (486), and the tries of a PIN (403), are those of a 101 in its own organisation; the 101 of the other one is let through`, async () => {
+    const dial = (o, giveUpMs = 1_500) => o.phones['101'].dial(MEET_NUMBER, { giveUpMs })
+    const refusal = call => (call.final ? `${call.final.status} ${header(call.final, 'twake-call-refused')}`.trim() : 'none')
+    const letThrough = (what, call) => expect(what, !call.final || !header(call.final, 'twake-call-refused'), refusal(call))
+    const inProgress = async () => Number((await mi('profile_get_size', { profile: 'meet_all' })).result?.Profile?.count ?? 0)
+    const counted = async (what, n) => {
+      for (let i = 0; (await inProgress()) !== n; i++) {
+        expect(what, i < 400, `${await inProgress()} calls, not ${n}`)
+        await sleep(100)
+      }
+    }
+    await mi('cache_remove_chunk', { glob: 'pin:*' })
+    try {
+      const held = Array.from({ length: MEET_CALLS_PER_CALLER }, () => dial(acme, 6_000))
+      await counted("the calls of acme's 101", MEET_CALLS_PER_CALLER)
+      letThrough("the call of beta's 101", await dial(beta))
+      const oneMore = await dial(acme)
+      expect("one more call of acme's 101", refusal(oneMore) === '486 meet-busy', refusal(oneMore))
+      for (const call of await Promise.all(held)) letThrough("a call of acme's 101", call)
+      await counted('the end of the calls', 0)
+
+      await mi('cache_store', { system: 'local', attr: `pin:c:101@${acme.tenantId}`, value: String(MEET_PIN_TRIES), expire: 600 })
+      const tried = await dial(acme)
+      expect("a try of acme's 101 past its number", refusal(tried) === '403 pin-tries', refusal(tried))
+      letThrough("the first try of beta's 101", await dial(beta))
+      await counted('the end of the tries', 0)
+    } finally {
+      await mi('cache_remove_chunk', { glob: 'pin:*' })
     }
   })
 
