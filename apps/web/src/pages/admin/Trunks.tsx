@@ -70,12 +70,20 @@ const Fact = ({ term, children }: { term: string; children: ReactNode }) => (
   </div>
 )
 
-const TrunkState = ({ status, available }: { status: TrunkStatus | undefined; available: boolean }) => {
+/** What the Gateway says of the trunks; `active` is known once it answered. */
+interface TrunksStatus {
+  available: boolean
+  active?: boolean
+  items: TrunkStatus[]
+}
+
+const TrunkState = ({ id, of }: { id: string; of: TrunksStatus }) => {
   const { t } = useT()
-  if (!available || !status)
+  const status = of.items.find(s => s.id === id)
+  if (!of.available || !status)
     return (
       <Typography component="p" variant="body2" color="textSecondary">
-        {t('admin.trunk.statusUnknown')}
+        {t(of.active === false ? 'admin.trunk.notActive' : 'admin.trunk.statusUnknown')}
       </Typography>
     )
   return (
@@ -337,10 +345,7 @@ export const Trunks = () => {
   const { client } = useGateway()
   const targets = useTargets(client)
   const [trunks, setTrunks] = useState<Trunk[] | null>(null)
-  const [status, setStatus] = useState<{
-    available: boolean
-    items: TrunkStatus[]
-  }>({ available: false, items: [] })
+  const [status, setStatus] = useState<TrunksStatus>({ available: false, items: [] })
   const [unavailable, setUnavailable] = useState(false)
   const [form, setForm] = useState<TrunkForm>(emptyTrunk)
   const [editing, setEditing] = useState<Trunk | null>(null)
@@ -362,7 +367,7 @@ export const Trunks = () => {
   const asked = useRef(0)
   const readStatus = useCallback(() => {
     const n = ++asked.current
-    const show = (s: { available: boolean; items: TrunkStatus[] }) => {
+    const show = (s: TrunksStatus) => {
       if (n === asked.current) setStatus(s)
     }
     // Its operator (step 10b) with it: what is set at the lines, what became of the records (read from the Gateway's
@@ -671,7 +676,7 @@ export const Trunks = () => {
                     </Fact>
                     {trunk.fallbackTarget ? <Fact term={t('admin.trunk.fallbackTarget')}>{targetLabel(targets, trunk.fallbackTarget)}</Fact> : null}
                   </Facts>
-                  <TrunkState status={status.items.find(s => s.id === trunk.id)} available={status.available} />
+                  <TrunkState id={trunk.id} of={status} />
                   {operator?.trunks?.find(o => o.id === trunk.id)?.lines.length ? <OperatorLines lines={operator.trunks.find(o => o.id === trunk.id)!.lines} /> : null}
                 </div>
                 <Stack direction="row" spacing={1} useFlexGap className="u-flex-wrap">

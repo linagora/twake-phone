@@ -1425,14 +1425,34 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
   const trunksFor = async (tenantId: string) => ({ trunks: providerTrunks(await store.listTrunks(tenantId), options.secretsKey), dids: (await store.listDids(tenantId)).map(publicDid), sites: (await store.listSites(tenantId)).map(publicSite) })
   /** The tenants whose provider has their trunks: the others' are saved and carry no call (GET /admin/trunks/status). */
   const trunksHanded = new Set<string>()
+  /** The trunks each tenant's provider refused as they are kept: the others are handed over without them. */
+  const trunksRefused = new Map<string, ReadonlySet<string>>()
+  /**
+   * Hands the set to the provider without the trunks it refuses, when they `mayBeLeftOut`: one saved before the
+   * provider was there (which alone checks some of it) never keeps the others from their calls. The provider names the
+   * trunk at fault (`trunkId`) and has written nothing then; any other failure is thrown.
+   */
+  const handTrunks = async (tenantId: string, setTrunks: NonNullable<TelephonyProvider['setTrunks']>, set: Awaited<ReturnType<typeof trunksFor>>, mayBeLeftOut: (trunkId: string) => boolean) => {
+    const refused = new Set<string>()
+    const kept = (x: { trunkId: string }) => !refused.has(x.trunkId)
+    for (;;) {
+      try {
+        await setTrunks(set.trunks.filter(t => !refused.has(t.id)), set.dids.filter(kept), set.sites.filter(kept))
+        trunksRefused.set(tenantId, refused)
+        return
+      } catch (err) {
+        const trunkId = (err as { trunkId?: string }).trunkId
+        if (!trunkId || refused.has(trunkId) || !set.trunks.some(t => t.id === trunkId) || !mayBeLeftOut(trunkId)) throw err
+        refused.add(trunkId)
+        if (!trunksRefused.get(tenantId)?.has(trunkId)) app.log.error({ err, tenantId, trunkId }, 'trunk refused by the provider: left out, with its numbers, until it is changed')
+      }
+    }
+  }
   const restoreTrunks = async (tenantId: string, provider: TelephonyProvider) => {
     if (!provider.setTrunks) return
     for (let attempt = 0; !closing; attempt++) {
       try {
-        await inTurn(tenantId, async () => {
-          const { trunks, dids, sites } = await trunksFor(tenantId)
-          await provider.setTrunks!(trunks, dids, sites)
-        })
+        await inTurn(tenantId, async () => handTrunks(tenantId, provider.setTrunks!.bind(provider), await trunksFor(tenantId), () => true))
         trunksHanded.add(tenantId)
         return
       } catch (err) {
@@ -2235,8 +2255,12 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       // `sites`: the sites after the change (those the store keeps now when not given); a trunk removed takes its sites.
       const changeTrunks = async (tenantId: string, apply: ReturnType<typeof trunksOf>, trunks: TrunkRecord[], dids: DidRange[], keep: () => Promise<unknown>, sites?: EmergencySite[]) => {
         const before = await trunksFor(tenantId)
+        const after = providerTrunks(trunks, options.secretsKey)
+        // A trunk refused as it is kept stays left out while another one changes; the one this change is about never is.
+        const refusedBefore = trunksRefused.get(tenantId)
+        const same = (id: string) => JSON.stringify(after.find(t => t.id === id)) === JSON.stringify(before.trunks.find(t => t.id === id))
         const undo = (err: unknown) =>
-          apply(before.trunks, before.dids, before.sites).then(
+          handTrunks(tenantId, apply, before, id => !!refusedBefore?.has(id)).then(
             () => {
               throw err
             },
@@ -2253,7 +2277,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
           return x.number !== t.config.defaultNumber && !inDids(dids.filter(d => d.trunkId === x.trunkId), x.number)
         })
         if (stale) throw Object.assign(new Error(`The site ${stale.id} presents ${stale.number} for its emergency calls: it is a number of the trunk ${stale.trunkId}, so change the number of the site first`), { statusCode: 409, code: 'SITE_NUMBER_IN_USE' })
-        await apply(providerTrunks(trunks, options.secretsKey), dids, kept).catch(undo)
+        await handTrunks(tenantId, apply, { trunks: after, dids, sites: kept }, id => !!refusedBefore?.has(id) && same(id)).catch(undo)
         await keep().catch(undo)
       }
       // A number rings an extension someone holds, or a ring group of the tenant: nothing else; so does a fallback. A
@@ -2271,14 +2295,14 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       })
       // How each trunk is doing now (step 7): its registration and servers, as the SIP server says. `available`: false
       // when the provider cannot say (no control channel) or did not answer (logged): the screen says it does not know.
-      // `active`: false while no provider has the trunks: they are saved, and carry no call yet.
+      // `active`: true once the provider has the trunks; false before: they are saved, and carry no call yet.
       v1.get('/admin/trunks/status', async req => {
         const user = await trunkAdministrator(req)
         trunksOf(user.tenantId)
         const provider = providerOf(user.tenantId)
         if (!provider || !trunksHanded.has(user.tenantId)) return { available: false, active: false, items: [] }
-        if (!provider.getTrunkStatus) return { available: false, items: [] }
-        return trunkStatusOf(user.tenantId, provider)
+        if (!provider.getTrunkStatus) return { available: false, active: true, items: [] }
+        return { active: true, ...(await trunkStatusOf(user.tenantId, provider)) }
       })
       v1.put<{ Params: { id: string } }>('/admin/trunks/:id', async (req, reply) => {
         const user = await trunkAdministrator(req)

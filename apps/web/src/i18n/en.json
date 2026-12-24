@@ -315,6 +315,7 @@
   "admin.trunk.isDefault": "default trunk",
   "admin.trunk.status": "Status",
   "admin.trunk.statusUnknown": "Status unknown for now.",
+  "admin.trunk.notActive": "Saved, not active yet: no call goes through it for now.",
   "admin.trunk.registration": "Registration",
   "admin.trunk.reg.registered": "Registered",
   "admin.trunk.reg.registering": "Registering",

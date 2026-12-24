@@ -379,6 +379,13 @@ describe('the administration screens (step 7)', () => {
     expect(document.activeElement?.textContent).toBe('Trunk operator supprimé.')
   })
 
+  it('says that a trunk is saved and not active yet, not that its state is unknown', async () => {
+    admin({ getTrunkStatus: vi.fn(async () => ({ available: false, active: false, items: [] })) })
+    await render('/admin/trunks', <Trunks />)
+    expect(text()).toContain("Enregistré, pas encore actif : aucun appel n'y passe pour l'instant.")
+    expect(text()).not.toContain('État inconnu')
+  })
+
   it('reads the state of the trunks again after each answer, never in a hidden tab, and no more once gone (review 7 n°5)', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
     let hidden = false

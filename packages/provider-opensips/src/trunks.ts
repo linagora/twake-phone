@@ -175,14 +175,16 @@ interface Projection {
   registrant: unknown[][]
 }
 
-const invalid = (message: string) => Object.assign(new Error(message), { statusCode: 400 })
+/** `trunkId`: the trunk at fault, so that the Gateway can hand the others over without it. */
+const invalid = (message: string, trunkId?: string) => Object.assign(new Error(message), { statusCode: 400, ...(trunkId ? { trunkId } : {}) })
+const invalidOf = (trunkId: string) => (message: string) => invalid(message, trunkId)
 
 /**
  * A fallback (FR-C8) is an extension or a ring group of the organisation, rung inside: the internal plan, never a
  * number that goes out (the operator's own forward is set at the operator, ADR 0017).
  */
-const checkFallback = (target: string, what: string) => {
-  if (!isValidExtension(target)) throw invalid(`${what}: the fallback is an extension or a ring group (2 to 6 digits, the first not 0, not a short number of the French plan)`)
+const checkFallback = (target: string, what: string, trunkId: string) => {
+  if (!isValidExtension(target)) throw invalidOf(trunkId)(`${what}: the fallback is an extension or a ring group (2 to 6 digits, the first not 0, not a short number of the French plan)`)
 }
 
 /**
@@ -199,6 +201,7 @@ export const projectTrunks = (trunks: (Trunk & { password?: string })[], dids: D
   // A trunk's set never reaches the sets of the sources.
   if (trunks.length >= SOURCES_SET) throw invalid(`At most ${SOURCES_SET - 1} trunks`)
   trunks.forEach((t, position) => {
+    const invalid = invalidOf(t.id)
     if (!/^[a-z0-9][a-z0-9-]{0,31}$/.test(t.id)) throw invalid(`Trunk id ${t.id} is not valid`)
     if (!HOST_PORT.test(t.domain) || t.domain.includes(':')) throw invalid(`Trunk ${t.id}: domain is not a host name`)
     if (!E164.test(t.defaultNumber)) throw invalid(`Trunk ${t.id}: the default number is not E.164`)
@@ -219,7 +222,7 @@ export const projectTrunks = (trunks: (Trunk & { password?: string })[], dids: D
     if (!countries.every(c => TRUNK_COUNTRY.test(c) && !TRUNK_COUNTRY_EXCLUDED.test(c))) throw invalid(`Trunk ${t.id}: countries are country codes of one to three digits or areas of the North American plan (1876), neither France nor its overseas ones, nor a code of no country`)
     if (allowed.includes('international') !== countries.length > 0) throw invalid(`Trunk ${t.id}: international numbers are called to the countries listed only (countries), and countries go with international`)
     const fallback = t.fallbackTarget ?? ''
-    if (fallback) checkFallback(fallback, `Trunk ${t.id}`)
+    if (fallback) checkFallback(fallback, `Trunk ${t.id}`, t.id)
     out.trunks.push([t.id, setid, position, t.domain, t.numberFormat, t.assertIdentity ? 1 : 0, username, secret, t.realm ?? '', codecFlags(t.codecs), t.defaultNumber, aor, `,${allowed.join(',')},`, countries.length ? `,${countries.join(',')},` : '', fallback])
     // The operator's servers, in order, each probed with OPTIONS (probe_mode 1): it keeps the NAT open towards each
     // (ARCHITECTURE §13). The dispatcher tries the highest priority first (algorithm 8): the first server has the
@@ -234,6 +237,7 @@ export const projectTrunks = (trunks: (Trunk & { password?: string })[], dids: D
     }
   })
   for (const d of dids) {
+    const invalid = invalidOf(d.trunkId)
     const trunk = trunks.find(t => t.id === d.trunkId)
     if (!trunk) throw invalid(`Direct number ${d.first}: no trunk ${d.trunkId}`)
     if (!E164.test(d.first) || !E164.test(d.last) || d.first.length !== d.last.length || d.first > d.last) throw invalid(`Direct numbers ${d.first} to ${d.last} are no range of E.164 numbers`)
@@ -241,7 +245,7 @@ export const projectTrunks = (trunks: (Trunk & { password?: string })[], dids: D
     const suffix = d.suffixDigits ?? 0
     if (suffix ? target || suffix < 2 || suffix > 6 : !SIP_USER.test(target)) throw invalid(`Direct number ${d.first}: a target or a number of digits`)
     const fallback = d.fallbackTarget ?? ''
-    if (fallback) checkFallback(fallback, `Direct number ${d.first}`)
+    if (fallback) checkFallback(fallback, `Direct number ${d.first}`, d.trunkId)
     if (fallback && fallback === target) throw invalid(`Direct number ${d.first}: the fallback is where the number rings already`)
     out.dids.push([d.id.slice(0, 64), d.trunkId, d.first, d.last, target, suffix, fallback])
   }
@@ -255,7 +259,7 @@ export const projectSites = (sites: readonly EmergencySite[], trunks: readonly P
   for (const s of sites) {
     if (!/^[a-z0-9][a-z0-9-]{0,31}$/.test(s.id)) throw invalid(`Site id ${s.id} is not valid`)
     if (!trunks.some(t => t.id === s.trunkId)) throw invalid(`Site ${s.id}: no trunk ${s.trunkId}`)
-    if (!E164.test(s.number)) throw invalid(`Site ${s.id}: the number is not E.164`)
+    if (!E164.test(s.number)) throw invalid(`Site ${s.id}: the number is not E.164`, s.trunkId)
     out.sites.push([s.id, s.trunkId, s.number])
     for (const u of s.members) {
       if (!u || seen.has(u)) throw invalid(`Site ${s.id}: ${u || 'an empty user'} is in two sites`)

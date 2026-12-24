@@ -462,9 +462,12 @@ export class TelephonyClient {
     return this.request<{ items: Trunk[] }>('/admin/trunks')
   }
 
-  /** How each trunk is doing (registration, servers); `available` false when the platform cannot say now. */
+  /**
+   * How each trunk is doing (registration, servers); `available` false when the platform cannot say now, `active`
+   * false while the trunks are only saved: no SIP server has them, and they carry no call.
+   */
   getTrunkStatus() {
-    return this.request<{ available: boolean; items: TrunkStatus[] }>('/admin/trunks/status')
+    return this.request<{ available: boolean; active: boolean; items: TrunkStatus[] }>('/admin/trunks/status')
   }
 
   /**
