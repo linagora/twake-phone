@@ -104,6 +104,14 @@ export const storedOpensipsFactory = ({ store, key, env = process.env, provision
   const schemaQueue = new Map<string, Promise<unknown>>()
   return {
     type: 'opensips',
+    async release(config, { tenantId }) {
+      const provisioner = provisionerFor({ databaseUrl: resolveRef(config.subscriberDbUrlRef, env), realm: config.domain })
+      try {
+        await provisioner.releaseDomain(tenantId)
+      } finally {
+        await provisioner.close()
+      }
+    },
     create(config, context?: ProviderContext) {
       const tenantId = context?.tenantId ?? 'default'
       if (!key) throw new Error('SECRETS_KEY is required for the OpenSIPS provider (it encrypts the SIP secrets)')

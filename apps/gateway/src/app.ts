@@ -1766,6 +1766,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
     void providerLeases?.renew()
     listenTo(tenantId, provider)
   }
+  registry.onStop = tenantId => void started.delete(tenantId)
   // The alerts past their retention go every hour (and once at start), whoever they belong to (step 6b). With them,
   // what erasures and changes of hands keep past OPERATOR_KEPT_MS, with an operator or not (third review 10b, n°3).
   const purgeAlerts = () =>

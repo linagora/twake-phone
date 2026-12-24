@@ -566,6 +566,8 @@ export interface ProviderContext {
 export interface ProviderFactory<C = unknown> {
   readonly type: string
   create(config: C, context?: ProviderContext): TelephonyProvider & Partial<MediaProvider>
+  /** Takes back what a provider of this configuration holds for the tenant at the telephony server, once it is closed. */
+  release?(config: C, context: ProviderContext): Promise<void>
 }
 
 /**
