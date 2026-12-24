@@ -340,3 +340,11 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: a client that reads the trunks before it adds one cannot see another save made at the same moment. The check is made in the organisation's turn, where the trunks are written.
 - Scope: `apps/gateway` (`app.ts`). Known limit: the turns are kept in each Gateway, so two Gateways can still each create the trunk at the same moment.
+
+## 2026-12-24, [Architecture] The organisation that saved a registration first keeps it
+
+- Decision: a trunk that registers at its operator with the user name and domain of a trunk another organisation saved is refused when it is saved (409 `REGISTRATION_OTHER_TENANT`), whether a SIP server has that other trunk or not. The comparison ignores case. The answer does not name the other organisation.
+- Trunks saved with the same registration before this are not touched: the SIP server still gives it to the one it is handed first.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: an operator gives a registration to one customer. Checked on the SIP server only, the answer depended on which organisation was handed its trunks first.
+- Scope: `apps/gateway` (the store: `pg.ts`, `memory.ts`, `registration.ts`).

@@ -381,7 +381,7 @@ describe('trunk routes', () => {
     expect(await status('PUT', 'dids/alice', { trunkId: 'operator', first: '+33199000101', target: '101' })).toBe(201)
     expect(await status('DELETE', 'dids/alice')).toBe(204)
     expect(await status('DELETE', 'dids/alice')).toBe('429 TRUNK_RATE')
-    expect(await status('PUT', 'trunks/operator', trunk, as('root', 'twakephone-admin', 'B'))).toBe(201)
+    expect(await status('PUT', 'trunks/operator', { ...trunk, username: '0033199000200' }, as('root', 'twakephone-admin', 'B'))).toBe(201)
     expect((await app.inject({ url: '/api/v1/admin/trunks', headers: admin })).statusCode).toBe(200)
   })
 

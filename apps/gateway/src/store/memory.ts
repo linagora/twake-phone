@@ -8,6 +8,7 @@ import { EMPTY_OUTBOUND, outboundVersion, staleOutbound } from '../outbound.js'
 import { e164Of } from '../e164.js'
 import { checkRange, claimsInUse, claimsOf, confirmedInUse, decided, inOrder, meets, stillDecided, type NumberDecisionRecord } from '../number-claims.js'
 import { RECONCILE_EARLY_MS, RECONCILE_LATE_MS, remoteOf } from '../reconcile.js'
+import { registrationOf, registrationTaken } from './registration.js'
 
 const key = (...parts: string[]) => parts.join('\u0000')
 /** Two JSON values alike, whatever the order of their keys (as PostgreSQL compares jsonb). */
@@ -699,14 +700,18 @@ export class MemoryStore implements ReplicaStore {
   }
 
   async upsertTrunk(record: TrunkRecord) {
-    const i = this.trunks.findIndex(t => t.tenantId === record.tenantId && t.id === record.id)
-    const copy = structuredClone(record)
-    if (i >= 0) this.trunks[i] = copy
-    else this.trunks.push(copy)
+    await this.upsertTrunks([record])
   }
 
   async upsertTrunks(records: TrunkRecord[]) {
-    for (const r of records) await this.upsertTrunk(r)
+    const others = new Set(this.trunks.filter(t => t.tenantId !== records[0]?.tenantId).map(t => registrationOf(t.config)))
+    if (records.some(r => others.has(registrationOf(r.config) ?? ''))) throw registrationTaken()
+    for (const record of records) {
+      const i = this.trunks.findIndex(t => t.tenantId === record.tenantId && t.id === record.id)
+      const copy = structuredClone(record)
+      if (i >= 0) this.trunks[i] = copy
+      else this.trunks.push(copy)
+    }
   }
 
   async deleteTrunk(tenantId: string, id: string) {
