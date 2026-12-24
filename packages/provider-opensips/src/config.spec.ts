@@ -36,7 +36,7 @@ for (const command of ['getent', 'sleep']) chmodSync(join(bin, command), 0o755)
 const renderWhole = (env: Record<string, string> = {}) => {
   const out = join(tmp, `opensips-${Math.random().toString(36).slice(2)}.cfg`)
   const run = spawnSync('sh', [join(dir, 'entrypoint.sh')], {
-    env: { PATH: `${bin}:${process.env.PATH ?? '/usr/bin:/bin'}`,CFG_TEMPLATE: join(dir, 'opensips.cfg.tpl'), CFG_OUT: out, OPENSIPS_BIN: join(tmp, 'opensips'), TLS_CERT: join(tmp, 'cert.pem'), TLS_KEY: join(tmp, 'key.pem'), ...env },
+    env: { PATH: `${bin}:${process.env.PATH ?? '/usr/bin:/bin'}`, CFG_TEMPLATE: join(dir, 'opensips.cfg.tpl'), CFG_OUT: out, OPENSIPS_BIN: join(tmp, 'opensips'), TLS_CERT: join(tmp, 'cert.pem'), TLS_KEY: join(tmp, 'key.pem'), ...env },
     encoding: 'utf8'
   })
   return { status: run.status, stderr: run.stderr, cfg: run.status === 0 ? readFileSync(out, 'utf8') : '' }
