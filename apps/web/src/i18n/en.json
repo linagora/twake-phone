@@ -1051,5 +1051,12 @@
   "dialer.errorPhoneNoAnswer": "your phone did not answer, or the telephony server refused to call it.",
   "dialer.errorServerUnreachable": "the telephony server cannot be reached.",
   "dialer.errorServerLate": "the telephony server did not say in time whether your phone answered; look at your phone.",
-  "dialer.callOnPhone": "Call from my phone"
+  "dialer.callOnPhone": "Call from my phone",
+  "call.window": "Call",
+  "call.windowMove": "Move the call window with the arrow keys",
+  "call.windowExpand": "Show the call on the whole page",
+  "call.windowReduce": "Reduce the call to a window",
+  "call.stateDialing": "Calling…",
+  "call.stateHeld": "On hold",
+  "call.stateIncoming": "Incoming call"
 }

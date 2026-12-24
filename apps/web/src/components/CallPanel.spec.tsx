@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { TwakeMuiThemeProvider } from '@linagora/twake-mui'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -57,7 +58,7 @@ describe('CallPanel, a conference (step 8b): who comes in or leaves is told in t
   const render = (call: SoftCall, parties?: ConferenceParticipant[]) =>
     act(async () => {
       phone = { calls: [call], lastEnded: null, tones: {}, rooms: call.conferenceOf ? { [call.conferenceOf]: ROOM } : {}, parties: parties && call.conferenceOf ? { [call.conferenceOf]: parties } : {}, inviting: {}, awaiting: {}, confirmConference: async () => undefined, cancelAwaiting: async () => undefined }
-      root.render(<CallPanel />)
+      root.render(<TwakeMuiThemeProvider mode="light"><CallPanel /></TwakeMuiThemeProvider>)
       await vi.advanceTimersByTimeAsync(0)
     })
   const later = (ms = PARTICIPANTS_EVERY_MS) => act(() => vi.advanceTimersByTimeAsync(ms))
@@ -237,7 +238,7 @@ describe('CallPanel, a conference (step 8b): who comes in or leaves is told in t
     const renderWaiting = (waiting: boolean) =>
       act(async () => {
         phone = { calls: [call], lastEnded: null, tones: {}, rooms: { [call.conferenceOf!]: ROOM }, parties: {}, inviting: {}, awaiting: waiting ? { [call.conferenceOf!]: '+33612345678' } : {}, confirmConference, cancelAwaiting }
-        root.render(<CallPanel />)
+        root.render(<TwakeMuiThemeProvider mode="light"><CallPanel /></TwakeMuiThemeProvider>)
         await vi.advanceTimersByTimeAsync(0)
       })
     await renderWaiting(true)
@@ -286,7 +287,7 @@ describe('CallPanel, a conference (step 8b): who comes in or leaves is told in t
       act(async () => {
         Object.assign(gateway.client, { getCapabilities: async () => ({ conference: { dialIn: true, dialOut: true, ...(caps ? { visio: true } : {}) } }), startVisio, getVisio, leaveVisio })
         phone = { calls: [call], lastEnded: null, tones: {}, rooms: { [call.conferenceOf!]: ROOM }, parties: {}, inviting: {}, awaiting: awaiting ? { [call.conferenceOf!]: '+33612345678' } : {}, confirmConference: async () => undefined, cancelAwaiting: async () => undefined }
-        root.render(<CallPanel />)
+        root.render(<TwakeMuiThemeProvider mode="light"><CallPanel /></TwakeMuiThemeProvider>)
         await vi.advanceTimersByTimeAsync(0)
       })
     const button = (name: string) => [...host.querySelectorAll('button')].find(b => b.textContent === name)
@@ -361,4 +362,28 @@ describe('CallPanel, a conference (step 8b): who comes in or leaves is told in t
     expect(host.textContent).toContain('conference.errorVisioUnavailable')
   })
 
+})
+
+describe('CallPanel, a call', () => {
+  it('shows the number of a caller the SIP server gives no name for, and hanging up beside the keys', async () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+    reads([])
+    const host = document.createElement('div')
+    const root = createRoot(host)
+    const show = (state: SoftCall['state']) =>
+      act(async () => {
+        const call: Partial<SoftCall> = { id: 'c1', direction: 'inbound', state, remoteNumber: '104', remoteName: '', muted: false, sipCallId: 's1' }
+        phone = { calls: [call as SoftCall], lastEnded: null, tones: {}, rooms: {}, parties: {}, inviting: {}, awaiting: {}, confirmConference: async () => undefined, cancelAwaiting: async () => undefined }
+        root.render(<TwakeMuiThemeProvider mode="light"><CallPanel /></TwakeMuiThemeProvider>)
+      })
+    const names = () => [...host.querySelectorAll('[data-testid="calls"] button')].map(b => b.getAttribute('aria-label'))
+    await show('ringing')
+    expect(host.querySelector('[data-testid="incoming-call"] [aria-hidden="true"] p')!.textContent).toBe('104')
+    await show('connected')
+    expect(names()).toEqual(expect.arrayContaining(['call.mute', 'call.keypad', 'call.hold', 'call.hangup']))
+    act(() => host.querySelector<HTMLElement>('[aria-label="call.keypad"]')!.click())
+    expect(names().filter(n => !n!.startsWith('call.sendTone'))).toEqual(['call.keypad', 'call.hangup'])
+    act(() => root.unmount())
+    vi.unstubAllGlobals()
+  })
 })

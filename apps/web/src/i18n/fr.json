@@ -1051,5 +1051,12 @@
   "dialer.errorPhoneNoAnswer": "votre téléphone n'a pas décroché, ou le serveur de téléphonie a refusé de l'appeler.",
   "dialer.errorServerUnreachable": "le serveur de téléphonie est injoignable.",
   "dialer.errorServerLate": "le serveur de téléphonie n'a pas dit à temps si votre téléphone a décroché ; regardez votre téléphone.",
-  "dialer.callOnPhone": "Appeler depuis mon téléphone"
+  "dialer.callOnPhone": "Appeler depuis mon téléphone",
+  "call.window": "Appel",
+  "call.windowMove": "Déplacer la fenêtre d'appel avec les flèches",
+  "call.windowExpand": "Afficher l'appel sur toute la page",
+  "call.windowReduce": "Réduire l'appel dans une fenêtre",
+  "call.stateDialing": "Appel en cours…",
+  "call.stateHeld": "En attente",
+  "call.stateIncoming": "Appel entrant"
 }
