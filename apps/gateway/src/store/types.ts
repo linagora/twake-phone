@@ -1,5 +1,5 @@
 import type { CallDirection, CallState, DidRange, EmergencySite, OperatorCdr, OutboundAssignment, OutboundPolicy, OutboundProfile, PresenceStatus, Recording, SupervisionLogEntry, TelephonyAlert, Trunk, WebhookEventType, CallFlowKind } from '@twake/telephony-types'
-import type { NumberBlock, NumberDecisionRecord, NumbersConflict } from '../number-claims.js'
+import type { NumberDecisionRecord,NumbersConflict } from '../number-claims.js'
 
 export interface ProviderRecord {
   tenantId: string
@@ -968,8 +968,8 @@ export interface Store {
    * of numbers another tenant is confirmed for is not kept: `takenBy` is that tenant, for the platform to read only.
    */
   decideNumbers(record: NumberDecisionRecord): Promise<{ takenBy?: string }>
-  /** Forgets what was decided for the numbers of a tenant that are not among `kept`. */
-  keepNumberDecisions(tenantId: string, kept: readonly NumberBlock[]): Promise<void>
+  /** Forgets the confirmations of the numbers a tenant's trunks and direct numbers no longer declare. Its refusals stay. */
+  forgetUndeclaredNumbers(tenantId: string): Promise<void>
   /**
    * Once in the life of a deployment, confirms for each tenant the numbers its trunks declare then (the number they
    * present, their blocks, their direct numbers), all or nothing. A number two tenants declare goes to the one that
