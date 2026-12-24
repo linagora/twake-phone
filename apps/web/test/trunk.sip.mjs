@@ -90,7 +90,17 @@ const step = async (name, fn) => {
   } catch (err) {
     failed++
     console.log(`FAIL ${name}\n     ${err instanceof Error ? err.message : String(err)}`)
+    await afterFailure().catch(e => console.log(`     not cleaned up: ${e.message}`))
   }
+}
+/** A step cut short leaves its calls, their minutes and its rules: the next steps would fail for them. */
+const afterFailure = async () => {
+  const dialogs = async () => (await mi('dlg_list')).result?.Dialogs ?? []
+  for (const d of await dialogs()) await mi('dlg_end_dlg', { dialog_id: d.callid })
+  await until('the end of the calls left', async () => !(await dialogs()).length, 10_000)
+  hungUp.length = 0
+  await db.query('DELETE FROM outbound_reservations')
+  await setOutbound({}, PROFILES, [])
 }
 const expect = (what, ok, detail = '') => {
   if (!ok) throw new Error(`${what}${detail ? `: ${detail}` : ''}`)
@@ -878,7 +888,8 @@ try {
       if (fine && i === 9) {
         await setOutbound({ fraud: { national: { ...NO_THRESHOLD, callSeconds: { critical } }, international: NO_THRESHOLD } }, withCaps({ concurrent: null, dailyMinutes: null }), [{ userId: 'u-301', profileId: 'world' }])
         const after = await dialogLeft(ok.map(c => c.callId))
-        expect('not lengthened', after[0] <= left[0] && after[1] <= left[1], `${after.join(', ')} s left, ${left.join(', ')} before`)
+        // OpenSIPS and this script each round to the second.
+        expect('not lengthened', after[0] <= left[0] + 1 && after[1] <= left[1] + 1, `${after.join(', ')} s left, ${left.join(', ')} before`)
       }
       for (const c of ok) await hangupOut(p301, c)
       expect(`round ${i + 1}`, fine, rounds.join(', '))
@@ -971,6 +982,34 @@ try {
     expect('112', (await atOperator(C, sos)).invite.uri === 'sip:112@backup.example')
     await atOperator(A, sos)
     await setOutbound({}, PROFILES, [])
+  })
+
+  await step('forty calls hung up by the phone right after its answer: each has its CDR', async () => {
+    const waited = p301.st.answerDelayMs
+    p301.st.answerDelayMs = 20
+    const callIds = []
+    let left = 40
+    try {
+      await Promise.all(
+        Array.from({ length: 4 }, async () => {
+          while (left-- > 0) {
+            const call = await A.call('+33199000301')
+            const mine = await p301.until('the call answered', () => [...p301.calls.values()].find(c => c.callId === call.callId && c.state === 'answered'), 5_000)
+            await p301.hangup(mine)
+            callIds.push(call.callId)
+          }
+        })
+      )
+      const without = async () => {
+        const { rows } = await db.query('SELECT callid FROM acc WHERE callid = ANY($1)', [callIds])
+        return callIds.length - new Set(rows.map(r => r.callid)).size
+      }
+      const end = Date.now() + 5_000
+      while ((await without()) && Date.now() < end) await sleep(100)
+      expect('calls without a CDR', (await without()) === 0, `${await without()} of ${callIds.length}`)
+    } finally {
+      p301.st.answerDelayMs = waited
+    }
   })
 
   await step('the CANCEL a ringing window gets says why: no Reason when another window declined, 200 when one answered, 487 when the caller gave up, 480 when nobody answered (the web app reads it)', async () => {
