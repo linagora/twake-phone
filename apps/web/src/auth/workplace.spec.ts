@@ -28,6 +28,14 @@ describe('workplaceToReturnTo', () => {
     expect(workplaceToReturnTo()).toBeNull()
   })
 
+  it('is not another app of the workplace, when the deployment names the phone app', () => {
+    const apps = ['https://*-phone.example.org']
+    openedFor('https://alice-notes.example.org/')
+    expect(workplaceToReturnTo(origins, apps)).toBeNull()
+    openedFor('https://alice-phone.example.org/')
+    expect(workplaceToReturnTo(origins, apps)).toBe('https://alice-phone.example.org/')
+  })
+
   it('is not followed in a frame', () => {
     framed.mockReturnValue(true)
     openedFor('https://alice.example.org/')

@@ -1,5 +1,5 @@
 import type { OperatorCdr, Recording, SupervisionLogEntry } from '@twake/telephony-types'
-import { RecordingUnderWay, clampLimit, isDeclined, isMissed, type HistoryEntry, type HistoryNearQuery, type HistoryPage, type HistoryQuery, type OperatorCdrOutcome, type OperatorCdrRecord, type OperatorCdrStats, type ConferenceDecision, type VisioPerson, type VisioRecord, type VisioStatus, type ConferenceRecord, type AlertRecord, type AlertQuery, type DidRecord, type RecordingRecord, type SiteRecord, type OutboundHand, type OutboundRecord, type OutboundRules, ALERT_DEDUP_MS, alertKey, type ProviderRecord, type IntegrationKind, type TenantIntegration, type StoredAlert, type PushSaveResult, type PushSubscriptionRecord, type ReplicaStore, type TrunkRecord, type MappingChange, type UserMapping, type UserPresenceRecord, type VapidKeysRecord, type ClaimedDelivery, type ErasedCall, type ErasedCallsKept, type WebhookAttemptResult, type WebhookClaimCaps, type WebhookClaimTime, allocateClaims, type WebhookDeliveryQuery, type WebhookLease, type WebhookSendQuota, type WebhookDeliveryRecord, type WebhookQueueOptions, type WebhookStateChange, type WebhookStateEvent, type WebhookSubscriptionRecord, WEBHOOK_STATE_ROLE, type FencedLease, type NewTranscript, type TranscriptChange, type TranscriptLane, type TranscriptMatch, type TranscriptNotice, type TranscriptRecord, type CallFlowRecord } from './types.js'
+import { RecordingUnderWay, clampLimit, isDeclined, isMissed, type HistoryEntry, type HistoryNearQuery, type HistoryPage, type HistoryQuery, type OperatorCdrOutcome, type OperatorCdrRecord, type OperatorCdrStats, type ConferenceDecision, type VisioPerson, type VisioRecord, type VisioStatus, type ConferenceRecord, type AlertRecord, type AlertQuery, type DidRecord, type RecordingRecord, type SiteRecord, type OutboundHand, type OutboundRecord, type OutboundRules, ALERT_DEDUP_MS, alertKey, type ProviderRecord, type IntegrationKind, type TenantIntegration, type StoredAlert, type PushSaveResult, type PushSubscriptionRecord, type ReplicaStore, type TicketIdentity, type TrunkRecord, type MappingChange, type UserMapping, type UserPresenceRecord, type VapidKeysRecord, type ClaimedDelivery, type ErasedCall, type ErasedCallsKept, type WebhookAttemptResult, type WebhookClaimCaps, type WebhookClaimTime, allocateClaims, type WebhookDeliveryQuery, type WebhookLease, type WebhookSendQuota, type WebhookDeliveryRecord, type WebhookQueueOptions, type WebhookStateChange, type WebhookStateEvent, type WebhookSubscriptionRecord, WEBHOOK_STATE_ROLE, type FencedLease, type NewTranscript, type TranscriptChange, type TranscriptLane, type TranscriptMatch, type TranscriptNotice, type TranscriptRecord, type CallFlowRecord } from './types.js'
 import type { WebhookEventType } from '@twake/telephony-types'
 import { randomBytes } from 'node:crypto'
 import { EMPTY_OUTBOUND, outboundVersion, staleOutbound } from '../outbound.js'
@@ -1256,20 +1256,20 @@ export class MemoryStore implements ReplicaStore {
     return new Date(this.now()).toISOString()
   }
 
-  private tickets = new Map<string, { tenantId: string; userId: string; until: number }>()
+  private tickets = new Map<string, { identity: TicketIdentity; until: number }>()
   private jobs = new Set<string>()
   private rates = new Map<string, number[]>()
 
-  async putTicket(ticket: string, identity: { tenantId: string; userId: string }, ttlMs: number) {
+  async putTicket(ticket: string, identity: TicketIdentity, ttlMs: number) {
     const now = this.now()
     for (const [t, v] of this.tickets) if (v.until < now) this.tickets.delete(t)
-    this.tickets.set(ticket, { tenantId: identity.tenantId, userId: identity.userId, until: now + ttlMs })
+    this.tickets.set(ticket, { identity, until: now + ttlMs })
   }
 
   async takeTicket(ticket: string) {
     const hit = this.tickets.get(ticket)
     this.tickets.delete(ticket)
-    return hit && hit.until >= this.now() ? { tenantId: hit.tenantId, userId: hit.userId } : null
+    return hit && hit.until >= this.now() ? hit.identity : null
   }
 
   private revokedSessions = new Map<string, number>()

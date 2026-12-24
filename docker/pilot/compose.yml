@@ -163,7 +163,9 @@ services:
     environment:
       HOST: 127.0.0.1
       PORT: "8080"
-      DATABASE_URL: postgres://twake:${POSTGRES_PASSWORD}@127.0.0.1:54320/twake
+      # Two database roles (README, "Deux rôles PostgreSQL"): both addresses in .env. One role by default.
+      DATABASE_URL: ${DATABASE_URL:-postgres://twake:${POSTGRES_PASSWORD}@127.0.0.1:54320/twake}
+      SYSTEM_DATABASE_URL:
       SECRETS_KEY: "${SECRETS_KEY:?SECRETS_KEY is required (64 hex characters, openssl rand -hex 32)}"
       # Who is calling: the access token of your SSO, a JWT whose audience is the Gateway (README, "Identité").
       AUTH_MODE: jwt
@@ -177,6 +179,7 @@ services:
       HSTS_MAX_AGE:
       # The SIP server, created once in the database at the first start (the administration screen shows it).
       OPENSIPS_WS_URL: wss://${DOMAIN}/sip
+      OPENSIPS_DB_URL: postgres://twake:${POSTGRES_PASSWORD}@127.0.0.1:54320/twake
       SIP_DOMAIN: ${DOMAIN}
       OPENSIPS_MI_URL: udp:127.0.0.1:8880
       # Who has which extension: the b2b.member.* events of the Twake platform, for the organisation DEFAULT_TENANT.

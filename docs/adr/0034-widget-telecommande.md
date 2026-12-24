@@ -34,7 +34,7 @@ Source : `apps/workplace/src/callsRelay.js`, `apps/workplace/src/widget.js`, `ap
 
 - Gagné : aucune session, aucun micro, aucun contact SIP de plus ; la fenêtre Twake Phone reste celle qui sonne et parle.
 - Coût : sans fenêtre Twake Phone ouverte, le widget ne montre rien (le Web Push de l'étape 5 prévient).
-- Limite connue : la confiance s'arrête à l'origine de la coquille ; `FRAME_ANCESTORS` ne doit nommer que des instances. Le cadre redit ses appels toutes les 10 s, le widget oublie une fenêtre muette depuis 25 s. Une seule carte à la fois. Toute app Cozy peut ouvrir l'intent et saisir, par la taille de son cadre, que la personne est en appel (accepté). Le cloisonnement par site de 0032 vaut ici. Non prouvé de bout en bout : un appel SIP piloté depuis le widget (l'e2e de la coquille n'a pas de serveur SIP).
+- Limite connue : la confiance s'arrête à l'origine de la coquille. `FRAME_ANCESTORS` ne sait nommer qu'un domaine entier ; `WORKPLACE_APP_ORIGINS` nomme la coquille (`https://*-phone.example.org`), et le cadre ne dit rien à une autre page ni n'en prend d'ordre. Le cadre redit ses appels toutes les 10 s, le widget oublie une fenêtre muette depuis 25 s. Une seule carte à la fois. Toute app Cozy peut ouvrir l'intent et saisir, par la taille de son cadre, que la personne est en appel (accepté). Le cloisonnement par site de 0032 vaut ici. Non prouvé de bout en bout : un appel SIP piloté depuis le widget (l'e2e de la coquille n'a pas de serveur SIP).
 
 ## Alternatives écartées
 

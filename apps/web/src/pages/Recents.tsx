@@ -127,6 +127,7 @@ export const Recents = () => {
                 const mine = it.conference && it.remoteNumber === me?.extension
                 const hidden = it.remoteNumber === 'anonymous'
                 const number = mine ? t('recents.conferenceMine') : hidden ? t('call.hiddenNumber') : formatNumber(it.remoteNumber)
+                const who = it.remoteName && !mine && !hidden ? `${it.remoteName} (${number})` : number
                 const label = recentLabel(it, t)
                 // Step 10b: a call the operator recorded, reconciled with ours, or that reached only it (the platform out);
                 // forwarded there to the fallback number (second review 10b, n°4): missed here, taken there perhaps.
@@ -138,7 +139,7 @@ export const Recents = () => {
                       <Avatar aria-hidden="true" />
                     </ListItemAvatar>
                     <ListItemText
-                      primary={<strong data-testid="recent-number">{number}</strong>}
+                      primary={<strong data-testid="recent-number">{who}</strong>}
                       secondary={
                         <>
                           <Typography data-testid="recent-label" variant="body2" component="span" color={it.missed ? 'error' : 'textSecondary'} className={it.missed ? 'u-fw-bold' : undefined}>
@@ -162,7 +163,7 @@ export const Recents = () => {
                   <ListItem key={it.id} divider disablePadding={callable}>
                     {callable ? (
                       // The row calls back, as on a phone; its name says who, what and when (the visible text says it in parts).
-                      <ListItemButton onClick={() => void call(it.remoteNumber)} aria-label={t('recents.callBack', { who: number, what: [label, ...extras].join(', '), when: when.format(new Date(it.startedAt)) })}>
+                      <ListItemButton onClick={() => void call(it.remoteNumber)} aria-label={t('recents.callBack', { who, what: [label, ...extras].join(', '), when: when.format(new Date(it.startedAt)) })}>
                         {content}
                       </ListItemButton>
                     ) : (
