@@ -77,6 +77,6 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 ## 2026-12-24, [Product] Twake Workplace opens Twake Phone at its own address
 
 - Decision: the app of the registry is a manifest (`manifest/manifest.webapp`) with `standalone: true`: the menu of apps opens the address of `phone.embedded-app-url` in the whole page, the same for everyone. A `web-vX.Y.Z` tag publishes it. The Workplace app that frames the phone (ADR 0032) is to be removed.
-- Decided by: Quentin Valmori, 2026-12-24
+- Decided by: Crash-- (CTO), 2026-12-24
 - Why: one address for everyone and no frame, as for Twake Mail, Space and Chat.
 - Scope: `manifest`, `apps/web`. The platform needs its `apps.enable-standalone-apps` flag; without it, the menu of apps opens the address of the app on the person's workplace, which is empty.
