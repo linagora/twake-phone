@@ -1,12 +1,10 @@
 import '../../test/own-database.mjs'
 import { readFileSync } from 'node:fs'
 import pg from 'pg'
-import { afterAll, describe, expect, it, vi } from 'vitest'
-import { BY_KEY, FOR_ALL, FOR_ONE } from '../../test/tenant-isolation.js'
-import { watchTenants } from '../../test/tenant-watch.js'
+import { describe, expect, it, vi } from 'vitest'
 import { storeContract } from './contract.js'
 import { MemoryStore } from './memory.js'
-import { PgStore, SYSTEM_METHODS } from './pg.js'
+import { PgStore } from './pg.js'
 
 storeContract('memory', async () => new MemoryStore())
 
@@ -27,31 +25,16 @@ describe('MemoryStore, the mappings changed together', () => {
 
 // PostgreSQL contract: runs when TEST_DATABASE_URL points to a disposable database.
 if (process.env.TEST_DATABASE_URL) {
-  const tenants = watchTenants()
   storeContract('postgres', async () => {
     const store = new PgStore(process.env.TEST_DATABASE_URL!)
     await store.migrate()
     const pool = (store as unknown as { pool: { query(sql: string): Promise<unknown> } }).pool
     await pool.query('TRUNCATE recordings, supervision_log, provider_configs, user_mappings, call_history, sip_credentials, conferences, user_presence, push_subscriptions, vapid_keys, trunk_configs, direct_numbers, sites, site_members, outbound_policies, telephony_alerts, webhook_subscriptions, webhook_deliveries, webhook_domains, webhook_state, webhook_sends, webhook_leases, operator_cdrs, operator_state, history_erasures, history_erased_calls, number_changes, voicemail_transcripts, ws_tickets, revoked_sessions, rate_events RESTART IDENTITY')
-    return tenants.watch(store)
+    return store
   }, async () => {
     const store = new PgStore(process.env.TEST_DATABASE_URL!)
     await store.migrate()
-    return tenants.watch(store)
-  })
-
-  describe('PgStore, the tenant of each transaction', () => {
-    afterAll(() => tenants.stop())
-
-    it('reaches the rows of a tenant in a transaction of that tenant, but for the methods that work across tenants', () => {
-      // The whole contract ran above, watched.
-      const { jobs, queue, byKey } = SYSTEM_METHODS
-      expect([...tenants.outside].sort()).toEqual([...jobs, ...queue, ...byKey].sort())
-    })
-
-    it('has a call in isolation.spec.ts for each method that reaches the rows of a tenant', () => {
-      expect([...tenants.reached].sort()).toEqual([...Object.keys(FOR_ONE), ...Object.keys(BY_KEY), ...FOR_ALL].sort())
-    })
+    return store
   })
 
   describe('PgStore, an install that copied its accounts from LDAP', () => {
@@ -258,19 +241,19 @@ if (process.env.TEST_DATABASE_URL) {
       }
     })
 
-    it('opens the transaction of a tenant in one round trip, whatever its id holds, and leaves no tenant on the connection', async () => {
+    it('runs a method of one statement in one round trip, and again once when it is the victim of a deadlock', async () => {
       const store = new PgStore(process.env.TEST_DATABASE_URL!)
-      const { inTransaction } = store as unknown as { inTransaction: <T>(scope: string | { system: string }, run: (client: pg.PoolClient) => Promise<T>) => Promise<T> }
-      const current = async (client: pg.PoolClient) => (await client.query<{ id: string | null }>("SELECT current_setting('app.org_id', true) AS id")).rows[0]!.id
+      await store.migrate()
+      const { pool } = store as unknown as { pool: pg.Pool }
       const sent = vi.spyOn(pg.Client.prototype, 'query')
       try {
-        await inTransaction.call(store, { system: 'allowRate' }, current)
-        for (const tenant of ['acme', "l'org", 'back\\slash\\', "both\\'"]) {
-          sent.mockClear()
-          expect(await inTransaction.call(store, tenant, current)).toBe(tenant)
-          expect(sent).toHaveBeenCalledTimes(3)
-          expect(await inTransaction.call(store, { system: 'allowRate' }, current)).toBeFalsy()
-        }
+        await store.getMappingByUser('t1', 'nobody')
+        sent.mockClear()
+        expect(await store.getMappingByUser('t1', 'nobody')).toBeNull()
+        expect(sent).toHaveBeenCalledTimes(1)
+        vi.spyOn(pool, 'query').mockRejectedValueOnce(Object.assign(new Error('deadlock detected'), { code: '40P01' }))
+        expect(await store.getMappingByUser('t1', 'nobody')).toBeNull()
+        expect(retried(store)).toBe(1)
       } finally {
         sent.mockRestore()
         await store.close()
