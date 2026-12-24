@@ -4,7 +4,7 @@ import { directNumbersOf, extensionOfDid } from './reconcile.js'
 import { MemberAccounts } from './member-events.js'
 import { MemoryStore } from './store/memory.js'
 import type { TrunkRecord } from './store/types.js'
-import { readWorkNumbers, withWorkNumbers } from './work-numbers.js'
+import { readWorkNumbers, sortWorkNumbers, withWorkNumbers } from './work-numbers.js'
 
 const WORK = '+33199000113'
 const BLOCK = { numbers: [{ first: '+33199000110', last: '+33199000119' }] }
@@ -73,11 +73,12 @@ describe('readWorkNumbers', () => {
   })
 
   it('leaves a number an administrator gave a target, and the one a trunk falls back to at the operator', async () => {
-    const { member, read } = setup()
+    const { store, member, read } = setup()
     await member('created', 'alice', { extension: '205', workPhone: WORK })
     expect(await read(undefined, [single('desk', WORK, '101')])).toEqual([])
     expect(await read(undefined, [{ ...range, suffixDigits: undefined, target: '200' }])).toEqual([])
-    expect(await read([trunk('main', { ...BLOCK, operator: { lines: [], fallback: { number: WORK } } as unknown as TrunkRecord['config']['operator'] })])).toEqual([])
+    const fallback = trunk('main', { ...BLOCK, operator: { lines: [], fallback: { number: WORK } } as unknown as TrunkRecord['config']['operator'] })
+    expect(await sortWorkNumbers(store, 'acme', { trunks: [fallback], dids: [] })).toEqual({ work: [], leftOut: new Map([[WORK, 'fallback at the operator']]) })
   })
 })
 
