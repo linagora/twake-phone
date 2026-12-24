@@ -121,6 +121,10 @@
   "presence.away": "Away",
   "presence.dnd": "Do not disturb",
   "presence.offline": "Offline",
+  "status.dndHour": "Do not disturb for 1 hour",
+  "status.dndTomorrow": "Do not disturb until tomorrow, {time}",
+  "status.dnd": "Do not disturb until I turn it off",
+  "status.more": "More options",
   "settings.availability": "Availability",
   "settings.presenceNow": "Your status: {summary}",
   "settings.presenceUntil": "{status} until {date}",
@@ -1051,5 +1055,12 @@
   "dialer.errorPhoneNoAnswer": "your phone did not answer, or the telephony server refused to call it.",
   "dialer.errorServerUnreachable": "the telephony server cannot be reached.",
   "dialer.errorServerLate": "the telephony server did not say in time whether your phone answered; look at your phone.",
-  "dialer.callOnPhone": "Call from my phone"
+  "dialer.callOnPhone": "Call from my phone",
+  "call.window": "Call",
+  "call.windowMove": "Move the call window with the arrow keys",
+  "call.windowExpand": "Show the call on the whole page",
+  "call.windowReduce": "Reduce the call to a window",
+  "call.stateDialing": "Calling…",
+  "call.stateHeld": "On hold",
+  "call.stateIncoming": "Incoming call"
 }

@@ -10,7 +10,7 @@ import { sweepDialIns, webhookKeyFromEnv } from './conference-sweep.js'
 import { parseKey } from './crypto.js'
 import { StoreDirectory, accessNumberInUse, meetAccessMismatch, reservedInUse } from './directory.js'
 import { PgEventBus } from './events.js'
-import { refuseOwnDatabase, storedOpensipsFactory, type StoredOpensipsConfig } from './providers.js'
+import { refuseOwnDatabase, storedOpensipsFactory, turnFromEnv, type StoredOpensipsConfig } from './providers.js'
 import { WebPush, parsePushServices, parseVapidSubject } from './push.js'
 import { ProviderRegistry } from './registry.js'
 import { SERVICE } from './service.js'
@@ -100,7 +100,8 @@ if (seed && !(await store.listTrunks(tenant)).length) {
 // The password is in the database from then on, encrypted; left in the environment it is one more copy to protect.
 if (seed && env.TRUNK_PASSWORD) log.warn('TRUNK_PASSWORD: the trunk is in the database now (its password encrypted); remove TRUNK_PASSWORD from the environment (.env)')
 
-const registry = new ProviderRegistry(await store.listProviders(), [storedOpensipsFactory({ store, logger: log, ...(key ? { key } : {}) })])
+const turn = turnFromEnv(env)
+const registry = new ProviderRegistry(await store.listProviders(), [storedOpensipsFactory({ store, logger: log, ...(key ? { key } : {}), ...(turn ? { turn } : {}) })])
 
 // LiveKit SIP sees OpenSIPS only: it takes calls from MEET_INBOUND_ADDRESSES (OpenSIPS's address, comma-separated:
 // required, LiveKit refuses an inbound trunk without), places its dial-out calls to MEET_OUTBOUND_ADDRESS (OpenSIPS's

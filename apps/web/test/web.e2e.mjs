@@ -337,7 +337,7 @@ try {
     await page.waitForFunction(() => document.querySelector('#number')?.value === '+33612345602')
     expectEqual(new URL(page.url()).search, '', 'address bar cleaned')
     const call = page.getByRole('button', { name: 'Appeler', exact: true })
-    await page.waitForFunction(() => document.activeElement?.textContent === 'Appeler')
+    await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Appeler')
     expectEqual(await call.isEnabled(), true, 'Call enabled')
     // A second link while the dialer is on screen (no reload): the field follows it.
     await page.evaluate(() => {
@@ -352,7 +352,7 @@ try {
       window.history.pushState(null, '', '/?dial=0612345603')
       window.dispatchEvent(new PopStateEvent('popstate'))
     })
-    await page.waitForFunction(() => document.activeElement?.textContent === 'Appeler')
+    await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Appeler')
     // A refused link while the field holds a number says it too, and leaves the number.
     await page.evaluate(() => {
       window.history.pushState(null, '', '/?dial=FR123')

@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { TwakeMuiThemeProvider } from '@linagora/twake-mui'
+import { AlertProvider, TwakeMuiThemeProvider } from '@linagora/twake-mui'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { I18nProvider } from '../i18n/useT.js'
 import { TopBar } from './TopBar.js'
@@ -26,7 +27,11 @@ describe('TopBar', () => {
       root.render(
         <TwakeMuiThemeProvider>
           <I18nProvider>
-            <TopBar onSignOut={onSignOut} />
+            <MemoryRouter>
+              <AlertProvider>
+                <TopBar onSignOut={onSignOut} />
+              </AlertProvider>
+            </MemoryRouter>
           </I18nProvider>
         </TwakeMuiThemeProvider>
       )
