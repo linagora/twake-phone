@@ -84,6 +84,7 @@ export const settingsFromEnv = env => {
     return env[name]
   }
   const platformOrigins = parseList(env.PLATFORM_ORIGINS)
+  const barOrigins = parseList(env.BAR_ORIGINS)
   const config = {
     gatewayUrl: need('GATEWAY_URL'),
     oidc: {
@@ -92,20 +93,22 @@ export const settingsFromEnv = env => {
       ...(env.OIDC_SCOPE ? { scope: env.OIDC_SCOPE } : {})
     },
     ...(env.CONTACTS_URL ? { contactsUrl: env.CONTACTS_URL } : {}),
-    ...(platformOrigins.length ? { platformOrigins } : {})
+    ...(platformOrigins.length ? { platformOrigins } : {}),
+    ...(barOrigins.length ? { barOrigins } : {})
   }
   const frameAncestors = parseList(env.FRAME_ANCESTORS)
   const hstsMaxAge = env.HSTS_MAX_AGE ? Number(env.HSTS_MAX_AGE) : undefined
   if (hstsMaxAge !== undefined && !(Number.isInteger(hstsMaxAge) && hstsMaxAge >= 0)) throw new Error('HSTS_MAX_AGE must be a number of seconds')
   const policy = {
     ...(frameAncestors.length ? { frameAncestors } : {}),
+    ...(barOrigins.length ? { barOrigins } : {}),
     ...(env.CONTACTS_URL ? { contactsUrl: env.CONTACTS_URL } : {}),
     connectSrc: parseList(env.CONNECT_SRC),
     ...(platformOrigins.length ? { platformOrigins } : {}),
     ...(hstsMaxAge !== undefined ? { hstsMaxAge, hstsIncludeSubDomains: env.HSTS_INCLUDE_SUBDOMAINS === '1' } : {})
   }
   // Checked now, so a bad value stops the start, not a page.
-  contentSecurityPolicy({ gatewayUrl: config.gatewayUrl, oidcAuthority: config.oidc.authority, ...policy })
+  contentSecurityPolicy({ gatewayUrl: config.gatewayUrl, oidcAuthority: config.oidc.authority, ...policy, frameAncestors: [...frameAncestors, ...barOrigins] })
   return {
     config,
     policy,
