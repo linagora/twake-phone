@@ -131,7 +131,7 @@ describe('OidcAuthenticator', () => {
 
   it('names the person by their uuid and the tenant by their organisation', async () => {
     const authenticate = vi.fn(async () => anIdentity({ userId: uuid, name: 'Alice Martin', organizationId: 'acme' }))
-    expect(await new OidcAuthenticator({ authenticate }).authenticate(call())).toEqual({ userId: uuid, tenantId: 'acme', displayName: 'Alice Martin', email: 'alice@example.com', orgRole: 'member' })
+    expect(await new OidcAuthenticator({ authenticate }).authenticate(call())).toEqual({ userId: uuid, tenantId: 'acme', displayName: 'Alice Martin', email: 'alice@example.com', orgRole: 'member', session: { id: expect.any(String), expiresAt: expect.any(Date) } })
     expect(authenticate).toHaveBeenCalledWith('t')
   })
 
