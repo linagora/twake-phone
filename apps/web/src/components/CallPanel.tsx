@@ -2,7 +2,7 @@ import { Exchange, PersonAdd, Telephone } from '@linagora/twake-icons'
 import { Alert, Button, Card, CardContent, List, ListItem, Stack, SvgIcon, TextField, Typography, type ButtonBaseProps } from '@linagora/twake-mui'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref, type SyntheticEvent } from 'react'
 import type { SoftCall } from '@twake/softphone'
-import { formatNumber, toDialTarget, type CallVisio } from '@twake/telephony-client'
+import { formatNumber, toDialTarget, type CallVisio, type Person } from '@twake/telephony-client'
 import type { ConferenceParticipant } from '@twake/telephony-types'
 import { useGateway } from '../gateway.js'
 import type { Key } from '../i18n/index.js'
@@ -53,9 +53,9 @@ const REFUSAL_KEY: Record<NonNullable<SoftCall['endRefusal']>, Key> = {
 const nameOf = (call: SoftCall) => (call.remoteName?.toLowerCase() === 'anonymous' ? undefined : call.remoteName || undefined)
 
 /** The far end, by name and number; a caller from the public network who hides their number (step 6) said so. */
-const who = (call: SoftCall, t: (key: Key) => string) => {
+const who = (call: SoftCall, t: (key: Key) => string, colleague?: Person) => {
   const number = call.remoteNumber === 'anonymous' ? t('call.hiddenNumber') : formatNumber(call.remoteNumber)
-  const name = nameOf(call)
+  const name = nameOf(call) ?? colleague?.name
   return name ? `${name} (${number})` : number
 }
 
@@ -89,13 +89,13 @@ const Actions = ({ children }: { children: ReactNode }) => (
  * Who the call is with, as a call screen shows it: the picture, the name, then what goes on. `CallSection` is named by
  * the whole sentence (`title`), which a screen reader hears instead. `compact` is one line, beside another call.
  */
-const Party = ({ call, title, live, compact, children }: { call: SoftCall; title: string; live?: boolean; compact?: boolean; children: ReactNode }) => {
+const Party = ({ call, colleague, title, live, compact, children }: { call: SoftCall; colleague?: Person | undefined; title: string; live?: boolean; compact?: boolean; children: ReactNode }) => {
   const { t } = useT()
   const number = call.remoteNumber === 'anonymous' ? t('call.hiddenNumber') : formatNumber(call.remoteNumber)
-  const name = nameOf(call)
+  const name = nameOf(call) ?? colleague?.name
   return (
     <Stack direction={compact ? 'row' : 'column'} spacing={compact ? 1.5 : 1} className={`u-flex-items-center u-mb-1-half ${compact ? '' : 'u-ta-center'}`}>
-      <CallAvatar call={call} size={compact ? 'm' : 96} />
+      <PersonAvatar {...colleague} {...(name ? { name } : {})} size={compact ? 'm' : 96} />
       <Typography id={`call-${call.id}`} component="p" className="u-visuallyhidden" {...(live ? { role: 'status' } : {})}>
         {title}
       </Typography>
@@ -114,12 +114,10 @@ const Party = ({ call, title, live, compact, children }: { call: SoftCall; title
   )
 }
 
-/** The far end's picture. Nobody is looked for when they hide their name or their number. */
-const CallAvatar = ({ call, size }: { call: SoftCall; size: 'm' | 96 }) => {
-  const name = nameOf(call)
+/** The colleague at the far end. Nobody is looked for when they hide their name or their number. */
+const useFarEnd = (call: SoftCall) => {
   const hidden = [call.remoteName, call.remoteNumber].some(said => said?.toLowerCase() === 'anonymous')
-  const colleague = useColleague(hidden ? undefined : call.remoteNumber)
-  return <PersonAvatar {...colleague} {...(name ? { name } : {})} size={size} />
+  return useColleague(hidden ? undefined : call.remoteNumber)
 }
 
 /**
@@ -154,6 +152,7 @@ const Timer = ({ since }: { since: Date }) => {
 
 const Incoming = ({ call, compact }: { call: SoftCall; compact: boolean }) => {
   const { t } = useT()
+  const colleague = useFarEnd(call)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const act = (fn: () => Promise<void>) => () => {
@@ -174,7 +173,7 @@ const Incoming = ({ call, compact }: { call: SoftCall; compact: boolean }) => {
   // the call in progress keeps its controls while a second one rings.
   return (
     <CallSection aria-labelledby={`call-${call.id}`} aria-live="assertive" data-testid="incoming-call">
-      <Party call={call} title={t('call.incoming', { who: who(call, t) })} compact={compact}>
+      <Party call={call} colleague={colleague} title={t('call.incoming', { who: who(call, t, colleague) })} compact={compact}>
         <Badge aria-hidden="true">{t('call.stateIncoming')}</Badge>
       </Party>
       <Stack direction="row" spacing={8} className="u-flex-justify-center">
@@ -730,22 +729,23 @@ const Active = ({ call, tones, original, hasOther, compact, onError }: { call: S
   // the call is neither held nor transferred (second review 8b, n°2).
   const room = !!call.room
   const canAdd = phone.conferenceAvailable && !room && !hasOther && !original && (call.conferencing || (call.state === 'connected' && !call.remoteHold))
+  const colleague = useFarEnd(call)
   const title = call.transferring
-    ? t('call.transferringWho', { who: who(call, t) })
+    ? t('call.transferringWho', { who: who(call, t, colleague) })
     : !connected
-      ? t('call.dialing', { who: who(call, t) })
+      ? t('call.dialing', { who: who(call, t, colleague) })
       : call.state === 'held'
-        ? t('call.held', { who: who(call, t) })
+        ? t('call.held', { who: who(call, t, colleague) })
         : call.voicemail
-          ? t('call.voicemailOf', { who: who(call, t) })
-          : t('call.inProgress', { who: who(call, t) })
+          ? t('call.voicemailOf', { who: who(call, t, colleague) })
+          : t('call.inProgress', { who: who(call, t, colleague) })
   const originalReady = original && (original.state === 'connected' || original.state === 'held')
   // While the transfer of the original is on its way, the consultation must stay: its dialog is what the far end
   // takes over (Replaces); hanging it up first would make the transfer fail.
   const busy = call.renegotiating || call.transferring || call.conferencing || (original?.transferring ?? false)
   return (
     <CallSection aria-labelledby={`call-${call.id}`} data-testid={original ? 'consultation' : undefined}>
-      <Party call={call} title={title} live compact={compact || keypad}>
+      <Party call={call} colleague={colleague} title={title} live compact={compact || keypad}>
         {!connected ? <Badge aria-hidden="true">{t('call.stateDialing')}</Badge> : null}
         {call.state === 'held' ? <Badge aria-hidden="true">{t('call.stateHeld')}</Badge> : null}
         {call.voicemail ? <Badge aria-hidden="true">{t('nav.voicemail')}</Badge> : null}
@@ -760,7 +760,7 @@ const Active = ({ call, tones, original, hasOther, compact, onError }: { call: S
         <Stack direction="row" spacing={1} useFlexGap className="u-flex-wrap u-flex-justify-center u-mb-1">
           {originalReady && connected ? (
             <Button type="button" disabled={busy} onClick={guard(() => original.transferTo(call))}>
-              {t('call.transferComplete', { from: who(original, t), to: who(call, t) })}
+              {t('call.transferComplete', { from: who(original, t), to: who(call, t, colleague) })}
             </Button>
           ) : null}
           {/* Hanging the consultation up is enough: the softphone takes the person on hold back by itself. */}
