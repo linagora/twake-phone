@@ -1,11 +1,12 @@
 import { Alert, Typography, useAlert } from '@linagora/twake-mui'
 import { helloMessage, parseAppMessage, type CallNumber } from '@linagora/twake-embed'
 import { toDialTarget } from '@twake/telephony-client'
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { FillIframe } from '../ds/AppFrame/AppFrame.js'
 import { useGateway } from '../gateway.js'
 import { useT } from '../i18n/useT.js'
 import { usePhone } from '../softphone.js'
+import { useTheme } from '../theme.js'
 import { useCallNumber } from '../useCallNumber.js'
 
 /**
@@ -31,6 +32,13 @@ export const ContactsFrame = ({ url }: { url: string }) => {
   const { call, fill, can } = useCallNumber(text => text && showAlert({ message: text, severity: 'error' }))
   const frame = useRef<HTMLIFrameElement>(null)
   const { origin } = new URL(url)
+  const { theme } = useTheme()
+  // As it was at first: another address would load the page again, and the shared theme wins there anyway.
+  const [src] = useState(() => {
+    const page = new URL(url)
+    page.searchParams.set('theme', theme)
+    return page.href
+  })
   const callContact = (numbers: readonly CallNumber[]) => {
     const number = numberToCall(numbers, can)
     // A click in a frame counts for the pages around it: without one, the page of the frame asks by itself.
@@ -73,7 +81,7 @@ export const ContactsFrame = ({ url }: { url: string }) => {
           {t('contacts.noPhone')}
         </Alert>
       ) : (
-        <FillIframe ref={frame} src={url} title={t('contacts.title')} />
+        <FillIframe ref={frame} src={src} title={t('contacts.title')} />
       )}
     </>
   )

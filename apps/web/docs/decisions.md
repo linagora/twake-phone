@@ -266,3 +266,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: follows "Open lists on a small screen, one centred column on a large one" (same date). With the buttons always beside the facts, a phone left the facts half of its width.
 - Scope: `apps/web` (`admin/ui.tsx`, `ds/OpenCard`, `ds/EntityRow`, `pages/admin`).
+
+## 2026-12-24, [UI] The contacts in the home page have the theme of the app
+
+- Decision: the address of the Twake Contacts frame carries `?theme=`, the theme of the app when the frame opens. Twake Contacts uses it when the platform shares no theme. A change of theme while the frame is shown does not load it again.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: follows "The app has a dark theme" (same date). The contacts and the keypad are on the same page.
+- Scope: `apps/web` (`components/ContactsFrame.tsx`).
