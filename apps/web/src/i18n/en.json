@@ -490,6 +490,8 @@
   "admin.did.suffixDigitsHint": "From 2 to 6: with 3, +33 1 99 00 01 01 rings extension 101.",
   "admin.did.fallbackTarget": "Fallback",
   "admin.did.fallbackTargetHint": "Extension or group that rings when the target does not answer or does not exist; empty: the trunk's.",
+  "admin.did.waiting": "Waiting: the platform team has not confirmed all of these numbers yet. None of them receives calls until then, and there is nothing for you to do.",
+  "admin.did.refused": "The platform team refused at least one of these numbers: none of them receives calls. Change them, or contact that team.",
   "admin.did.err.id": "The identifier: lower case letters, digits and dashes, 32 at most, not starting with a dash.",
   "admin.did.err.idTaken": "Direct numbers already have this identifier: edit them from the list.",
   "admin.did.err.trunkId": "Choose an existing trunk.",

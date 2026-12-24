@@ -460,6 +460,12 @@ export interface TrunkRefusal {
   message: string
 }
 
+/** Direct numbers that are saved and ring nothing: the platform has not confirmed all of the range, or refused some of it. */
+export interface HeldDid {
+  id: string
+  code: 'NUMBERS_WAITING' | 'NUMBERS_REFUSED'
+}
+
 /**
  * Direct numbers (SDA/DID): one E.164 number or a range of them (same length, at most 10 000) and where their calls
  * go: an extension or a group (`target`), or the extension that ends with the last `suffixDigits` digits of the number

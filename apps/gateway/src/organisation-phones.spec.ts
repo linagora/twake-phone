@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { SubscriberProvisioner } from '@twake/provider-opensips'
+import type { MediaProvider, TelephonyProvider } from '@twake/telephony-provider-sdk'
 import { parseKey } from './crypto.js'
 import { MemberAccounts } from './member-events.js'
 import { OrganisationPhones, consumeOrganisationEvents, opensipsSettingsFor } from './organisation-phones.js'
@@ -17,6 +18,7 @@ const deployment: StoredOpensipsConfig = {
 const withoutEvents = (({ events: _, ...rest }) => rest)(deployment)
 const browser = { id: 'b', type: 'browser' as const, label: 'Browser' }
 const versions = { rows: [{ table_name: 'subscriber', table_version: 8 }, { table_name: 'acc', table_version: 7 }, { table_name: 'missed_calls', table_version: 5 }] }
+const mediaOf = (registry: ProviderRegistry, tenantId: string) => registry.forTenant(tenantId) as TelephonyProvider & MediaProvider
 
 const setup = async (mainDomain = 'sip.example.test') => {
   const main = { ...withoutEvents, domain: mainDomain }
@@ -103,7 +105,7 @@ describe('OrganisationPhones', () => {
     await seats('acme', 5)
     await store.upsertMapping({ tenantId: 'acme', userId: 'alice', extension: '101' })
     const user = { id: 'alice', tenantId: 'acme', displayName: 'Alice', extension: '101' }
-    await registry.forTenant('acme').getSession!(user, browser)
+    await mediaOf(registry, 'acme').getSession(user, browser)
     expect(ran(/INSERT INTO subscriber/)).toEqual([expect.arrayContaining(['101', 'acme.sip.example.test', 'alice'])])
 
     expect(await seats('acme', 0)).toBe('applied')
@@ -119,7 +121,7 @@ describe('OrganisationPhones', () => {
 
     expect(await seats('acme', 2)).toBe('applied')
     expect((await providerOf('acme'))?.suspended).toBeUndefined()
-    await registry.forTenant('acme').getSession!(user, browser)
+    await mediaOf(registry, 'acme').getSession(user, browser)
     expect(ran(/INSERT INTO sip_domains/).filter(([domain]) => domain === 'acme.sip.example.test')).toHaveLength(2)
     expect(ran(/INSERT INTO subscriber/)).toHaveLength(2)
     await registry.closeAll()
@@ -143,7 +145,7 @@ describe('OrganisationPhones', () => {
     await seats('acme', 5)
     const mapping = await store.getMappingByUser('acme', 'alice')
     expect(mapping?.extension).toBe('101')
-    const session = await registry.forTenant('acme').getSession!({ id: 'alice', tenantId: 'acme', displayName: 'alice', extension: '101' }, browser)
+    const session = await mediaOf(registry, 'acme').getSession({ id: 'alice', tenantId: 'acme', displayName: 'alice', extension: '101' }, browser)
     expect(session).toMatchObject({ domain: 'acme.sip.example.test', username: '101' })
     expect(ran(/INSERT INTO subscriber/)).toEqual([expect.arrayContaining(['101', 'acme.sip.example.test', 'alice'])])
     await registry.closeAll()

@@ -490,6 +490,8 @@
   "admin.did.suffixDigitsHint": "De 2 à 6 : avec 3, le +33 1 99 00 01 01 fait sonner le poste 101.",
   "admin.did.fallbackTarget": "Repli",
   "admin.did.fallbackTargetHint": "Poste ou groupe qui sonne quand la cible ne répond pas ou n'existe pas ; vide : celui du trunk.",
+  "admin.did.waiting": "En attente : l'équipe de la plateforme n'a pas encore confirmé tous ces numéros. Aucun ne reçoit d'appel d'ici là, et vous n'avez rien à faire.",
+  "admin.did.refused": "L'équipe de la plateforme a refusé au moins un de ces numéros : aucun ne reçoit d'appel. Changez-les, ou contactez cette équipe.",
   "admin.did.err.id": "L'identifiant : lettres minuscules, chiffres et tirets, 32 au plus, sans tiret au début.",
   "admin.did.err.idTaken": "Des numéros directs ont déjà cet identifiant : modifiez-les depuis la liste.",
   "admin.did.err.trunkId": "Choisissez un trunk existant.",

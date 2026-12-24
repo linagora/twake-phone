@@ -96,15 +96,9 @@ export const statusOf = (tenantId: string, range: NumberBlock, decisions: readon
   return { state: 'waiting', ...(confirmed.length ? { confirmed } : {}) }
 }
 
-export interface TrunkLeftOut {
-  trunkId: string
-  code: 'NUMBERS_WAITING' | 'NUMBERS_REFUSED'
-}
-
 /**
  * What of a set the SIP server may have: a trunk only when the number it presents is confirmed, a range of direct
- * numbers only when all of it is, a site only when its number is still one of them. `left`: the trunks kept back, with
- * their direct numbers and sites. The order of the trunks is kept.
+ * numbers only when all of it is, a site only when its number is still one of them. The order of the trunks is kept.
  *
  * The blocks of a trunk (`numbers`) never reach the SIP server: they are what free numbers are taken from. So a trunk
  * whose presented number is confirmed works whatever its other blocks are, calls go out under that number, and a
@@ -114,19 +108,14 @@ export const confirmedOnly = <T extends Pick<Trunk, 'id' | 'defaultNumber'>>(
   tenantId: string,
   set: { trunks: readonly T[]; dids: readonly DidRange[]; sites: readonly EmergencySite[] },
   decisions: readonly NumberDecisionRecord[]
-): { trunks: T[]; dids: DidRange[]; sites: EmergencySite[]; left: TrunkLeftOut[] } => {
-  const left: TrunkLeftOut[] = []
-  const trunks = set.trunks.filter(t => {
-    const { state } = statusOf(tenantId, { first: t.defaultNumber, last: t.defaultNumber }, decisions)
-    if (state !== 'confirmed') left.push({ trunkId: t.id, code: state === 'refused' ? 'NUMBERS_REFUSED' : 'NUMBERS_WAITING' })
-    return state === 'confirmed'
-  })
+): { trunks: T[]; dids: DidRange[]; sites: EmergencySite[] } => {
+  const trunks = set.trunks.filter(t => statusOf(tenantId, { first: t.defaultNumber, last: t.defaultNumber }, decisions).state === 'confirmed')
   const dids = set.dids.filter(d => trunks.some(t => t.id === d.trunkId) && statusOf(tenantId, d, decisions).state === 'confirmed')
   const sites = set.sites.filter(s => {
     const trunk = trunks.find(t => t.id === s.trunkId)
     return !!trunk && (s.number === trunk.defaultNumber || dids.some(d => d.trunkId === trunk.id && meets(d, { first: s.number, last: s.number })))
   })
-  return { trunks, dids, sites, left }
+  return { trunks, dids, sites }
 }
 
 /** Numbers in use that stay unconfirmed for `tenantId`: `takenBy` is confirmed for them. */
