@@ -549,7 +549,7 @@ export class MemoryStore implements ReplicaStore {
   }
 
   async listUserPresences(tenantId: string) {
-    for (const [k, r] of this.presences) if (!this.live(r)) this.presences.delete(k)
+    for (const [k, r] of this.presences) if (r.tenantId === tenantId && !this.live(r)) this.presences.delete(k)
     return [...this.presences.values()].filter(r => r.tenantId === tenantId).sort((a, b) => a.userId.localeCompare(b.userId)).map(r => ({ ...r }))
   }
 

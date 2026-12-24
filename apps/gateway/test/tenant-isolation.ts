@@ -1,5 +1,6 @@
 import { outboundVersion } from '../src/outbound.js'
 import type { SharedStore } from '../src/store/contract.js'
+import type { PgStore, SYSTEM_METHODS } from '../src/store/pg.js'
 import { type HistoryEntry, WEBHOOK_STATE_ROLE } from '../src/store/types.js'
 
 export const [A, B] = ['org-a', 'org-b']
@@ -117,12 +118,13 @@ interface Call {
   s: SharedStore
   r: Rows
   of: Rows
-  sql(text: string, values: unknown[]): Promise<unknown>
+  /** Marks a delivery as taken by a Gateway, with `claim`. */
+  take(deliveryId: string, claim: string): Promise<unknown>
 }
-type Calls = Record<string, (c: Call) => Promise<unknown>>
+export type Calls = Record<string, (c: Call) => Promise<unknown>>
 
 /** A call of each method made for one organisation, A. */
-export const FOR_ONE: Calls = {
+export const FOR_ONE = {
   upsertProvider: ({ s }) => s.upsertProvider({ tenantId: A, type: 'opensips', config: {} }),
   getTenantIntegration: ({ s }) => s.getTenantIntegration(A, 'operator'),
   upsertTenantIntegration: ({ s }) => s.upsertTenantIntegration({ tenantId: A, kind: 'operator', type: 'ovh', config: {}, secretsEnc: 'new' }),
@@ -246,10 +248,10 @@ export const FOR_ONE: Calls = {
     await s.deleteDid(A, of.didRange.id)
     await s.forgetUndeclaredNumbers(A)
   }
-}
+} satisfies Calls
 
 /** Methods that find a row by a key unique in the deployment: the caller checks the organisation of the row. */
-export const BY_KEY: Calls = {
+export const BY_KEY = {
   claimConference: ({ s, r }) => s.claimConference({ ...r.conference, meetingId: 'new' }),
   findConference: ({ s, r }) => s.findConference(r.uid),
   setConferencePin: ({ s, r }) => s.setConferencePin(r.uid, null),
@@ -264,12 +266,12 @@ export const BY_KEY: Calls = {
   deletePushEndpoint: ({ s, r }) => s.deletePushEndpoint(r.push.endpoint),
   putTicket: ({ s, r }) => s.putTicket('new', r.identity, HOUR),
   takeTicket: ({ s, r }) => s.takeTicket(r.uid),
-  completeWebhookDelivery: async ({ s, r, sql }) => {
+  completeWebhookDelivery: async ({ s, r, take }) => {
     const id = (await s.listWebhookDeliveries(A, r.uid, { status: 'pending' }))[0]!.id
-    await sql("UPDATE webhook_deliveries SET claim = 'claim' WHERE id = $1", [id])
+    await take(id, 'claim')
     return s.completeWebhookDelivery(id, 'claim', { delivered: true, status: 200 })
   }
-}
+} satisfies Calls
 
 /** Calls that give a key of another organisation with the name of their own. */
 export const KEY_TAKEN: Calls = {
@@ -284,4 +286,10 @@ export const KEY_TAKEN: Calls = {
 export const FOR_ALL = [
   'listProviders', 'listTenantIntegrations', 'purgeAlerts', 'purgeErasures', 'purgeOperatorCdrs', 'purgeSupervisionLog', 'purgeWebhookDeliveries', 'deletePurgedRecordings',
   'claimWebhookDeliveries', 'sweepWebhookDeliveries', 'listAllNumberDecisions', 'decideNumbers', 'confirmNumbersInUse'
-]
+] as const
+
+/** Methods that reach the rows of no organisation. */
+type ForNone = (typeof SYSTEM_METHODS)['deployment'][number] | 'migrate' | 'close' | 'clock' | 'takeWebhookLease'
+type Unlisted = Exclude<keyof PgStore, keyof typeof FOR_ONE | keyof typeof BY_KEY | (typeof FOR_ALL)[number] | ForNone>
+/** `yarn typecheck` fails here, with the name of the method, when one of PgStore is in none of these lists. */
+export const EVERY_METHOD_LISTED: [Unlisted] extends [never] ? true : Unlisted = true
