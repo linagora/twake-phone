@@ -2,6 +2,7 @@ import '../../test/own-database.mjs'
 import { readFileSync } from 'node:fs'
 import pg from 'pg'
 import { afterAll, describe, expect, it, vi } from 'vitest'
+import { BY_KEY, FOR_ALL, FOR_ONE } from '../../test/tenant-isolation.js'
 import { watchTenants } from '../../test/tenant-watch.js'
 import { storeContract } from './contract.js'
 import { MemoryStore } from './memory.js'
@@ -46,6 +47,10 @@ if (process.env.TEST_DATABASE_URL) {
       // The whole contract ran above, watched.
       const { jobs, queue, byKey } = SYSTEM_METHODS
       expect([...tenants.outside].sort()).toEqual([...jobs, ...queue, ...byKey].sort())
+    })
+
+    it('has a call in isolation.spec.ts for each method that reaches the rows of a tenant', () => {
+      expect([...tenants.reached].sort()).toEqual([...Object.keys(FOR_ONE), ...Object.keys(BY_KEY), ...FOR_ALL].sort())
     })
   })
 

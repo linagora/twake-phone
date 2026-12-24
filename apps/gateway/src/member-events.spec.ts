@@ -191,16 +191,25 @@ describe('MemberAccounts', () => {
       expect(record).not.toHaveProperty('workPhone')
     })
 
-    it('gives nothing back to a deleted member, and keeps neither their name nor their numbers', async () => {
+    it('keeps the newest email and workplace, which any event says and no silence removes', async () => {
+      const { store, send } = setup()
+      await send('created', 'alice', { email: 'alice@acme.test', ...at(0) })
+      await send('enabled', 'alice', { email: 'alice.martin@acme.test', workspaceUrl: 'alice.workplace.test', ...at(2) })
+      await send('updated', 'alice', { email: 'old@acme.test', workspaceUrl: 'old.workplace.test', ...at(1) })
+      await send('updated', 'alice', { displayName: 'Alice Martin', ...at(3) })
+      expect(await store.getOperatorState('acme', 'member:uuid-alice')).toMatchObject({ email: 'alice.martin@acme.test', workspaceUrl: 'alice.workplace.test' })
+    })
+
+    it('gives nothing back to a deleted member, and keeps nothing that names them', async () => {
       const { store, accounts, send, extensionOf } = setup()
-      await send('created', 'alice', { extension: '201', workPhone: '+33199000101', displayName: 'Alice Martin', ...at(0) })
+      await send('created', 'alice', { extension: '201', workPhone: '+33199000101', displayName: 'Alice Martin', email: 'alice@acme.test', workspaceUrl: 'alice.workplace.test', ...at(0) })
       await send('deleted', 'alice', at(2))
       await send('created', 'alice', { extension: '201', ...at(0) })
       await send('updated', 'alice', { extension: '202', ...at(1) })
       expect(await extensionOf('alice')).toBeUndefined()
       expect(await accounts.lists('acme', 'uuid-alice')).toBe(false)
       const deletedAt = Date.parse(at(2).timestamp)
-      expect(await store.getOperatorState('acme', 'member:uuid-alice')).toEqual({ deleted: true, at: { account: deletedAt, username: deletedAt, displayName: deletedAt, extension: deletedAt, workPhone: deletedAt } })
+      expect(await store.getOperatorState('acme', 'member:uuid-alice')).toEqual({ deleted: true, at: { account: deletedAt, username: deletedAt, email: deletedAt, workspaceUrl: deletedAt, displayName: deletedAt, extension: deletedAt, workPhone: deletedAt } })
     })
 
     it('knows a deletion that comes before the creation', async () => {

@@ -953,8 +953,10 @@ if (process.env.TEST_DATABASE_URL) {
       const sub = `wh_${randomBytes(8).toString('hex')}`
       await a.setWebhookDomains(tenant, ['crm.example.org'])
       await a.addWebhookSubscription(subscription({ tenantId: tenant, id: sub, events: ['presence.changed'] }), 20)
-      const one = hubOn(a, () => 204)
-      const two = hubOn(b, () => 204, { now: () => Date.now() - 60_000 })
+      // Nothing renews the lease between the changes: long enough for them on a slow machine.
+      const stateLeaseMs = 3000
+      const one = hubOn(a, () => 204, { stateLeaseMs })
+      const two = hubOn(b, () => 204, { stateLeaseMs, now: () => Date.now() - 60_000 })
       await until('the first one tells', async () => {
         await one.hub.renewLease()
         return one.hub.leading

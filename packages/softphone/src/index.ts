@@ -829,6 +829,9 @@ export class Softphone {
   private restartAttempt = 0
   /** A restart was due during a call: it runs once the last call is over. */
   private restartWhenIdle = false
+  private iceTimer?: ReturnType<typeof setTimeout>
+  /** When the credentials of the session's ICE servers stop opening new calls (ms since 1970). */
+  private iceDeadline?: number
   /** An INVITE with Replaces accepted for one of our calls: the session JsSIP is building for it, answered at once. */
   private replacing?: { session: RTCSession; replaces: WebCall }
   /** The call `call()` is placing a consultation during: picked up by the session JsSIP announces for it. */
@@ -991,6 +994,7 @@ export class Softphone {
   private async boot() {
     const session = await this.options.getSession()
     this.session = session
+    this.keepIceServers(session)
     const domain = session.domain ?? new URL(session.websocketUrl).hostname
     this.domain = domain
     const sockets = this.options.createSocket?.(session.websocketUrl) ?? new WebSocketInterface(session.websocketUrl)
@@ -1110,6 +1114,8 @@ export class Softphone {
     if (current?.room) throw new CallError('room-call', 'No other call during a call of a room')
     if (current && current.state !== 'connected' && current.state !== 'held') throw new CallError('call-in-progress', 'A call is already in progress')
     if (current && current.state === 'connected') await current.hold()
+    // The timer did not run in time (a page asleep): this call would start with credentials the relay refuses.
+    if (this.iceDeadline !== undefined && Date.now() >= this.iceDeadline) await this.renewIceServers()
     const microphone = await this.acquireMicrophone()
     this.pendingConsultationOf = current?.id
     try {
@@ -1196,8 +1202,39 @@ export class Softphone {
     }, restartDelay(attempt))
   }
 
+  /**
+   * Credentials that end are asked again at half their life, without touching the registration: calls placed and
+   * taken from then on use the new ones, calls under way keep their allocation at the relay.
+   */
+  private keepIceServers(session: SipWebrtcSession) {
+    clearTimeout(this.iceTimer)
+    this.iceTimer = undefined
+    this.iceDeadline = undefined
+    const ttlMs = (session.iceServersTtlSec ?? 0) * 1000
+    if (!(ttlMs > 0) || this.stopped) return
+    this.iceDeadline = Date.now() + ttlMs
+    this.iceTimer = setTimeout(() => void this.renewIceServers(), ttlMs / 2)
+  }
+
+  private async renewIceServers() {
+    if (this.stopped || !this.session) return
+    try {
+      const fresh = await this.options.getSession()
+      if (this.stopped || !this.session) return
+      this.session = { ...this.session, iceServers: fresh.iceServers, iceServersTtlSec: fresh.iceServersTtlSec }
+      this.keepIceServers(fresh)
+    } catch {
+      if (this.stopped) return
+      // The Gateway did not answer: the credentials in hand are kept, and asked again in a minute.
+      clearTimeout(this.iceTimer)
+      this.iceTimer = setTimeout(() => void this.renewIceServers(), 60_000)
+    }
+  }
+
   async stop() {
     this.stopped = true
+    clearTimeout(this.iceTimer)
+    this.iceTimer = undefined
     if (typeof navigator !== 'undefined') navigator.mediaDevices?.removeEventListener('devicechange', this.onDeviceChange)
     this.ringer?.dispose()
     this.ringer = undefined
