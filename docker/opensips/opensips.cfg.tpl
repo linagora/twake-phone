@@ -334,16 +334,10 @@ loadmodule "drouting.so"
 modparam("drouting", "db_url", "${OPENSIPS_DB_URL}")
 loadmodule "fraud_detection.so"
 modparam("fraud_detection", "db_url", "${OPENSIPS_DB_URL}")
-# The default trunk as last read (timer_route[default_trunk]): what an emergency call takes when the database cannot
-# say (route[default_trunk]). None until read. With it, the direct number of each extension on that trunk, in memory
-# (cachedb_local, `dn:<tenant>:<extension>`): the caller's own number presented all the same (step 6b).
-modparam("cfgutils", "shvset", "dt_setid=i:0")
-# Whose it is (route[default_trunk]: another organisation's calls never take it).
-modparam("cfgutils", "shvset", "dt_tenant=s:")
-# The generation of the direct numbers last read (timer_route[default_trunk]).
-modparam("cfgutils", "shvset", "dn_gen=i:0")
-# The generation of the sites' numbers last read (timer_route[default_trunk]), apart from the direct numbers'.
-modparam("cfgutils", "shvset", "es_gen=i:0")
+# Also the default trunk of each organisation as last read (timer_route[default_trunk], `dt:<tenant>`): what an emergency
+# call takes when the database cannot say (route[default_trunk]). None until read. With it, the direct number of each
+# extension on that trunk (`dn:<tenant>:<extension>`): the caller's own number presented all the same (step 6b); the
+# number of its site (`es:`); and the generation of the last read of each (`dn_gen:<tenant>`, `es_gen:<tenant>`).
 loadmodule "cachedb_local.so"
 
 # Request rate (ADR 0036: one OpenSIPS for every organisation, none may flood it for the others): pike counts the
@@ -1566,9 +1560,18 @@ route[default_trunk] {
 	$var(same) = 0;
 	if ($param(1) == "same")
 		$var(same) = 1;
-	# The default trunk is that of the one organisation with trunks (ADR 0036: trunks per organisation are to come).
-	if ($shv(dt_setid) == 0 || $shv(dt_tenant) != $avp(tenant) || ($var(same) == 0 && $avp(t_setid) != NULL && $avp(t_setid) == $shv(dt_setid)))
+	$var(dt) = "";
+	$var(dt_setid) = 0;
+	if (cache_fetch("local", "dt:$avp(tenant)", $var(dt)))
+		$var(dt_setid) = $(var(dt){s.select,0,|}{s.int});
+	if ($var(dt_setid) == 0 || ($var(same) == 0 && $avp(t_setid) != NULL && $avp(t_setid) == $var(dt_setid)))
 		return(-1);
+	$var(dn_gen) = 0;
+	if (cache_fetch("local", "dn_gen:$avp(tenant)", $var(gen)))
+		$var(dn_gen) = $(var(gen){s.int});
+	$var(es_gen) = 0;
+	if (cache_fetch("local", "es_gen:$avp(tenant)", $var(gen)))
+		$var(es_gen) = $(var(gen){s.int});
 	$(avp(t_site)[*]) = NULL;
 	$(avp(t_setid)[*]) = NULL;
 	$(avp(t_domain)[*]) = NULL;
@@ -1579,88 +1582,103 @@ route[default_trunk] {
 	$(avp(t_realm)[*]) = NULL;
 	$(avp(t_codecs)[*]) = NULL;
 	$(avp(t_presented)[*]) = NULL;
-	$avp(t_setid) = $shv(dt_setid);
-	$avp(t_domain) = $shv(dt_domain);
-	$avp(t_format) = $shv(dt_format);
-	$avp(t_pai) = $shv(dt_pai);
-	$avp(t_user) = $shv(dt_user);
-	$avp(t_pass) = $shv(dt_pass);
-	$avp(t_realm) = $shv(dt_realm);
-	$avp(t_codecs) = $shv(dt_codecs);
-	$avp(t_presented) = $shv(dt_number);
-	# "<number>|<generation>": one of the last read that succeeded (an extension that lost its number then is not).
-	if ($avp(caller) =~ "^[A-Za-z0-9._+-]{1,64}$" && cache_fetch("local", "dn:$avp(tenant):$avp(caller)", $var(dn)) && $(var(dn){s.select,1,|}) =~ "^[0-9]+$" && $(var(dn){s.select,1,|}{s.int}) >= $shv(dn_gen) && $(var(dn){s.select,0,|}) =~ "^\+[1-9][0-9]{6,14}$")
+	$avp(t_setid) = $var(dt_setid);
+	$avp(t_domain) = $(var(dt){s.select,1,|});
+	$avp(t_format) = $(var(dt){s.select,2,|});
+	$avp(t_pai) = $(var(dt){s.select,3,|}{s.int});
+	$avp(t_presented) = $(var(dt){s.select,4,|});
+	$avp(t_user) = $(var(dt){s.select,5,|}{s.decode.hexa});
+	$avp(t_pass) = $(var(dt){s.select,6,|}{s.decode.hexa});
+	$avp(t_realm) = $(var(dt){s.select,7,|}{s.decode.hexa});
+	$avp(t_codecs) = $(var(dt){s.select,8,|});
+	# "<number>|<generation>|<set>": one of the last read that succeeded (an extension that lost its number then is not),
+	# on this trunk (never the number of another operator, when the default trunk changed since).
+	if ($avp(caller) =~ "^[A-Za-z0-9._+-]{1,64}$" && cache_fetch("local", "dn:$avp(tenant):$avp(caller)", $var(dn)) && $(var(dn){s.select,1,|}) =~ "^[0-9]+$" && $(var(dn){s.select,1,|}{s.int}) >= $var(dn_gen) && $(var(dn){s.select,2,|}{s.int}) == $var(dt_setid) && $(var(dn){s.select,0,|}) =~ "^\+[1-9][0-9]{6,14}$")
 		$avp(t_presented) = $(var(dn){s.select,0,|});
 	# The number of the caller's site, as last read, before the direct number (step 6c, ADR 0024; a generation of its own).
-	if ($var(same) == 0 && $avp(caller) =~ "^[A-Za-z0-9._+-]{1,64}$" && cache_fetch("local", "es:$avp(tenant):$avp(caller)", $var(es)) && $(var(es){s.select,1,|}) =~ "^[0-9]+$" && $(var(es){s.select,1,|}{s.int}) >= $shv(es_gen) && $(var(es){s.select,2,|}{s.int}) == $shv(dt_setid) && $(var(es){s.select,0,|}) =~ "^\+[1-9][0-9]{6,14}$") {
+	if ($var(same) == 0 && $avp(caller) =~ "^[A-Za-z0-9._+-]{1,64}$" && cache_fetch("local", "es:$avp(tenant):$avp(caller)", $var(es)) && $(var(es){s.select,1,|}) =~ "^[0-9]+$" && $(var(es){s.select,1,|}{s.int}) >= $var(es_gen) && $(var(es){s.select,2,|}{s.int}) == $var(dt_setid) && $(var(es){s.select,0,|}) =~ "^\+[1-9][0-9]{6,14}$") {
 		$avp(t_presented) = $(var(es){s.select,0,|});
 		$avp(t_site) = $avp(t_presented);
 	}
 	return(1);
 }
 timer_route[default_trunk, 15] {
-	# Whose trunks: the organisation the Gateway names in `dispatcher` (one per database still, ADR 0036), and its domain.
-	$var(tenant) = "";
-	$var(t_domain) = "";
-	if (!sql_query_one("SELECT substr(d.attrs, 8), sd.domain FROM dispatcher d JOIN sip_domains sd ON sd.tenant_id = substr(d.attrs, 8) WHERE d.attrs LIKE 'tenant=%' ORDER BY d.setid LIMIT 1", "$var(tenant);$var(t_domain)")) {
-		if ($rc == -2)
-			$shv(dt_setid) = 0;
+	# Every organisation, its domain and its default trunk, "0" when it has none (ADR 0036). What the administrator types
+	# freely is in hexadecimal: a password may have the separator.
+	$(avp(dt_org)[*]) = NULL;
+	$(avp(dt_dom)[*]) = NULL;
+	$(avp(dt_val)[*]) = NULL;
+	if (!sql_query("SELECT sd.tenant_id, sd.domain, coalesce(t.val, '0') FROM sip_domains sd LEFT JOIN LATERAL (SELECT concat_ws('|', x.setid, x.domain, x.number_format, x.assert_identity, x.default_number, encode(convert_to(x.auth_username, 'UTF8'), 'hex'), encode(convert_to(x.auth_password, 'UTF8'), 'hex'), encode(convert_to(x.auth_realm, 'UTF8'), 'hex'), x.codec_flags) AS val FROM trunks x WHERE x.tenant_id = sd.tenant_id ORDER BY x.position LIMIT 1) t ON true ORDER BY sd.updated_at LIMIT 5000", "$avp(dt_org);$avp(dt_dom);$avp(dt_val)"))
 		return;
-	}
-	if (!($var(tenant) =~ "^[A-Za-z0-9._:-]{1,128}$") || !($var(t_domain) =~ "^[A-Za-z0-9.-]{1,253}$")) {
-		$shv(dt_setid) = 0;
-		return;
-	}
-	if (sql_query_one("SELECT setid, domain, number_format, assert_identity, auth_username, auth_password, auth_realm, codec_flags, default_number FROM trunks WHERE tenant_id = '$var(tenant)' ORDER BY position LIMIT 1", "$var(d_setid);$var(d_domain);$var(d_format);$var(d_pai);$var(d_user);$var(d_pass);$var(d_realm);$var(d_codecs);$var(d_number)")) {
-		$shv(dt_tenant) = $var(tenant);
-		$shv(dt_domain) = $var(d_domain);
-		$shv(dt_format) = $var(d_format);
-		$shv(dt_pai) = $var(d_pai);
-		$shv(dt_user) = $var(d_user);
-		$shv(dt_pass) = $var(d_pass);
-		$shv(dt_realm) = $var(d_realm);
-		$shv(dt_codecs) = $var(d_codecs);
-		$shv(dt_number) = $var(d_number);
-		$shv(dt_setid) = $var(d_setid);
-		# The direct number of each extension on it (5000 at most), kept until a read succeeds again (second review 6b,
-		# n°1: a database down for longer than a read's period must not change the number an emergency call
-		# presents): written with the next generation, which only then becomes the one read; an extension absent
-		# from it keeps an older one, never read again (route[default_trunk]).
-		$(avp(dn_ext)[*]) = NULL;
-		$(avp(dn_num)[*]) = NULL;
-		sql_query("SELECT s.username, d.number FROM subscriber s CROSS JOIN LATERAL (SELECT CASE WHEN x.suffix_digits > 0 THEN left(x.first_number, length(x.first_number) - x.suffix_digits) || s.username ELSE x.first_number END AS number FROM dids x WHERE x.tenant_id = '$var(tenant)' AND x.trunk_id = (SELECT id FROM trunks WHERE tenant_id = '$var(tenant)' ORDER BY position LIMIT 1) AND ((x.suffix_digits = 0 AND x.target = s.username) OR (x.suffix_digits = length(s.username) AND left(x.first_number, length(x.first_number) - x.suffix_digits) || s.username BETWEEN x.first_number AND x.last_number)) ORDER BY x.suffix_digits, x.first_number LIMIT 1) d WHERE s.domain = '$var(t_domain)' LIMIT 5000", "$avp(dn_ext);$avp(dn_num)");
-		# Read: some rows (1) or none (-2, every number lost); a failure (-1) leaves what is kept and its generation.
-		if ($rc == 1 || $rc == -2) {
-			$var(dn_next) = $shv(dn_gen) + 1;
-			$var(i) = 0;
-			while ($(avp(dn_ext)[$var(i)]) != NULL) {
-				$var(dn_key) = "dn:" + $var(tenant) + ":" + $(avp(dn_ext)[$var(i)]);
-				# The number first: a string, to which "+" adds the generation as text (an integer first would add).
-				$var(dn_val) = $(avp(dn_num)[$var(i)]) + "|" + $var(dn_next);
-				cache_store("local", "$var(dn_key)", "$var(dn_val)", 0);
-				$var(i) = $var(i) + 1;
-			}
-			$shv(dn_gen) = $var(dn_next);
+	# Every trunk before any number: the reads below may each wait for their time.
+	$var(o) = 0;
+	while ($(avp(dt_org)[$var(o)]) != NULL) {
+		$var(tenant) = $(avp(dt_org)[$var(o)]);
+		$var(d_val) = $(avp(dt_val)[$var(o)]);
+		$var(o) = $var(o) + 1;
+		if ($var(tenant) =~ "^[A-Za-z0-9._:-]{1,128}$") {
+			$var(d_key) = "dt:" + $var(tenant);
+			cache_store("local", "$var(d_key)", "$var(d_val)", 0);
 		}
-		# The number of each person's site on the default trunk (step 6c, ADR 0024), read and kept on its own, with its
-		# own generation: no direct number at all, or a failed read of either, changes nothing of the other.
-		$(avp(es_ext)[*]) = NULL;
-		$(avp(es_num)[*]) = NULL;
-		sql_query("SELECT sb.username, es.number FROM emergency_sites es JOIN emergency_site_users eu ON eu.tenant_id = es.tenant_id AND eu.site_id = es.id JOIN subscriber sb ON sb.holder = eu.user_id AND sb.domain = '$var(t_domain)' WHERE es.tenant_id = '$var(tenant)' AND es.trunk_id = (SELECT id FROM trunks WHERE tenant_id = '$var(tenant)' ORDER BY position LIMIT 1) LIMIT 5000", "$avp(es_ext);$avp(es_num)");
-		if ($rc == 1 || $rc == -2) {
-			$var(es_next) = $shv(es_gen) + 1;
-			$var(i) = 0;
-			while ($(avp(es_ext)[$var(i)]) != NULL) {
-				$var(es_key) = "es:" + $var(tenant) + ":" + $(avp(es_ext)[$var(i)]);
-				$var(es_val) = $(avp(es_num)[$var(i)]) + "|" + $var(es_next) + "|" + $var(d_setid);
-				cache_store("local", "$var(es_key)", "$var(es_val)", 0);
-				$var(i) = $var(i) + 1;
+	}
+	# Three reads failed in a row: the database is down or slow, the next ones would each wait for their time too. What
+	# the other organisations have is kept until the next run.
+	$var(d_failed) = 0;
+	$var(o) = 0;
+	while ($(avp(dt_org)[$var(o)]) != NULL && $var(d_failed) < 3) {
+		$var(tenant) = $(avp(dt_org)[$var(o)]);
+		$var(t_domain) = $(avp(dt_dom)[$var(o)]);
+		$var(d_setid) = $(avp(dt_val)[$var(o)]{s.select,0,|}{s.int});
+		$var(o) = $var(o) + 1;
+		if ($var(d_setid) != 0 && $var(tenant) =~ "^[A-Za-z0-9._:-]{1,128}$" && $var(t_domain) =~ "^[A-Za-z0-9.-]{1,253}$") {
+			# The direct number of each extension on it (5000 at most), kept until a read succeeds again: a database down
+			# must not change the number an emergency call presents. Written with the next generation, which only then
+			# becomes the one read: an extension absent from it keeps an older one, never read again.
+			$(avp(dn_ext)[*]) = NULL;
+			$(avp(dn_num)[*]) = NULL;
+			sql_query("SELECT s.username, d.number FROM subscriber s CROSS JOIN LATERAL (SELECT CASE WHEN x.suffix_digits > 0 THEN left(x.first_number, length(x.first_number) - x.suffix_digits) || s.username ELSE x.first_number END AS number FROM dids x WHERE x.tenant_id = '$var(tenant)' AND x.trunk_id = (SELECT id FROM trunks WHERE tenant_id = '$var(tenant)' AND setid = $var(d_setid)) AND ((x.suffix_digits = 0 AND x.target = s.username) OR (x.suffix_digits = length(s.username) AND left(x.first_number, length(x.first_number) - x.suffix_digits) || s.username BETWEEN x.first_number AND x.last_number)) ORDER BY x.suffix_digits, x.first_number LIMIT 1) d WHERE s.domain = '$var(t_domain)' LIMIT 5000", "$avp(dn_ext);$avp(dn_num)");
+			# Read: some rows (1) or none (-2, every number lost); a failure (-1) leaves what is kept and its generation.
+			if ($rc == 1 || $rc == -2) {
+				$var(g_key) = "dn_gen:" + $var(tenant);
+				$var(gen) = "0";
+				cache_fetch("local", "$var(g_key)", $var(gen));
+				$var(dn_next) = $(var(gen){s.int}) + 1;
+				$var(i) = 0;
+				while ($(avp(dn_ext)[$var(i)]) != NULL) {
+					$var(dn_key) = "dn:" + $var(tenant) + ":" + $(avp(dn_ext)[$var(i)]);
+					# The number first: a string, to which "+" adds the generation as text (an integer first would add).
+					$var(dn_val) = $(avp(dn_num)[$var(i)]) + "|" + $var(dn_next) + "|" + $var(d_setid);
+					cache_store("local", "$var(dn_key)", "$var(dn_val)", 0);
+					$var(i) = $var(i) + 1;
+				}
+				cache_store("local", "$var(g_key)", "$var(dn_next)", 0);
+				$var(d_failed) = 0;
+			} else {
+				$var(d_failed) = $var(d_failed) + 1;
 			}
-			$shv(es_gen) = $var(es_next);
+			# The number of each person's site on the default trunk (step 6c, ADR 0024), with a generation of its own: a
+			# failed read of either changes nothing of the other.
+			$(avp(es_ext)[*]) = NULL;
+			$(avp(es_num)[*]) = NULL;
+			sql_query("SELECT sb.username, es.number FROM emergency_sites es JOIN emergency_site_users eu ON eu.tenant_id = es.tenant_id AND eu.site_id = es.id JOIN subscriber sb ON sb.holder = eu.user_id AND sb.domain = '$var(t_domain)' WHERE es.tenant_id = '$var(tenant)' AND es.trunk_id = (SELECT id FROM trunks WHERE tenant_id = '$var(tenant)' AND setid = $var(d_setid)) LIMIT 5000", "$avp(es_ext);$avp(es_num)");
+			if ($rc == 1 || $rc == -2) {
+				$var(g_key) = "es_gen:" + $var(tenant);
+				$var(gen) = "0";
+				cache_fetch("local", "$var(g_key)", $var(gen));
+				$var(es_next) = $(var(gen){s.int}) + 1;
+				$var(i) = 0;
+				while ($(avp(es_ext)[$var(i)]) != NULL) {
+					$var(es_key) = "es:" + $var(tenant) + ":" + $(avp(es_ext)[$var(i)]);
+					$var(es_val) = $(avp(es_num)[$var(i)]) + "|" + $var(es_next) + "|" + $var(d_setid);
+					cache_store("local", "$var(es_key)", "$var(es_val)", 0);
+					$var(i) = $var(i) + 1;
+				}
+				cache_store("local", "$var(g_key)", "$var(es_next)", 0);
+				$var(d_failed) = 0;
+			} else {
+				$var(d_failed) = $var(d_failed) + 1;
+			}
 		}
-	} else if ($rc == -2) {
-		# No trunk any more.
-		$shv(dt_setid) = 0;
 	}
 }
 
@@ -2208,7 +2226,7 @@ route[emergency_fallback] {
 	$var(again) = 0;
 	if (route(default_trunk))
 		$var(again) = 1;
-	else if ($avp(t_site) != NULL && $avp(t_site) != "" && $shv(dt_setid) != 0 && $avp(t_setid) == $shv(dt_setid) && $avp(t_rang) == NULL && $var(failed) =~ "^(403|404|484|488|603)$") {
+	else if ($avp(t_site) != NULL && $avp(t_site) != "" && $var(dt_setid) != 0 && $avp(t_setid) == $var(dt_setid) && $avp(t_rang) == NULL && $var(failed) =~ "^(403|404|484|488|603)$") {
 		# Its trunk is the default one, it refused before ringing anyone, with an answer that may be about the number
 		# presented (step 6c): once more, with the caller's direct number, else the trunk's, when that is another number.
 		# Never after a ringing, a timeout or a server error: the emergency services would be called twice, or the wait doubled.
