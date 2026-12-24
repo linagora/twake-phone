@@ -10,7 +10,7 @@ import { EventBus } from './events.js'
 import { MemberAccounts } from './member-events.js'
 import { ProviderRegistry } from './registry.js'
 import { MemoryStore } from './store/memory.js'
-import { checkPublicAddresses } from './trunk-addresses.js'
+import { checkPublicAddresses, type TrunkAddresses, type TrunkDns } from './trunk-addresses.js'
 import { defaultTrunk, freeNumbers, parseDid, parseSite, parseTrunk, providerTrunks, publicTrunk, trunkFromEnv, trunkRecord } from './trunks.js'
 import { parseNetworks } from './webhook-delivery.js'
 
@@ -276,7 +276,7 @@ describe('trunkFromEnv', () => {
 const PLATFORM_TOKEN = 'the-token-of-the-platform-service-of-the-tests'
 
 describe('trunk routes', () => {
-  const setup = async (opts: { withTrunks?: boolean; noProvider?: boolean; key?: Buffer | null; store?: MemoryStore; refuse?: (trunks: Trunk[], dids: DidRange[]) => Error | undefined; memberAccounts?: MemberAccounts; holds?: (extension: string, userId: string) => boolean; status?: () => Promise<unknown>; statusCacheMs?: number; logged?: unknown[][]; trunkAddresses?: BuildOptions['trunkAddresses']; writeLimits?: BuildOptions['trunkWriteLimits'] } = {}) => {
+  const setup = async (opts: { withTrunks?: boolean; noProvider?: boolean; key?: Buffer | null; store?: MemoryStore; refuse?: (trunks: Trunk[], dids: DidRange[]) => Error | undefined; memberAccounts?: MemberAccounts; holds?: (extension: string, userId: string) => boolean; status?: () => Promise<unknown>; statusCacheMs?: number; logged?: unknown[][]; trunkAddresses?: BuildOptions['trunkAddresses']; trunkAddressesMs?: number; writeLimits?: BuildOptions['trunkWriteLimits'] } = {}) => {
     process.env.AUTH_MODE = 'dev'
     const store = opts.store ?? new MemoryStore()
     // Who holds the extensions the direct numbers ring (tenant A), and its ring group 200.
@@ -320,6 +320,7 @@ describe('trunk routes', () => {
       ...(key ? { secretsKey: key } : {}),
       ...(opts.memberAccounts ? { memberAccounts: opts.memberAccounts } : {}),
       ...(opts.trunkAddresses ? { trunkAddresses: opts.trunkAddresses } : {}),
+      ...(opts.trunkAddressesMs ? { trunkAddressesMs: opts.trunkAddressesMs } : {}),
       ...(opts.writeLimits ? { trunkWriteLimits: opts.writeLimits } : {}),
       ...(opts.statusCacheMs !== undefined ? { trunkStatusCacheMs: opts.statusCacheMs } : {})
     })
@@ -612,6 +613,83 @@ describe('trunk routes', () => {
 
     const single = await setup()
     expect((await single.app.inject({ method: 'PUT', url: '/api/v1/admin/trunks/operator', headers: single.admin, payload: internal })).statusCode).toBe(201)
+  })
+
+  describe('checks the addresses of the saved trunks again', () => {
+    const PUBLIC = '9.9.9.9'
+    /** Two trunks saved, `main` the default one, each with a direct number and a site; `zone` is what the DNS answers from then on. */
+    const twoTrunks = async (recheck = true) => {
+      const zone: Record<string, string[]> = { 'main.example': [PUBLIC], 'backup.example': [PUBLIC] }
+      const nothing = () => Promise.reject(Object.assign(new Error('ENOTFOUND'), { code: 'ENOTFOUND' }))
+      const dns = { resolve4: ((name: string) => (zone[name] ? Promise.resolve(zone[name]) : nothing())) as unknown as TrunkDns['resolve4'], resolveSrv: nothing, resolveNaptr: nothing }
+      const checks = vi.fn((t: TrunkAddresses) => checkPublicAddresses(t, parseNetworks(''), dns))
+      const logged: unknown[][] = []
+      const made = await setup({ logged, ...(recheck ? { trunkAddresses: checks, trunkAddressesMs: 20 } : {}) })
+      const put = (url: string, payload: object) => made.app.inject({ method: 'PUT', url: `/api/v1/admin/${url}`, headers: made.admin, payload })
+      const trunks = { main: { ...trunk, domain: 'main.example', proxies: [], default: true }, backup: { ...trunk, domain: 'backup.example', proxies: [], defaultNumber: '+33199000200' } }
+      for (const [id, body] of Object.entries(trunks)) expect((await put(`trunks/${id}`, body)).statusCode).toBe(201)
+      for (const [id, first] of [['main', '+33199000101'], ['backup', '+33199000201']]) {
+        expect((await put(`dids/${id}`, { trunkId: id, first, target: '101' })).statusCode).toBe(201)
+        expect((await put(`sites/${id}`, { trunkId: id, name: id, number: first, address: '1 rue de la Paix, 75002 Paris', members: id === 'main' ? ['alice'] : [] })).statusCode).toBe(201)
+      }
+      const last = () => ({ trunks: made.handed.at(-1)!.trunks.map(t => t.id), dids: made.handed.at(-1)!.dids.map(d => d.id).sort(), sites: made.handedSites.at(-1)!.map(s => s.id).sort() })
+      const refused = async () => (await made.app.inject({ url: '/api/v1/admin/trunks/status', headers: made.admin })).json().refused
+      return { ...made, zone, checks, logged, put, trunks, last, refused }
+    }
+    const said = (logged: unknown[][]) => logged.filter(([, fields]) => (fields as { trunkId?: string }).trunkId).map(([level, fields]) => [level, (fields as { trunkId: string }).trunkId])
+    const soon = { timeout: 4_000 }
+    const both = { trunks: ['main', 'backup'], dids: ['backup', 'main'], sites: ['backup', 'main'] }
+    const withoutMain = { trunks: ['backup'], dids: ['backup'], sites: ['backup'] }
+
+    // The first trunk handed over is the default one of the SIP server, which its emergency calls take.
+    it('leaves out the default trunk once its name turns private, with its numbers, and puts the other one first; then takes it back', async () => {
+      const { app, as, zone, logged, put, trunks, last, refused } = await twoTrunks()
+      const site = async () => (await app.inject({ url: '/api/v1/me/emergency-site', headers: as('alice') })).json().site
+      expect(last()).toEqual(both)
+      expect(await site()).toMatchObject({ name: 'main' })
+      zone['main.example'] = ['10.0.0.5']
+      await vi.waitFor(() => expect(last()).toEqual(withoutMain), soon)
+      expect(await site()).toBeUndefined()
+      expect(await refused()).toEqual([{ id: 'main', code: 'TRUNK_ADDRESS', message: 'domain: main.example is not a public address, the only ones a trunk may have on this platform' }])
+
+      // A change of the other one goes through, and brings back nothing.
+      expect((await put('trunks/backup', { ...trunks.backup, name: 'Renamed' })).statusCode).toBe(200)
+      expect(last()).toEqual(withoutMain)
+      expect(said(logged)).toEqual([['warn', 'main']])
+
+      zone['main.example'] = [PUBLIC]
+      await vi.waitFor(() => expect(last()).toEqual(both), soon)
+      expect(await refused()).toBeUndefined()
+      expect(said(logged)).toEqual([['warn', 'main'], ['info', 'main']])
+      await app.close()
+    })
+
+    it('takes back at once a trunk saved with a public address', async () => {
+      const { app, zone, put, trunks, last, refused } = await twoTrunks()
+      zone['main.example'] = ['10.0.0.5']
+      await vi.waitFor(() => expect(last()).toEqual(withoutMain), soon)
+      zone['other.example'] = [PUBLIC]
+      expect((await put('trunks/main', { ...trunks.main, domain: 'other.example' })).statusCode).toBe(200)
+      expect(last()).toEqual(both)
+      expect(await refused()).toBeUndefined()
+      await app.close()
+    })
+
+    it('leaves every trunk in place after one refusal alone, and without that rule', async () => {
+      const { app, checks, handed, logged } = await twoTrunks()
+      const sets = handed.length
+      const before = checks.mock.calls.length
+      checks.mockRejectedValueOnce(Object.assign(new Error('domain: main.example is not a public address'), { code: 'TRUNK_ADDRESS' }))
+      await vi.waitFor(() => expect(checks.mock.calls.length).toBeGreaterThan(before + 8), soon)
+      expect(said(logged)).toEqual([])
+      expect(handed).toHaveLength(sets)
+      await app.close()
+
+      const single = await twoTrunks(false)
+      expect(single.checks).not.toHaveBeenCalled()
+      expect(single.last()).toEqual(both)
+      await single.app.close()
+    })
   })
 
   it('lets an administrator set a trunk and its direct numbers, hands them whole to the provider, never shows the password', async () => {

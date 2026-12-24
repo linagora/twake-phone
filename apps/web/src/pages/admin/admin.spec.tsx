@@ -414,6 +414,7 @@ describe('the administration screens (step 7)', () => {
   it.each([
     ['in our words when its code is known', { code: 'NUMBER_OTHER_TENANT', message: '+33199000100: another organisation has some of these numbers' }, "Une autre organisation de la plateforme a déjà l'un de ces numéros. Vérifiez-les auprès de votre opérateur."],
     ['its number refused by the platform', { code: 'NUMBERS_REFUSED', message: 'The platform refused the number this trunk presents' }, "L'équipe de la plateforme a refusé son numéro présenté par défaut. Mettez-en un autre, ou contactez cette équipe."],
+    ['its name turned private', { code: 'TRUNK_ADDRESS', message: 'domain: backup.example is not a public address, the only ones a trunk may have on this platform' }, "L'une de ses adresses n'est plus publique, ou son DNS nomme un serveur qui n'en a pas."],
     ["in the platform's words otherwise", { message: 'Trunk backup: domain is not a host name' }, 'Réponse de la plateforme : Trunk backup: domain is not a host name']
   ])('says that a trunk is refused and why, %s, and leaves the others their state', async (_how, refusal, reason) => {
     admin({

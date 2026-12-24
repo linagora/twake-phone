@@ -36,6 +36,7 @@ const pushing = () => {
         getCapabilities: async () => ({ trunks: true }),
         getPresence: async () => ({ status: 'offline', source: 'telephony' }),
         getTrunkStatus: async () => trunks,
+        setTrunks: async () => {},
         subscribe: () => ({
           [Symbol.asyncIterator]: () => ({
             next: () => (pending.length ? Promise.resolve({ value: pending.shift()!, done: false }) : new Promise<IteratorResult<RoutedEvent>>(r => waiters.push(e => r({ value: e, done: false }))))
@@ -70,6 +71,7 @@ const setup = async (
     presenceSettleMaxMs?: number
     trunkWatchMs?: number
     stateLeaseMs?: number
+    trunkAddresses?: () => Promise<void>
   } = {}
 ) => {
   process.env.AUTH_MODE = 'dev'
@@ -100,7 +102,8 @@ const setup = async (
     ...(opts.presenceSettleMaxMs ? { webhookPresenceSettleMaxMs: opts.presenceSettleMaxMs } : {}),
     trunkWatchMs: opts.trunkWatchMs ?? 0,
     trunkWatchConfirm: 1,
-    trunkStatusCacheMs: 0
+    trunkStatusCacheMs: 0,
+    ...(opts.trunkAddresses ? { trunkAddresses: opts.trunkAddresses, trunkAddressesMs: 20 } : {})
   })
   apps.push(app)
   await app.ready()
@@ -528,5 +531,24 @@ describe('the events a subscriber is sent', () => {
     setTrunks([{ id: 'tr1', servers: [{ address: '192.0.2.10:5060', state: 'up' }, { address: '192.0.2.11:5060', state: 'up' }] }])
     await until('trunk.recovered', () => got.length === 2)
     expect(JSON.parse(got[1]!.body)).toMatchObject({ type: 'trunk.recovered', tenant: 'A', trunk: { id: 'tr1', state: 'up', previous: 'degraded' } })
+  })
+
+  it('a trunk left out for its addresses is told down, then recovered', async () => {
+    let internal = false
+    const { app, got, setTrunks } = await setup({ trunkWatchMs: 20, trunkAddresses: async () => {
+      if (internal) throw Object.assign(new Error('domain: operator.example is not a public address'), { code: 'TRUNK_ADDRESS' })
+    } })
+    await app.inject({ method: 'PUT', url: '/api/v1/webhooks/domains', headers: root, ...json({ domains: ['crm.example.org'] }) })
+    await app.inject({ method: 'POST', url: '/api/v1/webhooks', headers: root, ...json({ url: 'https://crm.example.org/in', events: ['trunk.degraded', 'trunk.recovered'] }) })
+    expect((await app.inject({ method: 'PUT', url: '/api/v1/admin/trunks/tr1', headers: root, ...json({ auth: 'ip', domain: 'operator.example', sources: ['192.0.2.10'], codecs: ['PCMA'], defaultNumber: '+33199000100' }) })).statusCode).toBe(201)
+    setTrunks([{ id: 'tr1', servers: [{ address: '192.0.2.10:5060', state: 'up' }] }])
+    await sleep(80)
+    expect(got).toHaveLength(0)
+    internal = true
+    await until('trunk.degraded', () => got.length === 1)
+    expect(JSON.parse(got[0]!.body)).toMatchObject({ type: 'trunk.degraded', trunk: { id: 'tr1', state: 'down', previous: 'up' } })
+    internal = false
+    await until('trunk.recovered', () => got.length === 2)
+    expect(JSON.parse(got[1]!.body)).toMatchObject({ type: 'trunk.recovered', trunk: { id: 'tr1', state: 'up', previous: 'down' } })
   })
 })

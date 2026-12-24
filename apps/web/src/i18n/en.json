@@ -330,6 +330,7 @@
   "admin.trunk.refusedAnswer": "The platform's answer:",
   "admin.trunk.numberWaiting": "Waiting: the platform team has not confirmed its default caller number yet. No call goes through it until then, and there is nothing for you to do.",
   "admin.trunk.numberRefused": "The platform team refused its default caller number. Use another one, or contact that team.",
+  "admin.trunk.addressRefused": "One of its addresses is no longer public, or its DNS names a server that has none. Correct the address, or ask your operator to correct its DNS: the trunk then comes back by itself.",
   "admin.trunk.registration": "Registration",
   "admin.trunk.reg.registered": "Registered",
   "admin.trunk.reg.registering": "Registering",

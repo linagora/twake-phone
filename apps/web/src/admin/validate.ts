@@ -551,7 +551,7 @@ const canonical = (v: unknown): string =>
 export const sameValue = (a: unknown, b: unknown) => canonical(a) === canonical(b)
 
 /** The words for the code of a refusal the Gateway keeps with what was refused (a trunk), if we have some. */
-export const refusalWords = (code?: string): Key | undefined => (code ? GENERAL[code] : undefined)
+export const refusalWords = (code?: string): Key | undefined => (code === 'TRUNK_ADDRESS' ? 'admin.trunk.addressRefused' : code ? GENERAL[code] : undefined)
 
 /** The code of a refusal of the Gateway (`OUTBOUND_STALE`, `ALERT_CHANGED`…), or its status (404) when it has none. */
 export const refusalCode = (err: unknown) => refusalParts(err).code

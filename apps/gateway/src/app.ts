@@ -37,7 +37,7 @@ import { securityHeadersFor, type SecurityOptions } from './security.js'
 import { SERVICE } from './service.js'
 import { Supervision, isSupervisor, supervisorPolicyFromEnv, type SupervisorPolicy } from './supervision.js'
 import { LiveIntegrations, publicIntegration, sealOperator, sealVoicemail, type Integrations, type OvhConfig, type WazoConfig } from './tenant-integrations.js'
-import type { TrunkAddresses } from './trunk-addresses.js'
+import { TrunkAddressWatch, type TrunkAddresses } from './trunk-addresses.js'
 import { TrunkWatch } from './trunk-health.js'
 import { OPERATOR_KEPT_MS, OperatorRoundError, OperatorSync, askKey, erasedNumbersOf, type OperatorRemoval, type OperatorRestoreRefusal } from './operator.js'
 import { e164Of } from './e164.js'
@@ -249,6 +249,8 @@ export interface BuildOptions {
   admin?: AdminPolicy
   /** Refuses the addresses a trunk may not have (checkPublicAddresses, several organisations). Absent: all are taken. */
   trunkAddresses?: (trunk: TrunkAddresses) => Promise<void>
+  /** How often the addresses of the saved trunks are checked again with `trunkAddresses` (default: every minute). */
+  trunkAddressesMs?: number
   /** Hands a trunk to the provider only when the platform confirmed the number it presents (several organisations). */
   confirmNumbers?: boolean
   security?: SecurityOptions
@@ -1483,8 +1485,9 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
     }))
   /** The tenants whose provider has their trunks: the others' are saved and carry no call (GET /admin/trunks/status). */
   const trunksHanded = new Set<string>()
-  /** The trunks each tenant's provider refused as they are kept: the others are handed over without them. */
+  /** The trunks each tenant's provider refused as they are kept, or trunkAddressWatch: the others are handed over without them. */
   const trunksRefused = new Map<string, ReadonlyMap<string, TrunkRefusal>>()
+  const trunkAddressWatch = options.trunkAddresses && new TrunkAddressWatch(options.trunkAddresses, app.log)
   /** The work numbers of its members that each tenant's provider refused: another organisation has them. */
   const workRefused = new Map<string, ReadonlySet<string>>()
   /**
@@ -1503,7 +1506,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       const confirmed = (w: { number: string; trunkId: string }) => kept.trunks.some(t => t.id === w.trunkId) && statusOf(tenantId, { first: w.number, last: w.number }, decisions).state === 'confirmed'
       set = { ...kept, work: all.work.filter(confirmed) }
     }
-    const refused = new Map<string, TrunkRefusal>()
+    const refused = trunkAddressWatch?.refusals(tenantId, set.trunks) ?? new Map<string, TrunkRefusal>()
     const without = new Set<string>()
     const kept = (x: { trunkId: string }) => !refused.has(x.trunkId)
     for (;;) {
@@ -1524,7 +1527,8 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         }
         if (!trunkId || refused.has(trunkId) || !set.trunks.some(t => t.id === trunkId) || !mayBeLeftOut(trunkId)) throw err
         refused.set(trunkId, { id: trunkId, code, message })
-        if (!trunksRefused.get(tenantId)?.has(trunkId)) app.log.error({ err, tenantId, trunkId }, 'trunk refused by the provider: left out, with its numbers, until it is changed')
+        const before = trunksRefused.get(tenantId)?.get(trunkId)
+        if (!before || before.code === 'TRUNK_ADDRESS') app.log.error({ err, tenantId, trunkId }, 'trunk refused by the provider: left out, with its numbers, until it is changed')
       }
     }
   }
@@ -1576,6 +1580,25 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       }
     }
   }
+  // On every Gateway: each hands the trunks over and says which are left out from what it knows itself.
+  let recheckingTrunks = false
+  const recheckTrunkAddresses = async (watch: TrunkAddressWatch) => {
+    if (recheckingTrunks) return
+    recheckingTrunks = true
+    await Promise.all(
+      [...trunksHanded].map(async tenantId => {
+        try {
+          const trunks = (await store.listTrunks(tenantId)).map(t => ({ id: t.id, ...t.config }))
+          if ((await watch.recheck(tenantId, trunks)) && !closing) restoreTrunksSoon(tenantId)
+        } catch (err) {
+          app.log.warn({ err, tenantId }, 'addresses of the trunks not checked again, tried at the next round')
+        }
+      })
+    )
+    recheckingTrunks = false
+  }
+  const trunkAddressTimer = trunkAddressWatch && setInterval(() => void recheckTrunkAddresses(trunkAddressWatch), options.trunkAddressesMs ?? 60_000)
+  trunkAddressTimer?.unref()
   // The outbound rules the store keeps (step 6b, ADR 0017): handed to the provider when it starts, as the trunks; none
   // kept, the empty ones (no profile, no cap, the default thresholds).
   const outboundFor = async (tenantId: string): Promise<Outbound> => {
@@ -1849,7 +1872,10 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
             const provider = started.get(tenantId)
             if (!provider?.getTrunkStatus || !(await provider.getCapabilities()).trunks) return undefined
             const status = await trunkStatusOf(tenantId, provider)
-            return status.available ? status.items : undefined
+            if (!status.available) return undefined
+            // The SIP server no longer has those left out for their addresses: told as down, not as a partial read.
+            const out = [...(trunksRefused.get(tenantId)?.values() ?? [])].filter(r => r.code === 'TRUNK_ADDRESS').map(r => r.id)
+            return [...status.items.filter(t => !out.includes(t.id)), ...out.map(id => ({ id, registration: { state: 'unregistered' as const }, servers: [] }))]
           },
           names: async tenantId => new Map((await store.listTrunks(tenantId)).map(t => [t.id, t.config.name])),
           told: tenantId => store.listWebhookStates(tenantId, 'trunk:'),
@@ -1892,6 +1918,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
     clearInterval(purgeTimer)
     clearInterval(voicemailSyncTimer)
     clearInterval(voicemailChangeTimer)
+    clearInterval(trunkAddressTimer)
     await supervision.stop()
     transcriptWatcher?.stop()
     // A transcription or a notice under way ends first: nothing written after (and nothing under a lease given back).
@@ -2153,7 +2180,8 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       v1.get('/me/emergency-site', async req => {
         const { user, provider } = await who(req)
         if (!(await provider.getCapabilities()).trunks) return { enabled: false }
-        const found = (await store.listSites(user.tenantId)).find(x => x.members.includes(user.id))
+        // The site of a trunk left out is not on the SIP server: the call presents another number.
+        const found = (await store.listSites(user.tenantId)).find(x => x.members.includes(user.id) && !trunksRefused.get(user.tenantId)?.has(x.trunkId))
         // Only what OpenSIPS will apply: it joins the people of a site to their accounts by the holder of the account, which an
         // account written before the holder existed has not until its holder opens a session. Not known: the store's word.
         const site = found && user.extension && provider.holdsAccount && !(await provider.holdsAccount(user.extension, user.id).catch(() => true)) ? undefined : found
@@ -2497,7 +2525,10 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         // Before the turn: a slow DNS would hold the organisation's other changes, or outlast the turn.
         if (options.trunkAddresses) {
           const current = (await store.listTrunks(user.tenantId)).find(t => t.id === id)
-          await options.trunkAddresses(parseTrunk(req.body, current).config)
+          const { config } = parseTrunk(req.body, current)
+          await options.trunkAddresses(config)
+          // Handed over again whatever becomes of this change.
+          if (trunkAddressWatch?.accept(user.tenantId, { id, ...config })) restoreTrunksSoon(user.tenantId)
         }
         const { record, created, before } = await inTurn(user.tenantId, async () => {
           const records = await store.listTrunks(user.tenantId)
