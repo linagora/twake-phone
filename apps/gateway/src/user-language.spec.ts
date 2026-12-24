@@ -24,7 +24,7 @@ const setup = async () => {
   const said = (email: string, language: unknown, version = 1, more: object = { timestamp: 1000 }) => languages.apply({ source: 'test', nickname: 'x', version, ...more, payload: { email, language, timezone: 'Europe/Paris' } })
   const app = await buildApp(new ProviderRegistry([]), { store, auth: new DevAuthenticator(), memberAccounts: accounts, languages })
   close = () => app.close()
-  const me = async (user: string, tenant: string) => (await app.inject({ url: '/api/v1/me', headers: { 'x-dev-user': `uuid-${user}`, 'x-dev-tenant': tenant } })).json<{ language?: string }>()
+  const me = async (user: string, tenant: string) => (await app.inject({ url: '/api/v1/me', headers: { 'x-dev-user': `uuid-${user}`, 'x-dev-tenant': tenant } })).json<{ language?: string; theme?: string }>()
   return { store, member, languages, said, me }
 }
 
@@ -65,6 +65,20 @@ describe('the language of the common settings', () => {
     await store.putOperatorState('acme', 'language:uuid-alice', { language: 'fr', at: 9000 })
     await said('alice@acme.example', 'en')
     expect((await me('alice', 'acme')).language).toBe('en')
+  })
+
+  it('comes with the theme, which goes when the person has none any more or one Phone does not know', async () => {
+    const { languages, me } = await setup()
+    const said = (version: number, theme?: unknown) => languages.apply({ version, payload: { email: 'alice@acme.example', language: 'fr', theme } })
+    for (const [i, theme] of ['dark', 'auto', 'light'].entries()) {
+      await said(i + 1, theme)
+      expect(await me('alice', 'acme')).toMatchObject({ language: 'fr', theme })
+    }
+    await said(4)
+    expect(await me('alice', 'acme')).not.toHaveProperty('theme')
+    await said(5, 'dark')
+    await said(6, 'sepia')
+    expect(await me('alice', 'acme')).not.toHaveProperty('theme')
   })
 
   it('keeps nothing of someone who is no member, nor of a message without a language', async () => {

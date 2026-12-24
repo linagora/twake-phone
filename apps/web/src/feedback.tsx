@@ -1,8 +1,9 @@
+import { useColorScheme } from '@linagora/twake-mui'
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 import type { SentryConfig } from './config.js'
 import { useT } from './i18n/useT.js'
 
-export type OpenFeedback = (lang: string) => void
+export type OpenFeedback = (lang: string, dark: boolean) => void
 
 const FeedbackContext = createContext<OpenFeedback | null>(null)
 
@@ -16,9 +17,10 @@ export const ReportingProvider = ({ sentry, children }: { sentry: SentryConfig |
   return <FeedbackContext.Provider value={open}>{children}</FeedbackContext.Provider>
 }
 
-/** Opens the feedback form in the language of the app, or null when the deployment has none. */
+/** Opens the feedback form in the language and the colours of the app, or null when the deployment has none. */
 export const useFeedback = (): (() => void) | null => {
   const open = useContext(FeedbackContext)
   const { lang } = useT()
-  return open && (() => open(lang))
+  const { colorScheme } = useColorScheme()
+  return open && (() => open(lang, colorScheme === 'dark'))
 }

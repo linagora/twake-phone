@@ -30,6 +30,7 @@ import { PlatformLanguage } from './platformLanguage.js'
 import { PresenceProvider } from './presence.js'
 import { SoftphoneProvider } from './softphone.js'
 import { BarCalls, BarSignedOut, isBarPage } from './barCalls.js'
+import { PlatformTheme } from './theme.js'
 
 const Gate = ({ config }: { config: AppConfig }) => {
   const { t } = useT()
@@ -40,6 +41,7 @@ const Gate = ({ config }: { config: AppConfig }) => {
     return (
       <GatewayProvider config={config}>
         <PlatformLanguage />
+        <PlatformTheme />
         <SoftphoneProvider>
           <BarCalls allowed={config.barOrigins ?? []} />
         </SoftphoneProvider>
@@ -51,6 +53,7 @@ const Gate = ({ config }: { config: AppConfig }) => {
   return (
     <GatewayProvider config={config}>
       <PlatformLanguage />
+      <PlatformTheme />
       <PresenceProvider>
         <SoftphoneProvider>
           <AlertProvider>

@@ -3,13 +3,15 @@ import { TelephonyClient } from '@twake/telephony-client'
 import type { TelephonyEvent } from '@twake/telephony-types'
 import { useAuth } from './auth/AuthProvider.js'
 import type { AppConfig } from './config.js'
+import type { Theme } from './theme.js'
 
 export interface Me {
   id: string
   displayName: string
   extension?: string
-  /** The one they chose on the platform, when it says it. */
+  /** The ones they chose on the platform, when it says them. */
   language?: string
+  theme?: Theme
   /** What this platform offers; absent on an older Gateway. */
   features?: { admin?: boolean; supervision?: boolean; peopleSearch?: boolean }
 }

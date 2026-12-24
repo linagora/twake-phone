@@ -241,7 +241,7 @@ export interface BuildOptions {
   pushPurgeGraceMs?: number
   /** Keeps the user ↔ extension mappings from the platform's member events. */
   memberAccounts?: MemberAccounts
-  /** The language each member chose on the platform. Absent: /me says none. */
+  /** The language and the theme each member chose on the platform. Absent: /me says none. */
   languages?: UserLanguages
   /** The person's contacts (Common Contacts). Absent: /people/search answers 501. */
   contactSearch?: ContactSearch
@@ -2017,8 +2017,8 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       // features tells the app what this platform offers, so it never has to probe an endpoint to find out.
       v1.get('/me', async req => {
         const identity = await auth.authenticate(req)
-        const [user, language] = await Promise.all([resolve(identity), options.languages?.of(identity.tenantId, identity.userId)])
-        return { ...user, ...(language ? { language } : {}), features: { admin: isAdmin(identity, admin), ...(options.supervision?.(user.tenantId) && isSupervisor(identity, supervisorPolicy, isAdmin(identity, admin)) ? { supervision: true } : {}), ...(options.contactSearch && identity.email ? { peopleSearch: true } : {}) } }
+        const [user, chosen] = await Promise.all([resolve(identity), options.languages?.of(identity.tenantId, identity.userId)])
+        return { ...user, ...chosen, features: { admin: isAdmin(identity, admin), ...(options.supervision?.(user.tenantId) && isSupervisor(identity, supervisorPolicy, isAdmin(identity, admin)) ? { supervision: true } : {}), ...(options.contactSearch && identity.email ? { peopleSearch: true } : {}) } }
       })
 
       // POST, though it only reads: a number in the address would stay in the access logs.
