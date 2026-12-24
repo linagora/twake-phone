@@ -564,7 +564,7 @@ export const refusalStatus = (err: unknown) => refusalParts(err).status
 export const refusalOf = <F extends string>(err: unknown, fields: (gatewayField: string, code: string | undefined, detail: string) => { field: F; problem: Problem } | undefined): { field: F | 'form'; problem: Problem } => {
   const { status, code, detail } = refusalParts(err)
   if (code && GENERAL[code]) return { field: 'form', problem: p(GENERAL[code], GENERAL_PARAMS[code]) }
-  if (status === 400 || status === 409) {
+  if (status === 400 || status === 409 || status === 412) {
     const named = refusedField(detail)
     const found = fields(named ?? '', code, detail)
     if (found) return found
@@ -581,6 +581,7 @@ export const refusalOf = <F extends string>(err: unknown, fields: (gatewayField:
 /** The refusals of PUT /admin/trunks/:id, on the trunk form. */
 export const trunkRefusal = (err: unknown) =>
   refusalOf<TrunkField>(err, (field, code, detail) => {
+    if (code === 'TRUNK_EXISTS') return { field: 'id', problem: p('admin.trunk.err.idTaken') }
     if (code === 'FALLBACK_TARGET') return { field: 'fallbackTarget', problem: p('admin.err.targetUnknown') }
     if (/^password: required again/.test(detail)) return { field: 'password', problem: p('admin.trunk.err.passwordAgain') }
     if (code === 'TRUNK_ADDRESS') return { field: field as TrunkField, problem: p('admin.trunk.err.address') }

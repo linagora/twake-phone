@@ -479,7 +479,8 @@ export const Trunks = () => {
     }
     setBusy(true)
     try {
-      const saved = await client.setTrunk(form.id.trim(), checked.input)
+      // A new one never replaces a trunk another administrator added since the list was read.
+      const saved = await (editing ? client.setTrunk(form.id.trim(), checked.input) : client.setTrunk(form.id.trim(), checked.input, { onlyNew: true }))
       // A line it no longer names whose fallback the operator did not remove yet is said so (third review 10b, n°11).
       setNote(
         saved.pending?.length
@@ -497,8 +498,8 @@ export const Trunks = () => {
       void readStatus()
     } catch (err) {
       const refusal = trunkRefusal(err)
-      // Gone meanwhile (another administrator removed it): the list shown is read again.
-      if (refusalStatus(err) === 404) load()
+      // Gone meanwhile (another administrator removed it), or added: the list shown is read again.
+      if (refusalStatus(err) === 404 || refusalStatus(err) === 412) load()
       if (refusal.field === 'form') setNote({ kind: 'error', text: say(refusal.problem)! })
       else {
         const next = { [refusal.field]: refusal.problem }

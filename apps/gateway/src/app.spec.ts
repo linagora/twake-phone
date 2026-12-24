@@ -148,6 +148,22 @@ describe('gateway', () => {
       delete process.env.CORS_ORIGINS
     }
   })
+
+  it('lets an allowed origin send If-None-Match, with which a trunk is only created', async () => {
+    process.env.CORS_ORIGINS = 'https://phone.example.org'
+    try {
+      const app = await buildApp(new ProviderRegistry([]))
+      const res = await app.inject({
+        method: 'OPTIONS',
+        url: '/api/v1/admin/trunks/main',
+        headers: { origin: 'https://phone.example.org', 'access-control-request-method': 'PUT', 'access-control-request-headers': 'authorization, content-type, if-none-match' }
+      })
+      expect(res.statusCode).toBe(204)
+      expect(String(res.headers['access-control-allow-headers']).toLowerCase().split(/,\s*/)).toContain('if-none-match')
+    } finally {
+      delete process.env.CORS_ORIGINS
+    }
+  })
 })
 
 describe('event stream', () => {

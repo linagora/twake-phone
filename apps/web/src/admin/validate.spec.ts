@@ -181,6 +181,7 @@ describe('the trunk form (step 7)', () => {
     expect(trunkRefusal(refused(400, 'FALLBACK_TARGET', 'fallbackTarget: 999 is neither an extension nor a group'))).toEqual({ field: 'fallbackTarget', problem: { key: 'admin.err.targetUnknown' } })
     expect(trunkRefusal(refused(400, 'TRUNK_ADDRESS', 'proxies: 10.0.0.5 is not a public address'))).toEqual({ field: 'proxies', problem: { key: 'admin.trunk.err.address' } })
     expect(trunkRefusal(refused(409, 'TRUNK_DEFAULT', 'the default trunk'))).toEqual({ field: 'form', problem: { key: 'admin.err.trunkDefault' } })
+    expect(trunkRefusal(refused(412, 'TRUNK_EXISTS', 'Trunk main exists already'))).toEqual({ field: 'id', problem: { key: 'admin.trunk.err.idTaken' } })
     expect(trunkRefusal(refused(502, 'TRUNK_RELOAD_FAILED', 'x')).problem.key).toBe('admin.err.reloadFailed')
     expect(trunkRefusal(refused(403, 'FORBIDDEN', 'x')).problem.key).toBe('admin.err.forbidden')
     expect(trunkRefusal(new TypeError('Failed to fetch')).problem.key).toBe('admin.err.failed')

@@ -502,9 +502,14 @@ export class TelephonyClient {
   /**
    * Creates or replaces a trunk; `password` absent keeps the one kept, `null` removes it. Refusals carry a `code`.
    * `pending`: the removals at the operator of the lines it no longer names not done yet (202, third review 10b, n°11).
+   * `onlyNew`: a trunk that exists already is refused (412, `TRUNK_EXISTS`) and not replaced.
    */
-  setTrunk(id: string, trunk: TrunkInput) {
-    return this.request<Trunk & { pending?: OperatorRemoval[] }>(`/admin/trunks/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(trunk) })
+  setTrunk(id: string, trunk: TrunkInput, options?: { onlyNew?: boolean }) {
+    return this.request<Trunk & { pending?: OperatorRemoval[] }>(`/admin/trunks/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(trunk),
+      ...(options?.onlyNew ? { headers: { 'if-none-match': '*' } } : {})
+    })
   }
 
   /** The operator of the trunks (step 10b): its lines, their fallback, the records of calls reconciled. */
