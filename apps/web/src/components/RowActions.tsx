@@ -1,25 +1,15 @@
-import { Copy, InfoOutlined, Telephone } from '@linagora/twake-icons'
+import { Copy, Telephone } from '@linagora/twake-icons'
 import { IconButton, SvgIcon, Tooltip, useAlert } from '@linagora/twake-mui'
-import type { ElementType } from 'react'
-import { Link as RouterLink } from 'react-router-dom'
 import { formatNumber } from '@twake/telephony-client'
 import { useT } from '../i18n/useT.js'
 import { useCallNumber } from '../useCallNumber.js'
 
-type IconProps = { label: string; icon: typeof Telephone }
-
 /** An action of a row: an icon, named by its label (aria-label and tooltip, the same text). */
-const RowAction = ({ label, icon, ...rest }: IconProps & ({ onClick: () => void } | { to: string })) => (
+const RowAction = ({ label, icon, onClick }: { label: string; icon: typeof Telephone; onClick: () => void }) => (
   <Tooltip title={label}>
-    {'to' in rest ? (
-      <IconButton component={RouterLink as ElementType} to={rest.to} aria-label={label}>
-        <SvgIcon component={icon} inheritViewBox />
-      </IconButton>
-    ) : (
-      <IconButton onClick={rest.onClick} aria-label={label} color={icon === Telephone ? 'primary' : 'default'}>
-        <SvgIcon component={icon} inheritViewBox />
-      </IconButton>
-    )}
+    <IconButton onClick={onClick} aria-label={label} color={icon === Telephone ? 'primary' : 'default'}>
+      <SvgIcon component={icon} inheritViewBox />
+    </IconButton>
   </Tooltip>
 )
 
@@ -41,6 +31,3 @@ export const CopyAction = ({ number, label }: { number: string; label: string })
       .catch(() => showAlert({ message: t('actions.copyFailed'), severity: 'error' }))
   return number && number !== 'anonymous' ? <RowAction label={label} icon={Copy} onClick={() => void copy()} /> : null
 }
-
-/** Opens the person's card of the directory. */
-export const OpenCardAction = ({ id, label }: { id: string; label: string }) => <RowAction label={label} icon={InfoOutlined} to={`/directory/${encodeURIComponent(id)}`} />

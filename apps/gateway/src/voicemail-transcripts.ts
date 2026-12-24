@@ -2,7 +2,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import type { TranscriptionProvider, VoicemailProvider } from '@twake/telephony-provider-sdk'
 import type { TelephonyEvent, Voicemail, VoicemailTranscript } from '@twake/telephony-types'
 import { LintoTranscription } from '@twake/transcription-linto'
-import { MATRIX_ID_AMBIGUOUS, MATRIX_USER_ID, MatrixBot, MatrixError } from './matrix.js'
+import { MATRIX_USER_ID, MatrixBot, MatrixError } from './matrix.js'
 import { holderIn, holderOut, type FencedLease, type Store, type TranscriptLane, type TranscriptNotice, type TranscriptRecord } from './store/types.js'
 
 // The transcription of the messages of the mailboxes and the bot's notice of each in Twake Chat (step 11b, ADR 0023).
@@ -81,7 +81,7 @@ export const transcriptionFromEnv = (env: NodeJS.ProcessEnv, hasVoicemail: boole
 /** How the bot of TwakePhone reaches each person in Twake Chat (step 11b). */
 export interface NoticeSettings {
   bot: MatrixBot
-  /** `@{uid}:example.org`: the Matrix user id of someone the directory gives none (MATRIX_USER_TEMPLATE). */
+  /** `@{uid}:example.org`: each person's Matrix user id (MATRIX_USER_TEMPLATE). */
   userTemplate?: string
   /** Where the link of a notice leads: TwakePhone's own address, its Messagerie vocale under it. */
   appUrl?: string
@@ -91,7 +91,7 @@ export interface NoticeSettings {
   withText?: boolean
 }
 
-/** A person's Matrix user id from MATRIX_USER_TEMPLATE: `{uid}` their id in the directory (lowercased); undefined when it makes no valid one. */
+/** A person's Matrix user id from MATRIX_USER_TEMPLATE: `{uid}` their id (lowercased); undefined when it makes no valid one. */
 export const matrixIdFromTemplate = (template: string | undefined, userId: string): string | undefined => {
   if (!template) return undefined
   const id = template.replaceAll('{uid}', userId.toLowerCase())
@@ -103,8 +103,7 @@ export const matrixIdFromTemplate = (template: string | undefined, userId: strin
  *
  *   MATRIX_HOMESERVER_URL   the organisation's Matrix homeserver (its client-server API);
  *   MATRIX_BOT_TOKEN        the access token of the bot's account there (never anywhere else than in the environment);
- *   MATRIX_USER_TEMPLATE    `@{uid}:example.org`: the Matrix user id of a person the directory gives none
- *                           (LDAP_ATTR_MATRIX) from their id in the directory;
+ *   MATRIX_USER_TEMPLATE    `@{uid}:example.org`: the Matrix user id of a person, from their id;
  *   MATRIX_NOTICE_TEXT      `off`: the notices carry no transcription (who called, when, and the link only), for a
  *                           homeserver whose push notifications and e-mails the organisation does not control (`on`);
  *   APP_URL                 TwakePhone's address, for the link of the notices (the first https origin of CORS_ORIGINS
@@ -149,9 +148,6 @@ export const publicTranscript = (r: Pick<TranscriptRecord, 'status' | 'text' | '
   if (r.status === 'none' && r.reason) return { status: 'none', reason: r.reason }
   return undefined
 }
-
-/** The person's id in the directory, of the id their mailbox knows them by (HolderRecord: `<id>\0<rank>` after someone before them). */
-export const userOfHolder = (holder: string) => holder.split('\u0000')[0]!
 
 const escapeHtml = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!)
 const clock = (sec: number) => `${Math.floor(sec / 60)}:${String(Math.max(0, Math.round(sec)) % 60).padStart(2, '0')}`
@@ -262,11 +258,9 @@ export interface VoicemailTranscriptsOptions {
   store: Store
   voicemail(tenantId: string): VoicemailProvider | undefined
   transcription?: TranscriptionSettings
-  notices?: NoticeSettings & { matrixIdOf: (tenantId: string, userId: string) => Promise<string | undefined> }
+  notices?: NoticeSettings
   /** The lease of the mailboxes of the tenant held now (its fencing token), or undefined: this Gateway writes nothing. */
   lease(tenantId: string): FencedLease | undefined
-  /** The id the mailboxes know a person by now (HolderRecord): a message of someone who had their id before is not theirs. */
-  holderIdFor(tenantId: string, userId: string): Promise<string>
   /** The mailboxes of the tenant held now: where each is reached, and its holder (the reconciliation reads each one). */
   mailboxes(tenantId: string): Promise<{ extension: string; holder: string }[]>
   /** A message's transcription settled (done, or none): the subscribers are told (voicemail.transcribed). */
@@ -949,18 +943,8 @@ export class VoicemailTranscripts {
     }
     if (!n) return none()
     try {
-      const userId = userOfHolder(r.holder)
-      // The id is someone else's now (given to a newcomer after this holder): no notice to whoever has it.
-      if ((await this.o.holderIdFor(tenantId, userId)) !== r.holder) return none()
-      let matrixId: string | undefined
-      try {
-        matrixId = (await n.matrixIdOf(tenantId, userId)) ?? matrixIdFromTemplate(n.userTemplate, userId)
-      } catch (err) {
-        if ((err as { code?: unknown } | null)?.code === MATRIX_ID_AMBIGUOUS) return this.noAccount(tenantId, r, lease, 'two ids in the directory')
-        throw err
-      }
-      if (!matrixId) return this.noAccount(tenantId, r, lease, 'none in the directory nor from the template')
-      if (!MATRIX_USER_ID.test(matrixId)) return this.noAccount(tenantId, r, lease, 'not a Matrix user id')
+      const matrixId = matrixIdFromTemplate(n.userTemplate, r.holder)
+      if (!matrixId) return this.noAccount(tenantId, r, lease, 'none from the template')
       const me = await n.bot.whoami(this.signal)
       // The bot's own server only: a notice never leaves the organisation's homeserver.
       if (matrixId.slice(matrixId.indexOf(':') + 1) !== me.serverName || matrixId === me.userId) return this.noAccount(tenantId, r, lease, "not on the bot's server", matrixId)
@@ -998,20 +982,12 @@ export class VoicemailTranscripts {
   }
 
   /**
-   * Whether the room of a notice may still have its text, as when it was sent: its holder's id theirs still, their
-   * Matrix id the room's, they and the bot alone in it.
+   * Whether the room of a notice may still have its text, as when it was sent: its holder's Matrix id the
+   * room's, they and the bot alone in it.
    */
   private async stillTheirs(tenantId: string, r: TranscriptRecord) {
     const n = this.o.notices!
-    const userId = userOfHolder(r.holder)
-    if ((await this.o.holderIdFor(tenantId, userId)) !== r.holder) return false
-    let matrixId: string | undefined
-    try {
-      matrixId = (await n.matrixIdOf(tenantId, userId)) ?? matrixIdFromTemplate(n.userTemplate, userId)
-    } catch (err) {
-      if ((err as { code?: unknown } | null)?.code === MATRIX_ID_AMBIGUOUS) return false
-      throw err
-    }
+    const matrixId = matrixIdFromTemplate(n.userTemplate, r.holder)
     if (!matrixId) return false
     const room = roomStateOf(await this.o.store.getOperatorState(tenantId, ROOM + holderKey(tenantId, r.holder)))
     if (!room?.roomId || room.roomId !== r.noticeRoom || room.matrixId !== matrixId) return false
@@ -1224,7 +1200,6 @@ export interface TranscriptWatcherOptions {
   tenants(): Iterable<string>
   /** Whether this Gateway has a screen of the person open (anything to tell). */
   listening(tenantId: string, userId: string): boolean
-  holderIdFor(tenantId: string, userId: string): Promise<string>
   publish(tenantId: string, userId: string, event: TelephonyEvent): void
   log: { warn(obj: object, msg: string): void }
   /** The language of the texts. */
@@ -1275,10 +1250,8 @@ export class TranscriptWatcher {
           if (seen.get(k) === at) continue
           seen.set(k, at)
           const transcript = publicTranscript(r, this.o.lang)
-          const userId = userOfHolder(r.holder)
-          if (!transcript || !this.o.listening(tenantId, userId)) continue
-          if ((await this.o.holderIdFor(tenantId, userId)) !== r.holder) continue
-          this.o.publish(tenantId, userId, { type: 'voicemail.transcribed', timestamp: r.updatedAt, payload: { id: r.messageId, transcript } })
+          if (!transcript || !this.o.listening(tenantId, r.holder)) continue
+          this.o.publish(tenantId, r.holder, { type: 'voicemail.transcribed', timestamp: r.updatedAt, payload: { id: r.messageId, transcript } })
         }
         // A full page: the next look goes on from its last change, else from the clock.
         this.since.set(tenantId, rows.length >= 500 ? last : Math.max(last, clock - 5_000))

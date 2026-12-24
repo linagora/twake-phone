@@ -54,7 +54,7 @@ sequenceDiagram
 
 - OpenSIPS : aligné (voir « À préciser ») ; `usrloc` reste en `single-instance-no-db`.
 - Wazo : la configuration de la messagerie est par tenant (`tenant_integrations`, en-tête `Wazo-Tenant`), mais le script d'installation ne crée qu'un tenant, `TWAKE_TENANT = os.environ.get('WAZO_TWAKEPHONE_TENANT','twakephone')` (`docker/wazo/bootstrap.py:25`).
-- Passerelle : alignée pour l'authentification (`MULTI_TENANT=1` refuse une identité sans organisation, `auth.ts:219`), OVHcloud et les boîtes vocales (configurés par tenant ; l'environnement n'amorce que `DEFAULT_TENANT`, `main.ts:195`). Reste l'annuaire : un seul LDAP, pour un seul tenant (`LDAP_TENANT`, sinon `DEFAULT_TENANT`, `ldap-directory.ts:267`).
+- Passerelle : alignée pour l'authentification (`MULTI_TENANT=1` refuse une identité sans organisation, `auth.ts:219`), OVHcloud et les boîtes vocales (configurés par tenant ; l'environnement n'amorce que `DEFAULT_TENANT`, `main.ts:195`). Les postes viennent des événements de la plateforme, qui nomment l'organisation (`member-events.ts`).
 
 ## Compromis
 
@@ -68,4 +68,4 @@ sequenceDiagram
 
 ## Code
 
-`docker/opensips/opensips.cfg.tpl`, `docker/wazo/bootstrap.py`, `apps/gateway/src/auth.ts`, `apps/gateway/src/main.ts`, `apps/gateway/src/ldap-directory.ts`.
+`docker/opensips/opensips.cfg.tpl`, `docker/wazo/bootstrap.py`, `apps/gateway/src/auth.ts`, `apps/gateway/src/main.ts`, `apps/gateway/src/member-events.ts`.

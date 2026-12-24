@@ -141,7 +141,7 @@ describe('MemberAccounts', () => {
     await send('created', 'alice', { extension: '201' })
     await accounts.apply('b2b.member.updated', { organizationId: 'acme', username: 'alice.martin', uuid: 'uuid-alice' })
     expect(await store.getMappingByUser('acme', 'uuid-alice')).toMatchObject({ extension: '201', displayName: 'alice.martin' })
-    expect(changes).toHaveLength(1)
+    expect(changes).toEqual([['acme', ['201']], ['acme', []]])
   })
 
   it('names a member as the platform does, by their username only when it gives no name', async () => {
@@ -155,7 +155,7 @@ describe('MemberAccounts', () => {
     expect(await nameOf()).toBe('Alice Durand')
     await send('updated', 'alice', { displayName: '' })
     expect(await nameOf()).toBe('alice')
-    expect(changes).toHaveLength(1)
+    expect(changes).toEqual([['acme', ['201']], ['acme', []], ['acme', []]])
   })
 
   it('takes the extension of a deleted member back when the event is given again after a failure', async () => {

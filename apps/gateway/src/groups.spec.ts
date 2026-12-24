@@ -1,11 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { ProviderFactory, TelephonyProvider } from '@twake/telephony-provider-sdk'
-import type { Contact, RingGroup } from '@twake/telephony-types'
+import type { RingGroup } from '@twake/telephony-types'
 import { buildApp, parseGroup } from './app.js'
 import { TicketStore } from './auth.js'
-import { MemoryContactDirectory } from './contacts.js'
 import { StoreDirectory } from './directory.js'
-import { DirectorySync } from './directory-sync.js'
 import { EventBus } from './events.js'
 import { MemberAccounts } from './member-events.js'
 import { ProviderRegistry } from './registry.js'
@@ -58,7 +56,7 @@ describe('parseGroup', () => {
 })
 
 describe('ring group routes', () => {
-  const setup = async (withGroups = true, people?: Contact[]) => {
+  const setup = async (withGroups = true) => {
     process.env.AUTH_MODE = 'dev'
     const store = new MemoryStore()
     await store.upsertMapping({ tenantId: 'A', userId: 'alice', extension: '101', displayName: 'Alice Martin' })
@@ -66,7 +64,6 @@ describe('ring group routes', () => {
     await store.upsertMapping({ tenantId: 'B', userId: 'carol', extension: '103' })
     const groups = new Map<string, RingGroup>()
     const holders: unknown[] = []
-    const writes: string[] = []
     const provider = {
       getStatus: () => 'CONNECTED',
       getCapabilities: async () => ({ groups: withGroups }),
@@ -78,7 +75,6 @@ describe('ring group routes', () => {
             listGroups: async () => [...groups.values()],
             // As the OpenSIPS provider does: create refuses a number it has, replace one it has not.
             setGroup: async (g: RingGroup, mode: 'create' | 'replace') => {
-              writes.push(`${mode} ${g.number}`)
               if (mode === 'create' && groups.has(g.number)) throw Object.assign(new Error('exists'), { statusCode: 409, code: 'GROUP_EXISTS' })
               if (mode === 'replace' && !groups.has(g.number)) throw Object.assign(new Error('No such group'), { statusCode: 404 })
               groups.set(g.number, g)
@@ -89,8 +85,6 @@ describe('ring group routes', () => {
     }
     const factory: ProviderFactory<unknown> = { type: 'recording', create: () => provider as unknown as TelephonyProvider }
     const registry = new ProviderRegistry([{ tenantId: 'A', type: 'recording', config: {} }], [factory])
-    const directory = people ? new MemoryContactDirectory(people) : undefined
-    const directorySync = directory ? new DirectorySync({ store, directory, tenantId: 'A', reserved: async () => [...groups.keys()], exclusiveWaitMs: 1_000 }) : undefined
     const memberAccounts = new MemberAccounts({ store, reserved: async () => [...groups.keys()] })
     const app = await buildApp(registry, {
       store,
@@ -98,12 +92,11 @@ describe('ring group routes', () => {
       bus: new EventBus(),
       directory: new StoreDirectory(store),
       tickets: new TicketStore(),
-      admin: { adminRole: 'twakephone-admin', adminUsers: new Set() },
-      ...(directorySync ? { directorySync } : {})
+      admin: { adminRole: 'twakephone-admin', adminUsers: new Set() }
     })
     registry.startAll()
     const as = (user: string, roles?: string) => ({ 'x-dev-user': user, 'x-dev-tenant': 'A', ...(roles ? { 'x-dev-roles': roles } : {}) })
-    return { app, as, groups, holders, store, directory, directorySync, memberAccounts, writes }
+    return { app, as, groups, holders, store, memberAccounts }
   }
 
   it('lets an administrator create, list, change and delete the groups of the organisation', async () => {
@@ -162,31 +155,6 @@ describe('ring group routes', () => {
     await app.close()
   })
 
-  it('checks and writes a group while no directory synchronisation runs, so neither gives the other its number', async () => {
-    const people: Contact[] = [{ id: 'alice', displayName: 'Alice Martin', numbers: [{ type: 'extension', number: '101' }] }]
-    const { app, as, groups, store, directory, directorySync, writes } = await setup(true, people)
-    const admin = as('root', 'twakephone-admin')
-    // A synchronisation that will give 200 to Dave is running when the administrator creates group 200.
-    let release!: () => void
-    directory!.listAll = () => new Promise(resolve => (release = () => resolve([...people, { id: 'dave', displayName: 'Dave', numbers: [{ type: 'extension', number: '200' }] }])))
-    const run = directorySync!.run()
-    const created = app.inject({ method: 'POST', url: '/api/v1/admin/groups', headers: admin, payload: { number: '200', name: 'Accueil', members: ['101'] } })
-    await new Promise(r => setTimeout(r, 30))
-    expect(writes).toEqual([])
-    release()
-    await run
-    const res = await created
-    // The run gave 200 to Dave first: the group is refused, nothing written.
-    expect([res.statusCode, res.json().code]).toEqual([409, 'GROUP_NUMBER_TAKEN'])
-    expect(await store.getMappingByExtension('A', '200')).toMatchObject({ userId: 'dave' })
-    expect(groups.size).toBe(0)
-    // The other way round: the group is written first, the run that follows refuses to give its number away.
-    await app.inject({ method: 'POST', url: '/api/v1/admin/groups', headers: admin, payload: { number: '201', name: 'Support', members: ['101'] } })
-    directory!.listAll = async () => [...people, { id: 'erin', displayName: 'Erin', numbers: [{ type: 'extension', number: '201' }] }]
-    expect((await directorySync!.run()).conflicts).toEqual([{ userId: 'erin', extension: '201', heldBy: '', group: true }])
-    await app.close()
-  })
-
   it('writes a group and applies a member event one after the other, so neither gives the other its number', async () => {
     const { app, as, groups, memberAccounts } = await setup()
     const admin = as('root', 'twakephone-admin')
@@ -202,26 +170,6 @@ describe('ring group routes', () => {
     const { app, holders, memberAccounts } = await setup()
     await memberAccounts.apply('b2b.member.created', { organizationId: 'A', username: 'dave', uuid: 'dave', extension: '104' })
     await vi.waitFor(() => expect(JSON.stringify(holders.at(-1))).toContain('104'))
-    await app.close()
-  })
-
-  it('answers 503 SYNC_RUNNING, and writes nothing, when a synchronisation does not end in time', async () => {
-    const people: Contact[] = [{ id: 'alice', displayName: 'Alice Martin', numbers: [{ type: 'extension', number: '101' }] }]
-    const { app, as, groups, directory, directorySync, writes } = await setup(true, people)
-    const admin = as('root', 'twakephone-admin')
-    let release!: () => void
-    directory!.listAll = () => new Promise(resolve => (release = () => resolve(people)))
-    const run = directorySync!.run()
-    const created = await app.inject({ method: 'POST', url: '/api/v1/admin/groups', headers: admin, payload: { number: '200', name: 'Accueil', members: ['101'] } })
-    expect([created.statusCode, created.json().code]).toEqual([503, 'SYNC_RUNNING'])
-    const changed = await app.inject({ method: 'PUT', url: '/api/v1/admin/groups/200', headers: admin, payload: { name: 'Accueil', members: ['101'] } })
-    expect([changed.statusCode, changed.json().code]).toEqual([503, 'SYNC_RUNNING'])
-    release()
-    await run
-    await new Promise(r => setTimeout(r, 20))
-    // Their turn came after they gave up: nothing written.
-    expect(writes).toEqual([])
-    expect(groups.size).toBe(0)
     await app.close()
   })
 

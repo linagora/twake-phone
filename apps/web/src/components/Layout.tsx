@@ -81,8 +81,7 @@ export const Layout = () => {
     const current = LINKS.find(([to]) => (to === '/' ? pathname === '/' : pathname.startsWith(to)))
     // A part of the administration (step 7) is named before it: "Trunks – Administration – TwakePhone".
     const section = adminSectionOf(pathname)
-    // A contact card names itself once loaded; meanwhile (or not found) it is the directory's.
-    const name = current ? t(current[1]) : pathname.startsWith('/directory/') ? t('directory.title') : null
+    const name = current ? t(current[1]) : null
     document.title = name ? `${section ? `${t(section)} – ` : ''}${name} – ${t('app.name')}` : t('app.name')
     const main = document.getElementById('main')
     if (firstRender.current) firstRender.current = false

@@ -16,10 +16,9 @@ import type { DialedParticipant, MediaProvider, OperatorProvider, RoomCallGrantT
 import { EXTENSION_FORMAT, FRAUD_DEFAULTS, OUTBOUND_CAP_DEFAULTS, isReservedNumber, type CallDirection, type DidRange, type EmergencySite, type Endpoint, type ForwardingRules, type HistoryErasure, type Presence, type PresenceStatus, type RingGroup, type TelephonyEvent, type TrunkStatus, type User } from '@twake/telephony-types'
 import { adminPolicyFromEnv, isAdmin, isTrunkAdmin, platformOrganization, type AdminPolicy } from './admin.js'
 import { authenticatorFromEnv, TicketStore, type Authenticator, type Identity } from './auth.js'
-import { MAX_CONTACT_ID, MAX_FAVORITES, MAX_QUERY, MAX_SEARCH, RateLimiter, type ContactDirectory } from './contacts.js'
+import { RateLimiter } from './rate-limiter.js'
 import { CALL_ROOM, GATEWAY_ROOM } from './conference-sweep.js'
 import { StoreDirectory, seedUserMap, type UserDirectory } from './directory.js'
-import { HOLDER_RECORD, VOICEMAIL_HELD, holderIdOf, type DirectorySync, type HolderRecord } from './directory-sync.js'
 import { EventBus, PgEventBus } from './events.js'
 import { historyEntryFor } from './history.js'
 import { ENDED_TTL_SEC, MISSED_TTL_SEC, type PushMessage, type WebPush } from './push.js'
@@ -39,7 +38,7 @@ import { newWebhookSecret, parseWebhookDomains } from './webhook-delivery.js'
 import { eventId, presenceEvent, webhookEventsFor } from './webhook-events.js'
 import { VOICEMAIL_ID } from './voicemail.js'
 import { VoicemailLeases, voicemailRole, type VoicemailWeight } from './voicemail-lease.js'
-import { TranscriptWatcher, VoicemailTranscripts, publicTranscript, userOfHolder, type NoticeSettings, type TranscriptAlert, type TranscriptionSettings } from './voicemail-transcripts.js'
+import { TranscriptWatcher, VoicemailTranscripts, publicTranscript, type NoticeSettings, type TranscriptAlert, type TranscriptionSettings } from './voicemail-transcripts.js'
 import { DELIVERY_CURSOR, DELIVERY_ID, MAX_WEBHOOKS, WEBHOOK_ID, WEBHOOK_SECRET_GRACE_MS, WEBHOOK_SENDS_PER_MINUTE, WEBHOOK_TENANT_SENDS_PER_MINUTE, WebhookHub, parseSubscription, publicDelivery, publicSubscription, secretContext, type WebhookHubOptions } from './webhooks.js'
 import { MAX_DIDS, MAX_FREE_NUMBERS, MAX_SITES, MAX_TRUNKS, TRUNK_ID, defaultTrunk, freeNumbers, inDids, parseDid, parseOperatorLines, parseSite, parseTrunk, providerTrunks, publicDid, publicSite, publicTrunk, sharesNumbers, trunkRecord } from './trunks.js'
 import { EMPTY_OUTBOUND, PROFILE_ID, outboundVersion, parseOutbound, staleOutbound, type Outbound } from './outbound.js'
@@ -142,6 +141,8 @@ const VOICEMAIL_RELEASES = 'voicemail:releases'
 const VOICEMAIL_RELEASES_KEPT = 20
 /** The last change of the holders of the mailboxes, marked by the Gateway that made it. */
 const VOICEMAIL_CHANGED = 'voicemail:changed'
+/** What the synchronisation of the mailboxes holds back, too many at once (written by the Gateway that writes them). */
+const VOICEMAIL_HELD = 'voicemail:held'
 /** How many times a withdrawal of mailboxes from the SIP server is tried before it is left to the next round. */
 const VOICEMAIL_WITHDRAW_TRIES = 5
 /** A release of the guard asked: the counts the administrator saw, who, when. */
@@ -192,10 +193,6 @@ export interface BuildOptions {
   /** How long a change to a provider's presences or forwards waits for the one before it, at most. Default 10 s. */
   turnMaxMs?: number
   directory?: UserDirectory
-  /** The people one can look up and call. Absent when no directory is configured: the endpoints answer 501. */
-  contacts?: ContactDirectory
-  /** Searches allowed per user (tests inject a tighter one). Default: 30 per 10 seconds. */
-  directorySearchLimiter?: RateLimiter
   /** Push subscriptions given or removed per user (tests inject a tighter one). Default: 20 a minute. */
   pushSubscriptionLimiter?: RateLimiter
   /** Calls a user's rooms may place (step 8; tests inject a tighter one). Default: 10 a minute. */
@@ -226,9 +223,7 @@ export interface BuildOptions {
    * reconciliation after that (a mapping missing a moment loses nothing). Default: an hour.
    */
   pushPurgeGraceMs?: number
-  /** Copies the directory's accounts into the user ↔ extension mappings; administrators can run it from the app. */
-  directorySync?: DirectorySync
-  /** Keeps the user ↔ extension mappings from the platform's member events, in place of `directorySync`. */
+  /** Keeps the user ↔ extension mappings from the platform's member events. */
   memberAccounts?: MemberAccounts
   /** Who administers the platform. Default: from ADMIN_ROLE and ADMIN_USERS. */
   admin?: AdminPolicy
@@ -338,10 +333,10 @@ export interface BuildOptions {
    */
   transcription?: TranscriptionSettings
   /**
-   * The bot's notice of each message in Twake Chat (step 11b): to the Matrix account of the mailbox's holder, the one
-   * the directory gives them (`matrixIdOf`) or MATRIX_USER_TEMPLATE's. Absent: none.
+   * The bot's notice of each message in Twake Chat (step 11b): to the Matrix account of the mailbox's holder,
+   * MATRIX_USER_TEMPLATE's with their id. Absent: none.
    */
-  notices?: NoticeSettings & { matrixIdOf?: (tenantId: string, userId: string) => Promise<string | undefined> }
+  notices?: NoticeSettings
   /** The waits of the transcriptions and notices, and how often what is due is looked at (tests: VoicemailTranscripts). */
   transcriptRetryMs?: number[]
   noticeRetryMs?: number[]
@@ -590,8 +585,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
     }
   )
   const app = Fastify({
-    // Contact ids (directory identifiers) travel in the path; the store bounds them to the same length.
-    maxParamLength: MAX_CONTACT_ID,
+    maxParamLength: 256,
     genReqId,
     loggerInstance
   })
@@ -705,7 +699,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
   if (process.env.NODE_ENV !== 'production' || process.env.API_DOCS === '1') await app.register(swaggerUi, { routePrefix: '/docs' })
   await app.register(websocket)
 
-  // The presence of every extension the providers told about, per tenant: what a directory shows next to a contact.
+  // The presence of every extension the providers told about, per tenant.
   const presences = new Map<string, Map<string, { userId: string; presence: Presence }>>()
   const presencesOf = (tenantId: string) => {
     const map = presences.get(tenantId) ?? new Map<string, { userId: string; presence: Presence }>()
@@ -714,7 +708,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
   }
   /**
    * What is kept of the presences of a tenant, each extension still that of the person it was heard for (the
-   * directory's word now): an extension given to another person since, or to nobody, is forgotten (its next event
+   * mappings' word now): an extension given to another person since, or to nobody, is forgotten (its next event
    * says who has it).
    */
   const checkedPresences = async (tenantId: string) => {
@@ -739,17 +733,8 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
     settling.delete(k)
   }
   // Pump provider events to the Twake users they concern, and keep the history of finished calls. A presence is
-  // everyone's business in the tenant (the directory shows it); a call is its two parties' only. One event that
-  // fails (the directory or the database down a moment) is logged and skipped: the stream goes on.
-  /**
-   * The id the mailboxes know each person by (HolderRecord, kept by DirectorySync): theirs, or which holder of it they
-   * are when it was someone else's before them. Someone given an id another person had gets a mailbox of their own.
-   */
-  const holderIdsOf = async (tenantId: string) => {
-    const records = new Map((await store.listOperatorState(tenantId, HOLDER_RECORD)).map(r => [r.key.slice(HOLDER_RECORD.length), r.value as HolderRecord]))
-    return (userId: string) => holderIdOf(userId, records.get(userId))
-  }
-  const holderIdFor = async (tenantId: string, userId: string) => holderIdOf(userId, (await store.getOperatorState(tenantId, `${HOLDER_RECORD}${userId}`)) as HolderRecord | undefined)
+  // everyone's business in the tenant; a call is its two parties' only. One event that
+  // fails (the database down a moment) is logged and skipped: the stream goes on.
   const deliver = async (tenantId: string, extension: string, event: TelephonyEvent, mailbox?: string) => {
     // For the administrators, never the person (step 6b): kept and logged, whoever holds the extension.
     if (event.type === 'alert.raised') {
@@ -770,11 +755,10 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
     // server has it now: another Gateway may have moved it.
     if (event.type === 'voicemail.created' || event.type === 'voicemail.updated' || event.type === 'voicemail.deleted') {
       const vm = voicemailOf(tenantId)
-      const holder = await holderIdFor(tenantId, userId)
-      if (!vm || !(await vm.owns({ extension, userId: holder, ...(mailbox !== undefined ? { mailbox } : {}) }))) return
+      if (!vm || !(await vm.owns({ extension, userId, ...(mailbox !== undefined ? { mailbox } : {}) }))) return
       // A message of this holder gone (step 11b): its transcription goes and the bot's notice is withdrawn, by the
       // Gateway that writes the mailboxes (the others: nothing; a mailbox moved meanwhile: the reconciliation).
-      if (event.type === 'voicemail.deleted') void transcripts.deleted(tenantId, holder, event.payload.id).catch((err: unknown) => app.log.error({ err, tenantId }, 'voicemail transcription not erased'))
+      if (event.type === 'voicemail.deleted') void transcripts.deleted(tenantId, userId, event.payload.id).catch((err: unknown) => app.log.error({ err, tenantId }, 'voicemail transcription not erased'))
       // Every Gateway hears the voicemail server: each tells the screens it holds, never through the shared bus.
       if (event.type !== 'voicemail.created') {
         bus.publishHere(tenantId, userId, event)
@@ -787,13 +771,13 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       const transcript = transcripts.initial(v)
       bus.publishHere(tenantId, userId, transcript ? { ...event, payload: { voicemail: { ...v, transcript } } } : event)
       void publish(tenantId, {
-        id: eventId(tenantId, 'voicemail.created', v.id, holder),
+        id: eventId(tenantId, 'voicemail.created', v.id, userId),
         type: 'voicemail.created',
         occurred_at: event.timestamp,
         tenant: tenantId,
         voicemail: { id: v.id, user: userId, extension, ...(v.from ? { from: v.from } : {}), received_at: v.receivedAt, duration_sec: v.durationSec }
       })
-      void transcripts.heard(tenantId, extension, holder, v).catch((err: unknown) => app.log.error({ err, tenantId }, 'voicemail transcription not asked'))
+      void transcripts.heard(tenantId, extension, userId, v).catch((err: unknown) => app.log.error({ err, tenantId }, 'voicemail transcription not asked'))
       return
     }
     // A call held for someone without a window: their browsers are woken (not awaited: the stream goes on).
@@ -907,8 +891,8 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
   // it (one without never writes `voicemail_boxes`), one that reaches it before one that does not (asked at each
   // renewal), and within the lease's write window only, asked again before each write to the
   // voicemail server and to the SIP server: a Gateway that lost the lease mid-round stops there, and consumes nothing of
-  // an administrator's release. It synchronises when it takes the lease, when a directory (its own, or another
-  // Gateway's: the mark VOICEMAIL_CHANGED) changed who holds which extension or a name, when an
+  // an administrator's release. It synchronises when it takes the lease, when a member event (heard here, or by another
+  // Gateway: the mark VOICEMAIL_CHANGED) changed who holds which extension or a name, when an
   // administrator lets go what was held back, and every voicemailSyncMs. One synchronisation at a
   // time per tenant, retried until it holds (Wazo may start after the Gateway); a change heard meanwhile asks one more
   // round; failing, or with mailboxes the voicemail server keeps refusing, for voicemailAlertMs, an alert for the
@@ -926,12 +910,12 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
   // that fails empties nothing. The same round erases the messages of the people who asked it
   // (DELETE /me/history): no other Gateway ever writes the voicemail server.
   const withdrawVoicemail = async (tenantId: string, provider: TelephonyProvider, changed: string[]) => {
-    // Marked first, at each change of the directory, for the Gateway that writes the mailboxes, whichever it is: it
+    // Marked first, at each change of the mappings, for the Gateway that writes the mailboxes, whichever it is: it
     // synchronises at its next look (voicemailChangeMs), whatever the withdrawal's retries.
     await store.putOperatorState(tenantId, VOICEMAIL_CHANGED, { at: new Date().toISOString(), extensions: changed }).catch((err: unknown) => app.log.error({ err, tenantId }, 'the change of the holders of the mailboxes not marked for the Gateway that writes them'))
     if (!changed.length || !provider.withdrawVoicemailBoxes) return
     // Only those someone else holds now: an extension left to nobody keeps its mailbox until the round, which sets it
-    // aside, or holds it back with the others when too many people went at once (a directory come back half empty):
+    // aside, or holds it back with the others when too many people went at once:
     // its row is what that guard counts them by. A row already at the new holder's own mailbox (someone back at the
     // extension they had) stays: nothing to withdraw. The holders unread: all of them, never a call to someone else's.
     const vm = voicemailOf(tenantId)
@@ -939,8 +923,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       const holders = await Promise.all(changed.map(async e => [e, await store.getMappingByExtension(tenantId, e)] as const))
       const rows = vm?.mailboxIsOf ? await provider.listVoicemailBoxes?.().catch(() => undefined) : undefined
       const at = new Map((rows ?? []).map(r => [r.extension, r.mailbox]))
-      const ids = await holderIdsOf(tenantId)
-      return holders.flatMap(([e, m]) => (m && !(at.has(e) && vm?.mailboxIsOf?.(at.get(e)!, ids(m.userId))) ? [e] : []))
+      return holders.flatMap(([e, m]) => (m && !(at.has(e) && vm?.mailboxIsOf?.(at.get(e)!, m.userId)) ? [e] : []))
     })().catch(() => changed)
     if (!extensions.length) return
     for (let attempt = 0; ; attempt++) {
@@ -1019,17 +1002,13 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       store,
       voicemail: tenantId => voicemailOf(tenantId),
       ...(options.transcription ? { transcription: options.transcription } : {}),
-      ...(options.notices ? { notices: { ...options.notices, matrixIdOf: options.notices.matrixIdOf ?? (async () => undefined) } } : {}),
+      ...(options.notices ? { notices: options.notices } : {}),
       lease: tenantId => {
         const generation = mayWriteVoicemail(tenantId) ? voicemailLeases.fence(tenantId) : undefined
         return generation === undefined ? undefined : { role: voicemailRole(tenantId), holder: voicemailHolder, generation }
       },
-      holderIdFor,
       // The mailboxes as the synchronisation hands them: where each is reached, its holder.
-      mailboxes: async tenantId => {
-        const ids = await holderIdsOf(tenantId)
-        return (await store.listMappings(tenantId)).map(m => ({ extension: m.extension, holder: ids(m.userId) }))
-      },
+      mailboxes: async tenantId => (await store.listMappings(tenantId)).map(m => ({ extension: m.extension, holder: m.userId })),
       retentionMs: (options.voicemailRetentionDays ?? 30) * 86_400_000,
       // Settled (done, or none and why): the subscribers told, once, never with the text.
       onSettled: (tenantId, r) => {
@@ -1040,7 +1019,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
           type: 'voicemail.transcribed',
           occurred_at: new Date().toISOString(),
           tenant: tenantId,
-          voicemail: { id: r.messageId, user: userOfHolder(r.holder), extension: r.extension },
+          voicemail: { id: r.messageId, user: r.holder, extension: r.extension },
           transcript: { status: transcript.status, ...(transcript.status === 'none' && r.reason ? { reason: r.reason } : {}) }
         })
       },
@@ -1066,7 +1045,6 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
           store,
           tenants: () => started.keys(),
           listening: (tenantId, userId) => bus.listeningHere(tenantId, userId),
-          holderIdFor,
           publish: (tenantId, userId, event) => bus.publishHere(tenantId, userId, event),
           log: app.log,
           ...(options.transcription.lang ? { lang: options.transcription.lang } : {}),
@@ -1123,8 +1101,6 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
           // out of its writes by the SIP server's database.
           const since = await provider.voicemailMark?.()
           const mappings = await store.listMappings(tenantId)
-          // Read after the mappings: DirectorySync writes them before (a mapping seen, its holder's record too).
-          const ids = await holderIdsOf(tenantId)
           const holderAt = new Map(mappings.map(m => [m.extension, m.userId]))
           /** What the SIP server is handed, as said above: never an extension withdrawn since. */
           const handOver = async (boxes: VoicemailBox[]) => {
@@ -1151,7 +1127,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
           const interrupted = !!asked && tried?.at === asked.at
           if (asked) await store.putOperatorState(tenantId, VOICEMAIL_RELEASE_TRIED, { at: asked.at })
           const done = await vm.syncMailboxes(
-            mappings.map(m => ({ extension: m.extension, userId: ids(m.userId), ...(m.displayName ? { displayName: m.displayName } : {}) })),
+            mappings.map(m => ({ extension: m.extension, userId: m.userId, ...(m.displayName ? { displayName: m.displayName } : {}) })),
             {
               beforeChanges: handOver,
               mayWrite: () => mayWriteVoicemail(tenantId),
@@ -1305,21 +1281,17 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
   }
   /**
    * The erasures of messages asked (VOICEMAIL_ERASE), done by the Gateway that writes the mailboxes, each asked
-   * `mayWrite` before each deletion; one asked again meanwhile stays for the next round. Those of the mailbox of the
-   * holder the person is (HolderRecord): never of someone who had their id before them. Nobody's messages are erased
-   * because the directory stopped listing them: their mailbox is set aside, given back if they come back, and its
-   * messages go at the end of the retention period.
+   * `mayWrite` before each deletion; one asked again meanwhile stays for the next round. Nobody's messages are erased
+   * because they lost their extension: their mailbox is set aside, given back if they come back, and its messages go at
+   * the end of the retention period.
    */
   const eraseAsked = async (tenantId: string, vm: VoicemailProvider) => {
     for (const { key, value } of await store.listOperatorState(tenantId, VOICEMAIL_ERASE)) {
       const userId = key.slice(VOICEMAIL_ERASE.length)
-      // The holder they were when it was asked: an id given to someone after them since never takes the newcomer's.
-      const epoch = (value as { epoch?: unknown } | undefined)?.epoch
-      const holder = typeof epoch === 'number' ? holderIdOf(userId, { epoch }) : await holderIdFor(tenantId, userId)
-      const erased = await vm.eraseMessages({ userId: holder }, { mayWrite: () => mayWriteVoicemail(tenantId) })
+      const erased = await vm.eraseMessages({ userId }, { mayWrite: () => mayWriteVoicemail(tenantId) })
       // Their transcriptions too (step 11b), the bot's notices withdrawn at once (whether the transcription and the bot
       // are still on or not): rejected under a lease lost, the erasure stays asked for the next round.
-      const transcribed = await transcripts.erase(tenantId, holder)
+      const transcribed = await transcripts.erase(tenantId, userId)
       await store.deleteOperatorState(tenantId, key, value)
       app.log.info({ tenantId, erased, transcribed: transcribed.erased, notWithdrawn: transcribed.notWithdrawn }, 'mailboxes: the messages of a person erased, as asked')
     }
@@ -1328,8 +1300,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
   const askErasure = async (tenantId: string, userId: string) => {
     const at = new Date().toISOString()
     // Its own mark too: one asked again in the same millisecond is still another, kept for the next round.
-    const record = (await store.getOperatorState(tenantId, `${HOLDER_RECORD}${userId}`)) as HolderRecord | undefined
-    await store.putOperatorState(tenantId, `${VOICEMAIL_ERASE}${userId}`, { at, ask: randomBytes(8).toString('hex'), epoch: record?.epoch ?? 0 })
+    await store.putOperatorState(tenantId, `${VOICEMAIL_ERASE}${userId}`, { at, ask: randomBytes(8).toString('hex') })
     await store.putOperatorState(tenantId, VOICEMAIL_CHANGED, { at, erase: true })
     const provider = started.get(tenantId)
     if (provider) void syncVoicemail(tenantId, provider)
@@ -1445,11 +1416,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       for await (const { extension, event, mailbox } of vm.subscribe({
         // Heard (again) after a gap: what came meanwhile is caught up by the Gateway that writes the mailboxes.
         onHeard: () => void transcripts.reconcile(tenantId),
-        holders: async () => {
-          const mappings = await store.listMappings(tenantId)
-          const ids = await holderIdsOf(tenantId)
-          return mappings.map(m => ({ ...m, userId: ids(m.userId) }))
-        }
+        holders: () => store.listMappings(tenantId)
       })) {
         try {
           await deliver(tenantId, extension, event, mailbox)
@@ -1584,7 +1551,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
     setTimeout(() => woken.delete(k), (waitSec + 600) * 1000).unref()
     const until = Date.now() + waitSec * 1000
     entry.chain = (async () => {
-      // The caller's name and the group's, as the directory gives them: what the notification shows, nothing more.
+      // The caller's name and the group's, as the mappings and the groups give them: what the notification shows, nothing more.
       const [name, groupName] = await Promise.all([
         nameOf(tenantId, call.remoteNumber),
         group ? within((async () => (await started.get(tenantId)?.listGroups?.())?.find(g => g.number === group)?.name)(), historyWriteMs, 'group name').catch(() => undefined) : undefined
@@ -1616,16 +1583,15 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       })
       .catch(err => app.log.error({ err, tenantId }, 'push for the end of a call not sent'))
   }
-  // A synchronisation, or a member event, that changed who holds which extension: the provider hears it at once.
+  // A member event that changed who holds which extension: the provider hears it at once.
   const extensionsMoved = (tenantId: string, extensions: string[]) => {
     const provider = started.get(tenantId)
     if (provider) void restorePresences(tenantId, provider)
     // The extensions given to someone else lose their mailbox at once, whatever Gateway made the change, and the one that writes the mailboxes hears of it.
     if (provider) void withdrawVoicemail(tenantId, provider, extensions).then(() => syncVoicemail(tenantId, provider))
     // Extensions given to someone else, or to nobody: what was heard of them before is forgotten.
-    void checkedPresences(tenantId).catch((err: unknown) => app.log.error({ err, tenantId }, 'presences not checked against the directory'))
+    void checkedPresences(tenantId).catch((err: unknown) => app.log.error({ err, tenantId }, 'presences not checked against the mappings'))
   }
-  options.directorySync?.onChange(extensionsMoved)
   options.memberAccounts?.onChange(extensionsMoved)
   options.memberAccounts?.useTurns(inTurn)
   /** The tenants whose provider this Gateway listens to now. */
@@ -1871,7 +1837,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       v1.get('/me', async req => {
         const identity = await auth.authenticate(req)
         const user = await resolve(identity)
-        return { ...user, features: { directory: hasDirectory(user), admin: isAdmin(identity, admin), ...(options.supervision?.(user.tenantId) && isSupervisor(identity, supervisorPolicy, isAdmin(identity, admin)) ? { supervision: true } : {}) } }
+        return { ...user, features: { admin: isAdmin(identity, admin), ...(options.supervision?.(user.tenantId) && isSupervisor(identity, supervisorPolicy, isAdmin(identity, admin)) ? { supervision: true } : {}) } }
       })
       v1.get('/me/endpoints', async req => (await whoIs(req), [BROWSER_ENDPOINT]))
 
@@ -2038,7 +2004,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       })
 
       // The presence of everyone in the caller's tenant, by extension, as the provider's events built it. Only when
-      // the provider tells presences as they change (`realtime`): otherwise a directory shows none, rather than
+      // the provider tells presences as they change (`realtime`): otherwise a client shows none, rather than
       // everyone offline.
       v1.get('/presence', async req => {
         const { user, provider } = await who(req)
@@ -2109,69 +2075,6 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         return { items: page.items.map(publicEntry), ...(page.next ? { next: page.next } : {}) }
       })
 
-      // The organisation's directory, and the caller's favourites in it. Tenant and user come from the identity.
-      const directoryFor = (user: User) => {
-        const d = options.contacts
-        if (!d || (d.servesTenant && !d.servesTenant(user.tenantId))) throw Object.assign(new Error('No directory configured'), { statusCode: 501 })
-        return d
-      }
-      const hasDirectory = (user: User) => !!options.contacts && (!options.contacts.servesTenant || options.contacts.servesTenant(user.tenantId))
-      // What the directory says is relayed; how it failed is not: its address, schema and error codes stay in the log.
-      const lookup = async <T>(req: FastifyRequest, run: () => Promise<T>): Promise<T> => {
-        try {
-          return await run()
-        } catch (err) {
-          req.log.error({ err }, 'directory lookup failed')
-          throw Object.assign(new Error('Directory unavailable'), { statusCode: 503 })
-        }
-      }
-      const contactId = (id: string) => {
-        if (!id || id.length > MAX_CONTACT_ID) throw bad('invalid contact id')
-        return id
-      }
-      const searches = options.directorySearchLimiter ?? new RateLimiter(30, 10_000, Date.now, store, 'directory-search')
-      v1.get<{ Querystring: { q?: string; limit?: string } }>('/directory', async (req, reply) => {
-        const user = await whoIs(req)
-        const q = (req.query.q ?? '').trim()
-        if (q.length > MAX_QUERY) throw bad('query too long')
-        const limit = req.query.limit ? Number(req.query.limit) : 20
-        if (!Number.isInteger(limit) || limit < 1 || limit > MAX_SEARCH) throw bad('invalid limit')
-        const directory = directoryFor(user)
-        if (!(await searches.allow(ownerKey(user.tenantId, user.id)))) return reply.code(429).send({ error: 'too many searches, slow down' })
-        return lookup(req, () => directory.search(user.tenantId, q, limit))
-      })
-      v1.get<{ Params: { id: string } }>('/directory/:id', async req => {
-        const user = await whoIs(req)
-        const directory = directoryFor(user)
-        const [contact] = await lookup(req, () => directory.getMany(user.tenantId, [contactId(req.params.id)]))
-        if (!contact) throw Object.assign(new Error('Contact not found'), { statusCode: 404 })
-        return contact
-      })
-      v1.get('/me/favorites', async req => {
-        const user = await whoIs(req)
-        // Without a directory there is nothing to resolve the ids against: an empty list, not an error on every start.
-        if (!hasDirectory(user)) return { items: [] }
-        const ids = await store.listFavorites(user.tenantId, user.id)
-        return { items: ids.length ? await lookup(req, () => options.contacts!.getMany(user.tenantId, ids)) : [] }
-      })
-      v1.put<{ Params: { id: string } }>('/me/favorites/:id', async (req, reply) => {
-        const user = await whoIs(req)
-        const id = contactId(req.params.id)
-        const directory = directoryFor(user)
-        const current = await store.listFavorites(user.tenantId, user.id)
-        if (!current.includes(id) && current.length >= MAX_FAVORITES) throw Object.assign(new Error(`At most ${MAX_FAVORITES} favourites`), { statusCode: 409 })
-        // Only someone the directory knows can be a favourite: no stray ids in the store.
-        if ((await lookup(req, () => directory.getMany(user.tenantId, [id]))).length === 0) throw Object.assign(new Error('Contact not found'), { statusCode: 404 })
-        await store.addFavorite(user.tenantId, user.id, id)
-        return reply.code(204).send()
-      })
-      v1.delete<{ Params: { id: string } }>('/me/favorites/:id', async (req, reply) => {
-        const user = await whoIs(req)
-        await store.removeFavorite(user.tenantId, user.id, contactId(req.params.id))
-        return reply.code(204).send()
-      })
-
-      // Administration: the directory source and its synchronisation into the mappings. Administrators only.
       const administrator = async (req: FastifyRequest) => {
         const identity = await auth.authenticate(req)
         if (!isAdmin(identity, admin)) throw Object.assign(new Error('Administrators only'), { statusCode: 403 })
@@ -2189,37 +2092,14 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         if (!isTrunkAdmin(identity, admin)) throw Object.assign(new Error('Administrators only'), { statusCode: 403 })
         return resolve(identity)
       }
-      v1.get('/admin/directory', async req => {
-        const user = await administrator(req)
-        const directory = directoryFor(user)
-        const sync = options.directorySync
-        return {
-          source: directory.describe?.() ?? { type: 'unknown' },
-          sync: sync ? { available: true, ...sync.status() } : { available: false, running: false }
-        }
-      })
-      v1.post('/admin/directory/sync', async (req, reply) => {
-        const user = await administrator(req)
-        directoryFor(user)
-        const sync = options.directorySync
-        if (!sync) throw Object.assign(new Error('This directory cannot be synchronised'), { statusCode: 501 })
-        if (sync.status().running) return reply.code(409).send({ error: 'a synchronisation is already running' })
-        // A large directory takes a while: the run goes on in the background, GET /admin/directory follows it.
-        sync.run().catch((err: unknown) => req.log.error({ err }, 'directory synchronisation failed'))
-        return reply.code(202).send(sync.status())
-      })
 
       // Simultaneous ring groups (capability `groups`): administrators only, one change at a time per tenant (with
       // the presences and forwards: the same provider database). A group number is never an extension: the check
-      // and the write happen while no directory synchronisation runs (which refuses to give a group's number away
+      // and the write take the same turns as the member events (which refuse to give a group's number away
       // either), so neither can slip between the other's check and write.
       const groupsOf = (provider: TelephonyProvider) => {
         if (!provider.listGroups || !provider.setGroup || !provider.deleteGroup) throw Object.assign(new Error('Call groups are not available on this platform'), { statusCode: 501 })
         return { list: provider.listGroups.bind(provider), set: provider.setGroup.bind(provider), remove: provider.deleteGroup.bind(provider) }
-      }
-      const exclusive = <T>(tenantId: string, fn: () => Promise<T>) => {
-        const sync = options.directorySync
-        return sync ? sync.exclusive(() => inTurn(tenantId, fn)) : inTurn(tenantId, fn)
       }
       const isExtensionOf = (tenantId: string) => async (extension: string) => !!(await store.getMappingByExtension(tenantId, extension))
       v1.get('/admin/groups', async req => {
@@ -2235,7 +2115,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         const number = typeof req.body?.number === 'string' ? req.body.number.trim() : ''
         if (options.conference?.accessNumber && number === options.conference.accessNumber)
           throw refused('GROUP_NUMBER_RESERVED', `${number} is the access number of the meeting rooms`)
-        const group = await exclusive(user.tenantId, async () => {
+        const group = await inTurn(user.tenantId, async () => {
           const g = await parseGroup(number, req.body, isExtensionOf(user.tenantId))
           if ((await store.listCallFlows(user.tenantId)).some(f => f.number === number)) throw Object.assign(new Error('this number is taken'), { statusCode: 409, code: 'GROUP_NUMBER_TAKEN' })
           await groups.set(g, 'create')
@@ -2246,7 +2126,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       v1.put<{ Params: { number: string } }>('/admin/groups/:number', async req => {
         const user = await administrator(req)
         const groups = groupsOf(registry.forTenant(user.tenantId))
-        return exclusive(user.tenantId, async () => {
+        return inTurn(user.tenantId, async () => {
           const current = (await groups.list()).find(g => g.number === req.params.number)
           if (!current) throw Object.assign(new Error('No such group'), { statusCode: 404 })
           const group = await parseGroup(req.params.number, req.body, isExtensionOf(user.tenantId), current.members)
@@ -2295,7 +2175,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         const provider = registry.forTenant(user.tenantId)
         flowsOn(user.tenantId, provider)
         const number = typeof req.body?.number === 'string' ? req.body.number.trim() : ''
-        const flow = await exclusive(user.tenantId, async () => {
+        const flow = await inTurn(user.tenantId, async () => {
           const records = await store.listCallFlows(user.tenantId)
           const f = await parseCallFlow(user.tenantId, number, req.body, await flowChecks(user.tenantId, provider, records), 'create')
           await store.upsertCallFlow(f)
@@ -2308,7 +2188,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         const user = await administrator(req)
         const provider = registry.forTenant(user.tenantId)
         flowsOn(user.tenantId, provider)
-        const flow = await exclusive(user.tenantId, async () => {
+        const flow = await inTurn(user.tenantId, async () => {
           const records = await store.listCallFlows(user.tenantId)
           const current = records.find(f => f.number === req.params.number)
           if (!current) throw Object.assign(new Error('No such flow'), { statusCode: 404 })
@@ -2613,12 +2493,12 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       // that mass, holds it back again otherwise (202: asked, applied at the next synchronisation). Read from the
       // store: the same answer on every Gateway. The releases asked are kept, with who asked them and what came of it.
       // What a release does, said with what is held back and in the answer of the release: a
-      // mailbox set aside is given back, messages and all, to whoever of them the directory lists again; a removal is
+      // mailbox set aside is given back, messages and all, to whoever of them has an extension again; a removal is
       // for good.
       const releaseEffect = (held: { park?: number; remove?: number; waiting?: number; noneReached?: boolean }) => ({
         ...(held.park !== undefined
           ? {
-              park: 'set aside with their messages, reversible: each mailbox given back, messages and all, to its holder once they hold an extension again within VOICEMAIL_GRACE_DAYS of their absence (the time held back does not count; past it, the id listed again is taken for someone new, given a mailbox of their own)',
+              park: 'set aside with their messages, reversible: each mailbox given back, messages and all, to its holder once they hold an extension again within VOICEMAIL_GRACE_DAYS of their absence (the time held back does not count)',
               ...(held.waiting ? { waiting: `${held.waiting} new holder(s) without a mailbox until then, given one by the release` } : {}),
               ...(held.noneReached ? { voicemail: 'off for the tenant until then: no extension reaches a mailbox' } : {})
             }
@@ -2683,8 +2563,8 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         return reply.code(202).send({ release: 'asked', applied: TRANSCRIPTS_RELEASE_EFFECT })
       })
       // The messages of someone who left (no account any more to erase them): erased by the Gateway that writes the
-      // mailboxes, at its next round (202). Not of someone who holds an extension, nor of someone the directory still
-      // lists (409): theirs to erase.
+      // mailboxes, at its next round (202). Not of someone who holds an extension, nor of someone the platform still
+      // has (409): theirs to erase.
       v1.post<{ Body: { userId?: unknown } }>('/admin/voicemail/erase', async (req, reply) => {
         const user = await administrator(req)
         if (!voicemailOf(user.tenantId)) throw Object.assign(new Error('Voicemail is not available on this platform'), { statusCode: 501 })
@@ -2693,16 +2573,12 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
           return reply.code(400).send({ statusCode: 400, code: 'VOICEMAIL_ERASE_USER', error: 'Bad Request', message: 'Give the id of the person (userId)' })
         if ((await store.listMappings(user.tenantId)).some(m => m.userId === userId))
           return reply.code(409).send({ statusCode: 409, code: 'VOICEMAIL_ERASE_HOLDER', error: 'Conflict', message: 'This person holds an extension: their messages are theirs to erase' })
-        const listed = await (options.directorySync ?? options.memberAccounts)?.lists(user.tenantId, userId).catch((err: unknown) => {
-          req.log.error({ err, tenantId: user.tenantId }, 'mailboxes: the directory not read for an erasure an administrator asked')
-          throw Object.assign(new Error('The directory did not answer: try again later'), { statusCode: 503, code: 'DIRECTORY_UNAVAILABLE' })
-        })
-        if (listed)
-          return reply.code(409).send({ statusCode: 409, code: 'VOICEMAIL_ERASE_LISTED', error: 'Conflict', message: 'The directory still lists this person: their messages are theirs to erase' })
+        if (await options.memberAccounts?.lists(user.tenantId, userId))
+          return reply.code(409).send({ statusCode: 409, code: 'VOICEMAIL_ERASE_LISTED', error: 'Conflict', message: 'This person is still a member of the organisation: their messages are theirs to erase' })
         // Counted once asked only: a refusal above costs no place.
         if (!(await erasures.allow(`admin:${user.tenantId}`))) return erasureRate(reply)
         // Without a bot any more, the notices of their messages in Chat cannot be withdrawn (step 11b): said.
-        const left = await transcripts.noticesLeft(user.tenantId, await holderIdFor(user.tenantId, userId)).catch(() => false)
+        const left = await transcripts.noticesLeft(user.tenantId, userId).catch(() => false)
         await askErasure(user.tenantId, userId)
         req.log.warn({ tenantId: user.tenantId, by: user.id }, 'mailboxes: the messages of someone who left to be erased, as an administrator asked')
         return reply.code(202).send({ erasure: 'asked', applied: 'at the next synchronisation of the mailboxes', ...(left ? { chatNotices: 'not-withdrawn' } : {}) })
@@ -2781,9 +2657,9 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
           for (const d of covering) if (await rings(d)) ringing = true
           if (!ringing) throw Object.assign(new Error(`number: ${site.number} rings nobody: it must be a direct number of the trunk ${site.trunkId} that leads to an extension or a ring group`), { statusCode: 400, code: 'SITE_NUMBER_RINGS_NOBODY' })
           const known = new Set((await store.listMappings(user.tenantId)).map(m => m.userId))
-          // Someone who left the directory and was in this site goes from it with this write; anyone else unknown is refused.
+          // Someone who has no extension any more and was in this site goes from it with this write; anyone else unknown is refused.
           const unknown = site.members.find(m => !known.has(m) && !current?.members.includes(m))
-          if (unknown) throw Object.assign(new Error(`members: ${unknown} is nobody of the directory`), { statusCode: 400, code: 'SITE_MEMBER' })
+          if (unknown) throw Object.assign(new Error(`members: ${unknown} has no extension`), { statusCode: 400, code: 'SITE_MEMBER' })
           site.members = site.members.filter(m => known.has(m))
           const next = [...sites.filter(x => x.id !== site.id).map(x => ({ ...x, members: x.members.filter(m => !site.members.includes(m)) })), site]
           await changeTrunks(user.tenantId, apply, records, dids, () => store.upsertSite({ tenantId: user.tenantId, ...site }), next)
@@ -2867,7 +2743,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         })
       })
       // The people who hold an extension (step 7), by user id: whom a rights profile is given to, where a direct
-      // number or a fallback may ring. What the mappings say (the directory synchronisation writes them), nothing more.
+      // number or a fallback may ring. What the mappings say (the member events write them), nothing more.
       v1.get('/admin/users', async req => {
         const user = await administrator(req)
         const mappings = await store.listMappings(user.tenantId)
@@ -3090,7 +2966,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         if (!(await erasures.allow(`user:${user.tenantId}\u0000${user.id}`))) return reply.send({ deleted, ...recorded, voicemailErasure: 'limited' } satisfies HistoryErasure)
         // Their transcriptions are erased whether the transcription and the bot are on or not (step 11b); without a bot
         // any more, the notices of their messages in Chat cannot be withdrawn: said.
-        const left = await transcripts.noticesLeft(user.tenantId, await holderIdFor(user.tenantId, user.id)).catch(() => false)
+        const left = await transcripts.noticesLeft(user.tenantId, user.id).catch(() => false)
         await askErasure(user.tenantId, user.id)
         return reply.send({ deleted, ...recorded, voicemailErasure: 'asked', ...(left ? { chatNotices: 'not-withdrawn' as const } : {}) } satisfies HistoryErasure)
       })
@@ -3104,7 +2980,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         const { user, provider } = await who(req)
         const vm = voicemailOf(user.tenantId)
         if (!vm || !provider.setVoicemailBoxes) throw Object.assign(new Error('Voicemail is not available on this platform'), { statusCode: 501 })
-        return { vm, tenantId: user.tenantId, owner: user.extension ? { extension: user.extension, userId: await holderIdFor(user.tenantId, user.id) } : undefined }
+        return { vm, tenantId: user.tenantId, owner: user.extension ? { extension: user.extension, userId: user.id } : undefined }
       }
       const unreachable = (err: unknown): never => {
         app.log.warn({ err }, 'voicemail server failed')

@@ -4,7 +4,7 @@ import type { CallParties, CallWithOperator, ProviderFactory, RoomCallGrant, Tel
 import type { Call, TelephonyEvent } from '@twake/telephony-types'
 import { describe, expect, it } from 'vitest'
 import { buildApp } from './app.js'
-import { RateLimiter } from './contacts.js'
+import { RateLimiter } from './rate-limiter.js'
 import { ProviderRegistry } from './registry.js'
 import { MemoryStore } from './store/memory.js'
 

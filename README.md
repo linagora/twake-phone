@@ -31,7 +31,7 @@
 | Domaine | Fonctions |
 |---|---|
 | Appels | Émettre, recevoir, attente, transfert direct et supervisé, DTMF, sonnerie dans tous les onglets, réception sans onglet ouvert (Web Push), click-to-call vers le téléphone de bureau ou Linphone |
-| Annuaire | LDAP avec photos, présence téléphonique en temps réel, « ne pas déranger » planifié |
+| Contacts et présence | Twake Contacts dans l'accueil, présence téléphonique en temps réel (API), « ne pas déranger » planifié |
 | Règles d'appel | Renvois (immédiat, occupé, non-réponse), groupes à sonnerie simultanée, numéro de repli |
 | Opérateur | Trunk OVHcloud ou tout trunk SIP, numéros directs, urgences par site, international bloqué par défaut, plafonds, détection de fraude |
 | Wazo | Messagerie vocale transcrite (LinTO) avec avis dans Twake Chat, SVI, files, groupes séquentiels, enregistrement et supervision |
@@ -56,8 +56,10 @@ flowchart LR
     RTP[rtpengine]
     LK[LiveKit SIP · La Suite Meet]
     WAZO[Wazo Platform<br/>étape 11]
-    IDP[LemonLDAP::NG · LDAP]
+    IDP[LemonLDAP::NG]
+    MQ[RabbitMQ<br/>événements des membres]
   end
+  MQ --> GW
   OVH[Trunk SIP OVHcloud]
   APP -- OIDC --> IDP
   APP -- HTTPS · WebSocket --> GW
@@ -106,7 +108,7 @@ Le développement avance par étapes, chacune fermée par des tests verts et une
 | # | Étape | État |
 |---|---|---|
 | 1 | Monorepo, import du POC | ✅ |
-| 2 | App React autonome : SSO, annuaire LDAP, synchronisation des comptes | ✅ (CardDAV non fait) |
+| 2 | App React autonome : SSO, postes donnés par les événements de la plateforme | ✅ |
 | 3 | OpenSIPS et JsSIP : appels, attente, transferts, trois navigateurs | ✅ |
 | 4 | Événements, présence, historique, renvois, groupes | ✅ |
 | 5 | Réception sans onglet ouvert (Web Push) | ✅ |
@@ -144,14 +146,14 @@ OPENSIPS_WS_URL=wss://127.0.0.1:8089 OPENSIPS_DB_URL=postgres://twake:twake@127.
   DATABASE_URL=postgres://twake:twake@127.0.0.1:54320/twake SECRETS_KEY=$(openssl rand -hex 32) yarn dev:gateway
 ```
 
-Toutes les variables (annuaire, comptes, téléphonie, webhooks, OVHcloud, messagerie, parcours d'appel, transcription, enregistrement) : [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
+Toutes les variables (comptes, téléphonie, webhooks, OVHcloud, messagerie, parcours d'appel, transcription, enregistrement) : [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
 
 ### Tests
 
 | Commande | Vérifie |
 |---|---|
 | `yarn test` | les tests unitaires de tous les paquets et de la passerelle |
-| `yarn e2e:web` | l'app dans Chromium : connexion, annuaire, administration, réglages |
+| `yarn e2e:web` | l'app dans Chromium : connexion, administration, réglages |
 | `yarn e2e:sip` | de vrais appels entre navigateurs à travers OpenSIPS et rtpengine (`BROWSER=chromium`, `firefox` ou `msedge`) ; demande la stack SIP |
 | `node apps/web/test/trunk.sip.mjs` | le trunk, l'anti-fraude et les urgences, sans navigateur, sur la même stack |
 | `yarn e2e:pilot` | un kit pilote déployé, depuis un navigateur |

@@ -9,16 +9,14 @@ export interface Me {
   displayName: string
   extension?: string
   /** What this platform offers; absent on an older Gateway. */
-  features?: { directory?: boolean; admin?: boolean; supervision?: boolean }
+  features?: { admin?: boolean; supervision?: boolean }
 }
 
 interface Gateway {
   client: TelephonyClient
   me: Me | null
   meError: string | null
-  /** Asks the Gateway again who the user is (after a synchronisation gave them an extension, for instance). */
-  refreshMe: () => void
-  /** What the Gateway tells as it happens (the presence of the others, calls); one stream for the whole app. */
+  /** What the Gateway tells as it happens (calls, voicemail); one stream for the whole app. */
   onEvent: (listener: (event: TelephonyEvent) => void) => () => void
   /**
    * Each time that stream is established, and at once when it already is: what was told while it was closed is
@@ -35,8 +33,6 @@ export const GatewayProvider = ({ config, children }: { config: AppConfig; child
   const client = useMemo(() => new TelephonyClient({ baseUrl: config.gatewayUrl, getToken }), [config.gatewayUrl, getToken])
   const [me, setMe] = useState<Me | null>(null)
   const [meError, setMeError] = useState<string | null>(null)
-  const [generation, setGeneration] = useState(0)
-  const refreshMe = useCallback(() => setGeneration(g => g + 1), [])
   const signedIn = state.status === 'signed-in'
 
   useEffect(() => {
@@ -61,7 +57,7 @@ export const GatewayProvider = ({ config, children }: { config: AppConfig; child
     return () => {
       cancelled = true
     }
-  }, [client, signedIn, generation])
+  }, [client, signedIn])
 
   // The event stream stays open while signed in; each part of the app listens to what concerns it.
   const listeners = useRef(new Set<(event: TelephonyEvent) => void>())
@@ -98,7 +94,7 @@ export const GatewayProvider = ({ config, children }: { config: AppConfig; child
     return () => void connectedListeners.current.delete(listener)
   }, [])
 
-  const value = useMemo(() => ({ client, me, meError, refreshMe, onEvent, onConnected }), [client, me, meError, refreshMe, onEvent, onConnected])
+  const value = useMemo(() => ({ client, me, meError, onEvent, onConnected }), [client, me, meError, onEvent, onConnected])
   return <GatewayContext.Provider value={value}>{children}</GatewayContext.Provider>
 }
 

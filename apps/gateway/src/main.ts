@@ -7,10 +7,8 @@ import { createMetrics, metricsPortFromEnv, serveMetrics } from './metrics.js'
 import { authenticatorFromEnv, oidcFromEnv } from './auth.js'
 import { sweepDialIns, webhookKeyFromEnv } from './conference-sweep.js'
 import { parseKey } from './crypto.js'
-import { StoreDirectory, accessNumberInUse, meetAccessMismatch, reservedInUse, seedUserMap } from './directory.js'
-import { DirectorySync, parseInterval } from './directory-sync.js'
+import { StoreDirectory, accessNumberInUse, meetAccessMismatch, reservedInUse } from './directory.js'
 import { PgEventBus } from './events.js'
-import { ldapDirectoryFromEnv } from './ldap-directory.js'
 import { storedOpensipsFactory, type StoredOpensipsConfig } from './providers.js'
 import { WebPush, parsePushServices, parseVapidSubject } from './push.js'
 import { ProviderRegistry } from './registry.js'
@@ -19,7 +17,7 @@ import { PgStore } from './store/pg.js'
 import { checkPublicAddresses, type TrunkAddresses } from './trunk-addresses.js'
 import { trunkFromEnv, trunkRecord } from './trunks.js'
 import { defaultIntegrations, seedIntegrationsFromEnv } from './tenant-integrations.js'
-import { absenceMsOf, holderRecordKeepMsOf, retentionDaysOf, voicemailMismatch } from './voicemail.js'
+import { retentionDaysOf, voicemailMismatch } from './voicemail.js'
 import { matrixFromEnv, transcriptionFromEnv } from './voicemail-transcripts.js'
 import { recordingRetentionDaysOf, supervisionFromEnv } from './supervision.js'
 import { networkInterfaces } from 'node:os'
@@ -81,8 +79,6 @@ if (env.OPENSIPS_WS_URL && !(await store.listProviders()).some(p => p.tenantId =
 const conferenceOn = !!(env.LIVEKIT_API_KEY && env.LIVEKIT_API_SECRET && env.LIVEKIT_URL)
 const accessNumber = conferenceOn ? env.MEET_NUMBER || '8000' : undefined
 if (accessNumber !== undefined && !/^[1-9][0-9]{1,5}$/.test(accessNumber)) throw new Error('MEET_NUMBER must be two to six digits, not starting with 0')
-// DEV_USER_MAP seeds a mapping once; it never overwrites what an administrator or the directory wrote since.
-await seedUserMap(store, tenant, env.DEV_USER_MAP, message => log.warn(`USER_EXTENSIONS (DEV_USER_MAP): ${message}`), accessNumber)
 
 const key = env.SECRETS_KEY ? parseKey(env.SECRETS_KEY) : undefined
 
@@ -166,10 +162,7 @@ const push =
     : undefined
 if (!push) log.warn('no notifications of calls without a window (Web Push): set VAPID_SUBJECT (or an https origin in CORS_ORIGINS), and SECRETS_KEY or the VAPID keys')
 
-const contacts = ldapDirectoryFromEnv(env, message => log.warn(message))
-// The accounts of the directory become user ↔ extension mappings, on a schedule (LDAP_SYNC_INTERVAL, "0" to disable)
-// and on demand from the administration screen. Only when the schema says which attribute holds the extension.
-// A group's number is never given to someone: the synchronisation reads the tenant's groups first (ADR 0014).
+// A group's number is never given to someone: a member event reads the tenant's groups first (ADR 0014).
 const groupNumbers = async (tenantId: string) => {
   if (!registry.serves(tenantId)) return []
   const provider = registry.forTenant(tenantId)
@@ -177,9 +170,9 @@ const groupNumbers = async (tenantId: string) => {
   return [...(provider.listGroups ? (await provider.listGroups()).map(g => g.number) : []), ...(await store.listCallFlows(tenantId)).map(f => f.number)]
 }
 const reserved = async (t: string) => [...(await groupNumbers(t)), ...(conference && accessNumber ? [accessNumber] : [])]
-// The member events of the platform (RABBITMQ_URL) give the extensions instead: one source, never both.
+// The member events of the platform (RABBITMQ_URL) give the extensions.
 const memberAccounts = env.RABBITMQ_URL ? new MemberAccounts({ store, reserved, serves: t => registry.serves(t), log }) : undefined
-const directorySync = !memberAccounts && contacts && env.LDAP_ATTR_EXTENSION ? new DirectorySync({ store, directory: contacts, tenantId: env.LDAP_TENANT ?? tenant, absenceMs: absenceMsOf(env), recordKeepMs: holderRecordKeepMsOf(env), reserved }) : undefined
+if (!memberAccounts) log.warn('no RABBITMQ_URL: nobody is given an extension')
 // Webhooks (step 10a, ADR 0020), with SECRETS_KEY: deliveries in https only, on port 443 (80 in http; WEBHOOK_PORTS:
 // others), never to this host or the private networks, unless the operator opens some to one organisation
 // (WEBHOOK_PRIVATE_NETWORKS, `acme=10.20.0.0/16;beta=192.0.2.10`, a bare list for DEFAULT_TENANT: the CRM of that
@@ -213,12 +206,12 @@ const voicemail = (await store.getTenantIntegration(tenant, 'voicemail')) ? { ..
 if (!voicemail) log.warn('no mailboxes for the default tenant (WAZO_URL, WAZO_USER, WAZO_PASSWORD, or /v1/admin/voicemail/config): a call nobody takes is not taken by a mailbox')
 // The transcription of the messages (step 11b, ADR 0023): LinTO STT at LINTO_URL; the bot's notices in Twake Chat:
 // MATRIX_HOMESERVER_URL and MATRIX_BOT_TOKEN (the bot's access token: the environment only), each person's Matrix id
-// from the directory (LDAP_ATTR_MATRIX) or MATRIX_USER_TEMPLATE (voicemail-transcripts.ts). Only with the mailboxes.
+// from MATRIX_USER_TEMPLATE (voicemail-transcripts.ts). Only with the mailboxes.
 const transcription = transcriptionFromEnv(env, !!key)
 const notices = matrixFromEnv(env, !!key)
 if (transcription) log.info(`voicemail transcription: on, messages of ${transcription.maxSec} s at most, ${transcription.queueMax} waiting at most`)
 if (key && !transcription) log.warn('the messages are not transcribed (LINTO_URL)')
-if (notices && !env.LDAP_ATTR_MATRIX && !notices.userTemplate) log.warn("the bot knows nobody's Matrix account: set LDAP_ATTR_MATRIX or MATRIX_USER_TEMPLATE")
+if (notices && !notices.userTemplate) log.warn("the bot knows nobody's Matrix account: set MATRIX_USER_TEMPLATE")
 if (notices && !notices.appUrl) log.warn("the bot's notices carry no link to TwakePhone: set APP_URL (or an https origin in CORS_ORIGINS)")
 // The recording and the supervision of the calls that have a channel at Wazo (step 11d, ADR 0029): the AMI of its
 // Asterisk (WAZO_AMI, and its two accounts WAZO_GATEWAY_AMI_*, WAZO_GATEWAY_ORIGINATE_*) and its recordings server (WAZO_RECORDINGS_URL,
@@ -237,8 +230,6 @@ const app = await buildApp(registry, {
   ...(metrics ? { metrics } : {}),
   bus,
   directory: new StoreDirectory(store),
-  ...(contacts ? { contacts } : {}),
-  ...(directorySync ? { directorySync } : {}),
   ...(memberAccounts ? { memberAccounts } : {}),
   ...(hstsMaxAge !== undefined ? { security: { hstsMaxAge, hstsIncludeSubDomains: env.HSTS_INCLUDE_SUBDOMAINS === '1' } } : {}),
   auth: authenticatorFromEnv(env, oidc),
@@ -252,14 +243,10 @@ const app = await buildApp(registry, {
   voicemailRetentionDays,
   ...(supervision ? { supervision: (t: string) => (t === tenant ? supervision : undefined), recordingRetentionDays } : {}),
   ...(transcription ? { transcription } : {}),
-  ...(notices ? { notices: { ...notices, ...(contacts && env.LDAP_ATTR_MATRIX ? { matrixIdOf: (t: string, userId: string) => contacts.matrixIdOf(t, userId) } : {}) } } : {})
+  ...(notices ? { notices } : {})
 })
-directorySync?.useLogger(app.log)
 app.addHook('onClose', async () => bus.close())
 app.addHook('onClose', async () => supervision?.close())
-const syncEvery = parseInterval(env.LDAP_SYNC_INTERVAL, 3_600_000)
-if (directorySync && syncEvery > 0) directorySync.start(syncEvery)
-app.addHook('onClose', async () => directorySync?.stop())
 registry.startAll(message => log.warn(message))
 if (memberAccounts) {
   const memberEvents = consumeMemberEvents(new RabbitMQClient({ url: need('RABBITMQ_URL'), logger: log }), memberAccounts, { log })

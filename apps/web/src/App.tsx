@@ -12,7 +12,6 @@ import { CenteredPage } from './components/CenteredPage.js'
 import { Layout } from './components/Layout.js'
 import { Admin } from './pages/admin/Admin.js'
 import { Alerts } from './pages/admin/Alerts.js'
-import { Accounts } from './pages/admin/Directory.js'
 import { Limits } from './pages/admin/Limits.js'
 import { Numbers } from './pages/admin/Numbers.js'
 import { Sites } from './pages/admin/Sites.js'
@@ -21,11 +20,9 @@ import { CallFlows } from './pages/admin/CallFlows.js'
 import { RingGroups } from './pages/admin/RingGroups.js'
 import { Trunks } from './pages/admin/Trunks.js'
 import { Webhooks } from './pages/admin/Webhooks.js'
-import { ContactPage } from './pages/ContactPage.js'
 import { Phone } from './pages/Phone.js'
 import { SupervisionPage } from './pages/Supervision.js'
 import { VoicemailPage } from './pages/Voicemail.js'
-import { PresenceProvider } from './presence.js'
 import { Recents } from './pages/Recents.js'
 import { Settings } from './pages/Settings.js'
 import { SignIn } from './pages/SignIn.js'
@@ -40,7 +37,6 @@ const Gate = ({ config }: { config: AppConfig }) => {
     <GatewayProvider config={config}>
       <SoftphoneProvider>
         <AlertProvider>
-          <PresenceProvider>
           <BrowserRouter>
             <ParentDial />
             <ParentCalls />
@@ -50,11 +46,9 @@ const Gate = ({ config }: { config: AppConfig }) => {
                 <Route path="recents" element={<Recents />} />
                 <Route path="voicemail" element={<VoicemailPage />} />
                 <Route path="supervision" element={<SupervisionPage />} />
-                <Route path="directory" element={<Navigate to="/" replace />} />
-                <Route path="directory/:id" element={<ContactPage />} />
                 <Route path="settings" element={<Settings config={config} />} />
                 <Route path="admin" element={<Admin />}>
-                  <Route index element={<Accounts />} />
+                  <Route index element={<Navigate to="/admin/trunks" replace />} />
                   <Route path="trunks" element={<Trunks />} />
                   <Route path="numbers" element={<Numbers />} />
                   <Route path="sites" element={<Sites />} />
@@ -70,7 +64,6 @@ const Gate = ({ config }: { config: AppConfig }) => {
               </Route>
             </Routes>
           </BrowserRouter>
-          </PresenceProvider>
         </AlertProvider>
       </SoftphoneProvider>
     </GatewayProvider>

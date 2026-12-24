@@ -2,7 +2,6 @@ import type { Key } from '../i18n/index.js'
 
 /** The parts of the administration (step 7), in the order of its navigation: the path under /admin, and its name. */
 export const ADMIN_SECTIONS: readonly (readonly [string, Key])[] = [
-  ['', 'admin.nav.accounts'],
   ['trunks', 'admin.nav.trunks'],
   ['numbers', 'admin.nav.numbers'],
   ['sites', 'admin.nav.sites'],

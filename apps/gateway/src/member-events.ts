@@ -83,7 +83,7 @@ export class MemberAccounts {
     return !!record && !record.deleted
   }
 
-  /** Called with the extensions that passed to someone else or to nobody. */
+  /** Called with the extensions that passed to someone else or to nobody; with none when a holder's name changed. */
   onChange(listener: (tenantId: string, extensions: string[]) => void) {
     this.listeners.push(listener)
   }
@@ -128,7 +128,7 @@ export class MemberAccounts {
         write: [...(extension ? [this.mapping(tenantId, userId, extension, name)] : []), ...(waiting ? [waiting] : [])]
       })
       // Even with a write refused: the removals are done, and the event given again would not see them.
-      if (moved) this.tell(tenantId, [current?.extension, extension].filter((e): e is string => !!e).sort())
+      if (moved || renamed) this.tell(tenantId, moved ? [current?.extension, extension].filter((e): e is string => !!e).sort() : [])
       if (failed[0]) throw failed[0].err
     }
     return refusal ? 'refused' : moved || renamed ? 'applied' : 'unchanged'

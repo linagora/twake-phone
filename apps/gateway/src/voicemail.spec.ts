@@ -8,15 +8,15 @@ import type { CallFlowRoute, ProviderFactory, RoutedEvent, TelephonyProvider, Vo
 import type { RingGroup, TelephonyEvent, Voicemail } from '@twake/telephony-types'
 import { buildApp } from './app.js'
 import { TicketStore } from './auth.js'
-import { RateLimiter, type ContactDirectory } from './contacts.js'
 import { StoreDirectory } from './directory.js'
-import { DirectorySync } from './directory-sync.js'
 import { EventBus } from './events.js'
+import { RateLimiter } from './rate-limiter.js'
 import { ProviderRegistry } from './registry.js'
 import { MemoryStore } from './store/memory.js'
-import { absenceMsOf, holderRecordKeepMsOf, holderSecretOf, retentionDaysOf, voicemailMismatch, wazoFromEnv } from './voicemail.js'
+import { holderSecretOf, retentionDaysOf, voicemailMismatch, wazoFromEnv } from './voicemail.js'
 import { voicemailRole } from './voicemail-lease.js'
 import { fakeWazo, made } from '../../../packages/provider-wazo/test/fake-wazo.js'
+import { Roster, type Person } from '../test/roster.js'
 
 const until = async (what: string, fn: () => boolean | Promise<boolean>, timeout = 3_000) => {
   const start = Date.now()
@@ -353,7 +353,7 @@ const sipServer = (withMailboxes = true, access?: boolean | 'error', db?: Voicem
   return { factory, given, withdrawn, asked, order, hooks, writes, errors, withdraw, lines: () => lines, linesTold, linesHook, flows: () => flowRoutes, flowsTold, flowsHook, groups }
 }
 
-const setup = async (opts: { withMailboxes?: boolean; access?: boolean | 'error'; voicemail?: boolean | 'other-tenant'; directorySync?: DirectorySync; store?: MemoryStore; slow?: boolean; retentionDays?: number; purgeMs?: number; syncMs?: number; hub?: boolean; accessCacheMs?: number; changeMs?: number; alertMs?: number; mapped?: boolean; db?: VoicemailBoxes; erasureLimiter?: RateLimiter; voicemailProvider?: VoicemailProvider; retryMs?: number[] } = {}) => {
+const setup = async (opts: { withMailboxes?: boolean; access?: boolean | 'error'; voicemail?: boolean | 'other-tenant'; roster?: Roster; store?: MemoryStore; slow?: boolean; retentionDays?: number; purgeMs?: number; syncMs?: number; hub?: boolean; accessCacheMs?: number; changeMs?: number; alertMs?: number; mapped?: boolean; db?: VoicemailBoxes; erasureLimiter?: RateLimiter; voicemailProvider?: VoicemailProvider; retryMs?: number[] } = {}) => {
   process.env.AUTH_MODE = 'dev'
   const store = opts.store ?? new MemoryStore()
   if (opts.mapped !== false) {
@@ -372,7 +372,7 @@ const setup = async (opts: { withMailboxes?: boolean; access?: boolean | 'error'
     tickets: new TicketStore(),
     // 'other-tenant': a voicemail server for another tenant only, none for A.
     ...(opts.voicemail === false ? {} : { voicemail: (t: string) => (t === (opts.voicemail === 'other-tenant' ? 'B' : 'A') ? (opts.voicemailProvider ?? wazo.vm) : undefined) }),
-    ...(opts.directorySync ? { directorySync: opts.directorySync } : {}),
+    ...(opts.roster ? { memberAccounts: opts.roster.accounts } : {}),
     admin: { adminRole: 'twakephone-admin', adminUsers: new Set(['A:root']) },
     ...(opts.retentionDays !== undefined ? { voicemailRetentionDays: opts.retentionDays } : {}),
     ...(opts.purgeMs !== undefined ? { voicemailPurgeMs: opts.purgeMs } : {}),
@@ -404,18 +404,16 @@ const steal = (store: MemoryStore) => store.takeWebhookLease(voicemailRole('A'),
 /** A change of holder marked by another Gateway (VOICEMAIL_CHANGED): the one that writes the mailboxes synchronises. */
 const changed = (store: MemoryStore) => store.putOperatorState('A', 'voicemail:changed', { at: `${Date.now()}-${Math.random()}` })
 
-type Person = { id: string; displayName: string; numbers: { type: 'extension'; number: string }[] }
 const person = (id: string, extension: string): Person => ({ id, displayName: `Person ${id}`, numbers: [{ type: 'extension', number: extension }] })
 
 /**
- * The Gateway's own path against provider-wazo and a Wazo in memory: the directory lists `people` (`list` changes it,
- * then synchronises it), each of them given a mailbox. `db`: `voicemail_boxes` on PostgreSQL.
+ * The Gateway's own path against provider-wazo and a Wazo in memory: the platform has `people` as members (`list` says
+ * who they are from now on, by member events), each of them given a mailbox. `db`: `voicemail_boxes` on PostgreSQL.
  */
-const throughTheGateway = async (people: Person[], db?: VoicemailBoxes, absenceMs?: number, lineKey?: string, alertMs?: number) => {
+const throughTheGateway = async (people: Person[], db?: VoicemailBoxes, lineKey?: string, alertMs?: number) => {
   const secret = Buffer.alloc(32, 9)
   const wazo = fakeWazo(userId => mailboxNumber(holderKey(secret, userId)))
-  // wazo-websocketd as it spoke on the Docker stack: init, then start; `created` sends the news of a message.
-  const sockets: WebSocketLike[] = []
+  // wazo-websocketd as it spoke on the Docker stack: init, then start.
   const socket = (): WebSocketLike => {
     const ws: WebSocketLike = {
       onopen: null,
@@ -427,53 +425,49 @@ const throughTheGateway = async (people: Person[], db?: VoicemailBoxes, absenceM
       },
       close() {}
     }
-    sockets.push(ws)
     queueMicrotask(() => ws.onmessage?.({ data: JSON.stringify({ op: 'init', code: 0, data: { version: 2 } }) }))
     return ws
   }
   const vm = new WazoVoicemail({ authUrl: 'http://wazo.test:9497/0.1', confdUrl: 'http://wazo.test:9486/1.1', calldUrl: 'http://wazo.test:9500/1.0', websocketdUrl: 'ws://wazo.test:9502/', username: 'twakephone', password: 'not-a-real-password', holderSecret: secret, ...(lineKey ? { lineKey } : {}), fetch: wazo.fetch, webSocket: socket, logger: { info() {}, warn() {}, error() {} } })
   const store = new MemoryStore()
   let listed = people
-  const directory = { listAll: async () => listed } as unknown as ContactDirectory
-  const directorySync = new DirectorySync({ store, directory, tenantId: 'A', ...(absenceMs !== undefined ? { absenceMs } : {}) })
-  await directorySync.run()
-  const { app, sip, as, heard } = await setup({ store, directorySync, mapped: false, voicemailProvider: vm, changeMs: 30, ...(alertMs !== undefined ? { alertMs } : {}), ...(db ? { db } : {}) })
-  /** A message left in the mailbox at the number of `userId`, as wazo-websocketd tells it. */
-  const created = (userId: string, id: string) => {
-    const message = { caller_id_name: 'Alice Martin', caller_id_num: '101', timestamp: 1792289524, folder: { type: 'new', name: 'inbox', id: 1 }, duration: 7, id }
-    const data = { name: 'user_voicemail_message_created', tenant_uuid: 'ignored', required_acl: 'events.users.x.voicemails', data: { voicemail_id: wazo.boxOf(userId)!.id, message_id: id, message } }
-    for (const ws of sockets) ws.onmessage?.({ data: JSON.stringify({ op: 'event', code: 0, data }) })
-  }
+  const roster = new Roster(store, () => listed)
+  await roster.run()
+  const { app, sip, as } = await setup({ store, roster, mapped: false, voicemailProvider: vm, changeMs: 30, ...(alertMs !== undefined ? { alertMs } : {}), ...(db ? { db } : {}) })
   const reached = () => (sip.given.at(-1) ?? []).map(b => b.extension).sort()
   await until('the mailboxes reached', () => reached().length === people.length && wazo.state.voicemails.length === people.length, 5_000)
   const list = async (now: Person[]) => {
     listed = now
-    await directorySync.run()
+    await roster.run()
   }
-  /** The messages in the mailbox at the number of `userId` (a holder id: `p2\u00001` the second holder of p2). */
+  /** The same with Wazo down meanwhile: its next round finds all of it at once, not one member at a time. */
+  const listWhileDown = async (now: Person[]) => {
+    wazo.state.down = true
+    await list(now)
+    await sleep(50)
+    wazo.state.down = false
+  }
   const messagesOf = (userId: string) => wazo.state.messages.get(wazo.boxOf(userId)!.id) ?? []
   /** Every message of every mailbox, by id: none ever erased unless said. */
   const allMessages = () => [...wazo.state.messages.values()].flat().map(m => m.id).sort()
-  /** Each mailbox's name (TwakePhone, or aside since when), by the holder id at its number. */
+  /** Each mailbox's name (TwakePhone, or aside since when), by the holder at its number. */
   const nameOf = (userId: string) => wazo.nameOf(userId)
-  return { wazo, store, app, sip, as, heard, created, reached, list, messagesOf, allMessages, nameOf }
+  return { wazo, store, app, sip, as, reached, list, listWhileDown, messagesOf, allMessages, nameOf }
 }
 
-
 /**
- * The guard of a mass set aside, through the Gateway's own path: six people of the directory have their mailbox; the
- * directory comes back with two of them (a filter changed, an OU moved). The synchronisation of the directory removes
- * the four mappings; their extensions, left to nobody, keep their row (no withdrawal); the round finds four of six
- * gone: held back, the administrators told, nothing set aside, each still reached, no message erased.
+ * The guard of a mass set aside, through the Gateway's own path: six members have their mailbox; the platform deletes
+ * four of them (an import gone wrong) before a round could run. Their events remove the four mappings; their extensions, left to nobody,
+ * keep their row (no withdrawal); the round finds four of six gone: held back, the administrators told, nothing set
+ * aside, each still reached, no message erased.
  * Then `release`: let go once an administrator says that very mass is meant (set aside, their messages kept: one of
- * them listed again has theirs back); or `return`: the directory comes back whole, nothing withdrawn on the way (each
- * row already at its holder's own mailbox), nothing erased. `db`: `voicemail_boxes` on PostgreSQL.
+ * them created again has theirs back); or `return`: the four are created again, each reached again, nothing erased. `db`: `voicemail_boxes` on PostgreSQL.
  */
 const massGoneThroughTheGateway = async (db?: VoicemailBoxes, then: 'release' | 'return' = 'release') => {
   const six = Array.from({ length: 6 }, (_, i) => person(`p${i}`, String(201 + i)))
-  const { wazo, store, app, sip, as, reached, list, messagesOf } = await throughTheGateway(six, db)
+  const { wazo, store, app, sip, as, reached, list, listWhileDown, messagesOf } = await throughTheGateway(six, db)
   messagesOf('p3').push(wazo.msg('m-p3'))
-  await list(six.slice(0, 2))
+  await listWhileDown(six.slice(0, 2))
   expect((await store.listMappings('A')).map(m => m.extension)).toEqual(['201', '202'])
   await until('held back', async () => !!(await store.getOperatorState('A', 'voicemail:held')), 5_000)
   expect(await store.getOperatorState('A', 'voicemail:held')).toMatchObject({ park: 4, of: 6 })
@@ -485,11 +479,10 @@ const massGoneThroughTheGateway = async (db?: VoicemailBoxes, then: 'release' | 
   expect(reached()).toEqual(six.map(p => p.numbers[0]!.number))
   expect(messagesOf('p3')).toHaveLength(1)
   if (then === 'return') {
-    // The directory whole again: each of the four back at the extension whose row is already at their mailbox.
+    // All six again, one event at a time: each of the four back at their own mailbox.
     await list(six)
     await until('no longer held back', async () => !(await store.getOperatorState('A', 'voicemail:held')), 5_000)
-    expect(sip.withdrawn.flat()).toEqual([])
-    expect(reached()).toEqual(six.map(p => p.numbers[0]!.number))
+    await until('all reached', () => reached().length === 6 && wazo.state.voicemails.every(v => v.name === 'TwakePhone'), 5_000)
     expect(messagesOf('p3')).toHaveLength(1)
   } else {
     // An administrator says those four left: set aside, no longer reached, their messages kept (eighth review 11a: a
@@ -502,7 +495,7 @@ const massGoneThroughTheGateway = async (db?: VoicemailBoxes, then: 'release' | 
     // It was wrong for one of them: listed again, theirs again, messages and all.
     await list([...six.slice(0, 2), six[3]!])
     await until('theirs again', () => wazo.boxOf('p3')?.name === 'TwakePhone' && reached().join() === '201,202,204', 5_000)
-    // Settled: a withdrawal the directory's change asked, done once the round wrote, is undone by the round after it.
+    // Settled: a withdrawal the event asked, done once the round wrote, is undone by the round after it.
     await sleep(300)
     await until('still theirs', () => reached().join() === '201,202,204' && !!sip.given.length, 5_000)
     expect(messagesOf('p3')).toHaveLength(1)
@@ -548,25 +541,20 @@ describe('the mailboxes (step 11a)', () => {
 
   it('hands the SIP server the mailboxes at their holder only before the voicemail server changes anything, and withdraws an extension given to someone else at once', async () => {
     const store = new MemoryStore()
-    const people = [
-      { id: 'jean', displayName: 'Jean', numbers: [{ type: 'extension' as const, number: '102' }] },
-      { id: 'alice', displayName: 'Alice', numbers: [{ type: 'extension' as const, number: '101' }] }
-    ]
-    const directory = { listAll: async () => people } as unknown as ContactDirectory
-    const directorySync = new DirectorySync({ store, directory, tenantId: 'A' })
-    const { app, wazo, sip } = await setup({ store, directorySync })
+    const people = [person('jean', '102'), person('alice', '101')]
+    const roster = new Roster(store, () => people)
+    await roster.run()
+    const { app, sip } = await setup({ store, roster, mapped: false })
     await until('the mailboxes', () => sip.given.length >= 2)
-    await directorySync.run()
-    await until('a sync of the directory', () => wazo.syncs.length >= 2)
-    await until('idle', () => sip.given.length >= 4)
+    const jeans = sip.given.at(-1)!.find(b => b.extension === '102')!.mailbox
     sip.order.length = 0
-    // Jean leaves 102 for 105, Marie takes 102: 102 and 105 lose any mailbox at once, before the voicemail server is
-    // asked anything; its synchronisation hands first only Alice's (still at 101), then all three.
-    people[0] = { id: 'jean', displayName: 'Jean', numbers: [{ type: 'extension' as const, number: '105' }] }
-    people.push({ id: 'marie', displayName: 'Marie', numbers: [{ type: 'extension' as const, number: '102' }] })
-    await directorySync.run()
-    await until('the sync', () => sip.order.length === 3)
-    expect(sip.order).toEqual(['withdraw 102,105', 'set 101', 'set 101,105,102'])
+    // 102 passes from Jean to Marie: withdrawn, and handed again only once it is at her own mailbox.
+    people[0] = person('marie', '102')
+    await roster.run()
+    await until('the sync', () => sip.order.at(-1) === 'set 101,102')
+    expect(sip.order).toContain('withdraw 102')
+    expect(sip.order.slice(0, -1).filter(o => o.startsWith('set') && o.includes('102'))).toEqual([])
+    expect(sip.given.at(-1)!.find(b => b.extension === '102')!.mailbox).not.toBe(jeans)
     await app.close()
   })
 
@@ -728,19 +716,19 @@ describe('the mailboxes (step 11a)', () => {
     await app.close()
   }, 20_000)
 
-  it('keeps an erasure a person asked before they left the directory as it was: done even while a mass is held back', async () => {
+  it('keeps an erasure a person asked before they left as it was: done even while a mass is held back', async () => {
     const store = new MemoryStore()
     let people: Person[] = [person('alice', '101'), person('jean', '102')]
-    const directorySync = new DirectorySync({ store, directory: { listAll: async () => people } as unknown as ContactDirectory, tenantId: 'A' })
-    await directorySync.run()
-    const { app, as, wazo, sip } = await setup({ store, directorySync, mapped: false, changeMs: 30 })
+    const roster = new Roster(store, () => people)
+    await roster.run()
+    const { app, as, wazo, sip } = await setup({ store, roster, mapped: false, changeMs: 30 })
     await until('the mailboxes', () => sip.given.length >= 2)
     // Asked while another Gateway writes the mailboxes, then Jean leaves; a mass held back when this one writes again.
     await steal(store)
     await sleep(150)
     expect((await app.inject({ method: 'DELETE', url: '/api/v1/me/history', headers: as('jean') })).json().voicemailErasure).toBe('asked')
     people = [person('alice', '101')]
-    await directorySync.run()
+    await roster.run()
     await sleep(50)
     wazo.holdBack({ park: 3, of: 4 })
     await store.takeWebhookLease(voicemailRole('A'), 'gw_other', 0)
@@ -751,16 +739,16 @@ describe('the mailboxes (step 11a)', () => {
   it('withdraws every extension changed when the store does not say who holds them', async () => {
     const store = new MemoryStore()
     let people: Person[] = [person('alice', '101'), person('jean', '102')]
-    const directorySync = new DirectorySync({ store, directory: { listAll: async () => people } as unknown as ContactDirectory, tenantId: 'A' })
-    await directorySync.run()
-    const { app, sip } = await setup({ store, directorySync, mapped: false, changeMs: 30 })
+    const roster = new Roster(store, () => people)
+    await roster.run()
+    const { app, sip } = await setup({ store, roster, mapped: false, changeMs: 30 })
     await until('the mailboxes', () => sip.given.length >= 2)
     store.getMappingByExtension = async () => {
       throw new Error('store out of reach')
     }
     // Jean leaves: his extension, left to nobody, keeps its row unless the holders cannot be read.
     people = [person('alice', '101')]
-    await directorySync.run()
+    await roster.run()
     await until('withdrawn', () => sip.withdrawn.flat().includes('102'))
     await app.close()
   })
@@ -808,17 +796,12 @@ describe('the mailboxes (step 11a)', () => {
     await app.close()
   })
 
-  it('erases the messages of someone who left, as an administrator asks, never those of someone who holds an extension or the directory still lists, a few an hour', async () => {
+  it('erases the messages of someone who left, as an administrator asks, never those of someone who holds an extension or is still a member, a few an hour', async () => {
     const store = new MemoryStore()
-    const people = [
-      { id: 'alice', displayName: 'Alice Martin', numbers: [{ type: 'extension' as const, number: '101' }] },
-      { id: 'jean', displayName: 'Jean', numbers: [{ type: 'extension' as const, number: '102' }] },
-      // Between two extensions: no mapping, an account all the same.
-      { id: 'marie', displayName: 'Marie', numbers: [] }
-    ]
-    const directory = { listAll: async () => people } as unknown as ContactDirectory
-    const directorySync = new DirectorySync({ store, directory, tenantId: 'A' })
-    const { app, as, wazo, sip } = await setup({ store, directorySync, changeMs: 30, erasureLimiter: new RateLimiter(3, 60_000) })
+    // Marie is between two extensions: no mapping, an account all the same.
+    const roster = new Roster(store, () => [person('alice', '101'), person('jean', '102'), { ...person('marie', ''), numbers: [] }])
+    await roster.run()
+    const { app, as, wazo, sip } = await setup({ store, roster, mapped: false, changeMs: 30, erasureLimiter: new RateLimiter(3, 60_000) })
     await until('the mailboxes', () => sip.given.length === 2)
     const erase = (userId: unknown, user = 'root') => app.inject({ method: 'POST', url: '/api/v1/admin/voicemail/erase', headers: as(user), payload: { userId } })
     expect((await erase('paul', 'jean')).statusCode).toBe(403)
@@ -912,11 +895,11 @@ describe('the mailboxes (step 11a)', () => {
     await app.close()
   })
 
-  it('holds back the mailboxes of a directory come back with two of six people, through the synchronisation of the directory and the round, tells the administrators, and lets them go once one says it is meant', async () => {
+  it('holds back the mailboxes of four of six people deleted while the voicemail server is down, tells the administrators, and lets them go once one says it is meant', async () => {
     await massGoneThroughTheGateway()
   }, 15_000)
 
-  it('withdraws nothing when a directory come back half empty is whole again, its rows already at their holders', async () => {
+  it('gives people deleted by mistake and held back their own mailboxes when they are created again', async () => {
     await massGoneThroughTheGateway(undefined, 'return')
   }, 15_000)
 
@@ -925,7 +908,7 @@ describe('the mailboxes (step 11a)', () => {
     const { wazo, store, app, reached, list, messagesOf, allMessages, nameOf } = await throughTheGateway(six)
     messagesOf('p4').push(wazo.msg('m-p4'))
     messagesOf('p5').push(wazo.msg('m-p5'))
-    // A group emptied by mistake, a replica late: p4 and p5 not listed once. Not a mass: set aside, nothing erased.
+    // p4 and p5 deleted by mistake. Not a mass: set aside, nothing erased.
     await list(six.slice(0, 4))
     await until('set aside', () => !!nameOf('p4')?.startsWith('TwakePhone aside ') && !!nameOf('p5')?.startsWith('TwakePhone aside '), 5_000)
     await until('no longer reached', () => reached().join() === '201,202,203,204', 5_000)
@@ -955,13 +938,13 @@ describe('the mailboxes (step 11a)', () => {
     for (const state of made.splice(0)) expect(state.denied).toEqual([])
   }, 15_000)
 
-  it('holds back an id attribute switched (the same six people under new ids), erases nothing, and gives each their own back when switched back (eighth review 11a, n°2)', async () => {
+  it('holds back the same six people come back under new ids, erases nothing, and gives each their own back when switched back (eighth review 11a, n°2)', async () => {
     const six = Array.from({ length: 6 }, (_, i) => person(`p${i}`, String(201 + i)))
-    const { wazo, store, app, reached, list, messagesOf, allMessages, nameOf } = await throughTheGateway(six)
+    const { wazo, store, app, reached, list, listWhileDown, messagesOf, allMessages, nameOf } = await throughTheGateway(six)
     messagesOf('p3').push(wazo.msg('m-p3'))
-    // uid to entryUUID: each extension given to a new id, the rows of the old mailboxes withdrawn at once.
+    // Each extension given to a new id, the rows of the old mailboxes withdrawn at once.
     const renamed = six.map(p => ({ ...p, id: `uuid-${p.id}` }))
-    await list(renamed)
+    await listWhileDown(renamed)
     await until('held back', async () => !!(await store.getOperatorState('A', 'voicemail:held')), 5_000)
     expect(await store.getOperatorState('A', 'voicemail:held')).toMatchObject({ park: 6, of: 6 })
     const alerts = (await store.listAlerts('A', {})).filter(a => a.alert.param === 'held-back')
@@ -983,7 +966,7 @@ describe('the mailboxes (step 11a)', () => {
   }, 15_000)
 
   it('keeps the messages of someone missed once and then listed without an extension, theirs again with one (eighth review 11a, n°3)', async () => {
-    const { wazo, app, reached, list, messagesOf, nameOf } = await throughTheGateway([person('p0', '201'), person('p1', '202'), person('p2', '203')], undefined, 60_000)
+    const { wazo, app, reached, list, messagesOf, nameOf } = await throughTheGateway([person('p0', '201'), person('p1', '202'), person('p2', '203')])
     messagesOf('p2').push(wazo.msg('m-p2'))
     await list([person('p0', '201'), person('p1', '202')])
     await until('set aside', () => !!nameOf('p2')?.startsWith('TwakePhone aside '), 5_000)
@@ -997,96 +980,31 @@ describe('the mailboxes (step 11a)', () => {
     for (const state of made.splice(0)) expect(state.denied).toEqual([])
   }, 15_000)
 
-  it('gives someone new under the id of a person gone for good a mailbox of their own, empty, never the other\'s messages; a single listing missed is no absence (eighth review 11a)', async () => {
-    const { wazo, app, as, heard, created, reached, list, messagesOf, allMessages, nameOf } = await throughTheGateway([person('p0', '201'), person('p1', '202'), person('p2', '203')], undefined, 150)
-    messagesOf('p2').push(wazo.msg('m-p2'))
-    // Missed once, listed again long after without a run between: the same p2, theirs again.
-    await list([person('p0', '201'), person('p1', '202')])
-    await until('set aside', () => !!nameOf('p2')?.startsWith('TwakePhone aside '), 5_000)
-    await sleep(200)
-    await list([person('p0', '201'), person('p1', '202'), person('p2', '203')])
-    await until('theirs again', () => nameOf('p2') === 'TwakePhone' && reached().includes('203'), 5_000)
-    expect(messagesOf('p2').map(m => m.id)).toEqual(['m-p2'])
-    // Gone, confirmed at each run past the absence: someone new given that id later has a mailbox of their own.
-    await list([person('p0', '201'), person('p1', '202')])
-    await until('set aside again', () => !!nameOf('p2')?.startsWith('TwakePhone aside '), 5_000)
-    await sleep(200)
-    await list([person('p0', '201'), person('p1', '202')])
-    await list([person('p0', '201'), person('p1', '202'), person('p2', '204')])
-    await until('a mailbox of their own', () => nameOf('p2\u00001') === 'TwakePhone' && reached().includes('204'), 5_000)
-    expect(messagesOf('p2\u00001')).toEqual([])
-    expect(nameOf('p2')).toMatch(/^TwakePhone aside /)
-    // The other's messages kept aside, for the retention period, and never shown to the newcomer.
-    expect(allMessages()).toEqual(['m-p2'])
-    const theirs = await app.inject({ method: 'GET', url: '/api/v1/voicemails', headers: as('p2') })
-    expect([theirs.statusCode, theirs.json().items]).toEqual([200, []])
-    // The news of their own mailbox theirs; none of the other's.
-    const news = heard('p2')
-    created('p2', '1792289524-00000009')
-    created('p2\u00001', '1792289524-00000010')
-    await until('their news', () => news.length >= 1, 3_000)
-    await sleep(100)
-    expect(news.map(e => (e.payload as { voicemail?: { id?: string } }).voicemail?.id)).toEqual(['1792289524-00000010'])
-    // Their erasure erases their messages, never the other's.
-    messagesOf('p2\u00001').push(wazo.msg('m-new'))
-    expect((await app.inject({ method: 'DELETE', url: '/api/v1/me/history', headers: as('p2') })).json().voicemailErasure).toBe('asked')
-    await until('their messages erased', () => messagesOf('p2\u00001').length === 0, 5_000)
-    expect(allMessages()).toEqual(['m-p2'])
-    await app.close()
-    for (const state of made.splice(0)) expect(state.denied).toEqual([])
-  }, 15_000)
-
-  it('records an absence and gives someone new under that id no call to the other\'s mailbox while Wazo is down: its row withdrawn at once, a mailbox of their own once Wazo answers (eighth review 11a, n°5)', async () => {
-    const { wazo, sip, app, reached, list, messagesOf, allMessages, nameOf } = await throughTheGateway([person('p0', '201'), person('p1', '202'), person('p2', '203')], undefined, 150)
-    messagesOf('p2').push(wazo.msg('m-p2'))
-    // Wazo down: no round sets anything aside; the directory's synchronisation records the absence all the same.
-    wazo.state.down = true
-    await list([person('p0', '201'), person('p1', '202')])
-    await sleep(200)
-    await list([person('p0', '201'), person('p1', '202')])
-    expect(reached()).toContain('203')
-    // Someone new given p2 and 203: the row at the other's mailbox withdrawn at once, Wazo down or not.
-    await list([person('p0', '201'), person('p1', '202'), person('p2', '203')])
-    await until('withdrawn', () => sip.withdrawn.flat().includes('203'), 3_000)
-    wazo.state.down = false
-    await until('a mailbox of their own', () => nameOf('p2\u00001') === 'TwakePhone' && reached().includes('203'), 5_000)
-    expect(sip.given.at(-1)!.find(b => b.extension === '203')!.mailbox.split('@')[0]).toBe(wazo.boxOf('p2\u00001')!.number)
-    expect(nameOf('p2')).toMatch(/^TwakePhone aside /)
-    expect([messagesOf('p2\u00001'), allMessages()]).toEqual([[], ['m-p2']])
-    await app.close()
-    for (const state of made.splice(0)) expect(state.denied).toEqual([])
-  }, 15_000)
-
-  it('gives four of six people a group emptied by mistake held back their own again, messages and all, however long the hold lasted past the absence (ninth review 11a, n°1)', async () => {
+  it('gives four of six people deleted by mistake and held back their own again, messages and all, once created again (ninth review 11a, n°1)', async () => {
     const six = Array.from({ length: 6 }, (_, i) => person(`p${i}`, String(201 + i)))
-    const { wazo, store, app, as, reached, list, messagesOf, nameOf } = await throughTheGateway(six, undefined, 150)
+    const { wazo, store, app, as, reached, list, listWhileDown, messagesOf, nameOf } = await throughTheGateway(six)
     messagesOf('p3').push(wazo.msg('m-p3'))
-    await list(six.slice(0, 2))
+    await listWhileDown(six.slice(0, 2))
     await until('held back', async () => !!(await store.getOperatorState('A', 'voicemail:held')), 5_000)
     const seen = (await app.inject({ url: '/api/v1/admin/voicemail', headers: as('root') })).json()
     expect(seen.effect.park).toMatch(/within VOICEMAIL_GRACE_DAYS of their absence \(the time held back does not count/)
-    // The directory's synchronisation confirms the absence, well past it, while the mass is held back: it stands still.
-    for (let i = 0; i < 3; i++) {
-      await sleep(200)
-      await list(six.slice(0, 2))
-    }
-    // The group mended: the same four, their own mailboxes, the hold gone by itself.
+    await sleep(300)
+    // The mistake mended: the same four, their own mailboxes, the hold gone by itself.
     await list(six)
     await until('no longer held back', async () => !(await store.getOperatorState('A', 'voicemail:held')), 5_000)
     await until('reached again', () => reached().length === 6, 5_000)
     expect([nameOf('p3'), messagesOf('p3').map(m => m.id)]).toEqual(['TwakePhone', ['m-p3']])
     expect(wazo.state.voicemails).toHaveLength(6)
-    expect((await store.listOperatorState('A', 'voicemail:holder:')).map(r => r.value)).toEqual([{}, {}, {}, {}])
     await app.close()
     for (const state of made.splice(0)) expect(state.denied).toEqual([])
   }, 15_000)
 
-  it('gives the same people their own mailboxes back once an id attribute switched is switched back, however long the hold lasted; meanwhile says who waits and that the voicemail is off (ninth review 11a, n°1 and n°2)', async () => {
+  it('says who waits and that the voicemail is off while people under new ids are held back, and gives them their own mailboxes back once switched back (ninth review 11a, n°1 and n°2)', async () => {
     const six = Array.from({ length: 6 }, (_, i) => person(`p${i}`, String(201 + i)))
-    const { wazo, store, app, as, reached, list, messagesOf } = await throughTheGateway(six, undefined, 150)
+    const { wazo, store, app, as, reached, list, listWhileDown, messagesOf } = await throughTheGateway(six)
     messagesOf('p3').push(wazo.msg('m-p3'))
     const renamed = six.map(p => ({ ...p, id: `uuid-${p.id}` }))
-    await list(renamed)
+    await listWhileDown(renamed)
     await until('held back', async () => !!(await store.getOperatorState('A', 'voicemail:held')), 5_000)
     const seen = (await app.inject({ url: '/api/v1/admin/voicemail', headers: as('root') })).json()
     expect(seen.heldBack).toMatchObject({ park: 6, of: 6, waiting: 6, noneReached: true })
@@ -1094,10 +1012,7 @@ describe('the mailboxes (step 11a)', () => {
     const alert = (await store.listAlerts('A', {})).find(a => a.alert.param === 'held-back')!.alert
     expect([alert.value, alert.threshold, alert.waiting, alert.noneReached]).toEqual([6, 6, 6, true])
     expect(reached()).toEqual([])
-    for (let i = 0; i < 3; i++) {
-      await sleep(200)
-      await list(renamed)
-    }
+    await sleep(300)
     await list(six)
     await until('no longer held back', async () => !(await store.getOperatorState('A', 'voicemail:held')), 5_000)
     await until('reached again', () => reached().length === 6, 5_000)
@@ -1107,71 +1022,15 @@ describe('the mailboxes (step 11a)', () => {
     for (const state of made.splice(0)) expect(state.denied).toEqual([])
   }, 15_000)
 
-  it('reads the holders before their ranks in a round: a synchronisation of the directory between the two never gives someone new the previous holder\'s mailbox (ninth review 11a, n°9)', async () => {
-    const { wazo, store, sip, app, reached, list, messagesOf, nameOf } = await throughTheGateway([person('p0', '201'), person('p1', '202'), person('p2', '203')], undefined, 150)
-    messagesOf('p2').push(wazo.msg('m-p2'))
-    await list([person('p0', '201'), person('p1', '202')])
-    await until('set aside', () => !!nameOf('p2')?.startsWith('TwakePhone aside '), 5_000)
-    await sleep(200)
-    await list([person('p0', '201'), person('p1', '202')])
-    await sleep(100)
-    // Someone new given p2 and 204 by a synchronisation of the directory that ends while the next round reads the holders.
-    const listMappings = store.listMappings.bind(store)
-    let armed = true
-    store.listMappings = async (tenantId: string) => {
-      if (armed) {
-        armed = false
-        await list([person('p0', '201'), person('p1', '202'), person('p2', '204')])
-      }
-      return listMappings(tenantId)
-    }
-    // The previous holder's mailbox watched all along: never given back (out of aside) to anyone.
-    const names = new Set<string | undefined>()
-    const watch = setInterval(() => names.add(nameOf('p2')), 1)
-    await changed(store)
-    await until('a mailbox of their own', () => nameOf('p2\u00001') === 'TwakePhone' && reached().includes('204'), 5_000)
-    await sleep(100)
-    clearInterval(watch)
-    expect([...names].every(n => n?.startsWith('TwakePhone aside '))).toBe(true)
-    const old = `${wazo.boxOf('p2')!.number}@`
-    expect(sip.given.flat().filter(b => b.extension === '204' && b.mailbox.startsWith(old))).toEqual([])
-    expect(messagesOf('p2\u00001')).toEqual([])
-    await app.close()
-    for (const state of made.splice(0)) expect(state.denied).toEqual([])
-  }, 15_000)
-
-  it("erases the messages of the holder an erasure was asked for, never those of someone given the id since (ninth review 11a, n°5)", async () => {
-    const { wazo, app, as, reached, list, messagesOf, allMessages, nameOf } = await throughTheGateway([person('p0', '201'), person('p1', '202'), person('p2', '203')], undefined, 150)
-    messagesOf('p2').push(wazo.msg('m-p2'))
-    await list([person('p0', '201'), person('p1', '202')])
-    await until('set aside', () => !!nameOf('p2')?.startsWith('TwakePhone aside '), 5_000)
-    // Asked while Wazo is down; p2's id given to someone new before the round that applies it.
-    wazo.state.down = true
-    const asked = await app.inject({ method: 'POST', url: '/api/v1/admin/voicemail/erase', headers: as('root'), payload: { userId: 'p2' } })
-    expect(asked.statusCode).toBe(202)
-    await sleep(200)
-    await list([person('p0', '201'), person('p1', '202')])
-    await list([person('p0', '201'), person('p1', '202'), person('p2', '204')])
-    wazo.state.down = false
-    await until('a mailbox of their own', () => nameOf('p2\u00001') === 'TwakePhone' && reached().includes('204'), 5_000)
-    messagesOf('p2\u00001').push(wazo.msg('m-new'))
-    await until('the departed holder\'s messages erased', () => messagesOf('p2').length === 0, 5_000)
-    expect(allMessages()).toEqual(['m-new'])
-    await app.close()
-    for (const state of made.splice(0)) expect(state.denied).toEqual([])
-  }, 15_000)
-
-  it('synchronises the mailboxes again once the directory changed who holds which extension', async () => {
+  it('synchronises the mailboxes again once a member event changed who holds which extension', async () => {
     const store = new MemoryStore()
-    const people = [{ id: 'jean', displayName: 'Jean', numbers: [{ type: 'extension' as const, number: '102' }] }]
-    const directory = { listAll: async () => people } as unknown as ContactDirectory
-    const directorySync = new DirectorySync({ store, directory, tenantId: 'A' })
-    const { app, wazo, sip } = await setup({ store, directorySync })
+    const people = [person('jean', '102')]
+    const roster = new Roster(store, () => people)
+    await roster.run()
+    const { app, wazo, sip } = await setup({ store, roster, mapped: false })
     await until('the mailboxes', () => sip.given.length >= 1)
-    // The directory's own mapping of Jean first, then 102 passes to Marie.
-    await directorySync.run()
-    people[0] = { id: 'marie', displayName: 'Marie', numbers: [{ type: 'extension' as const, number: '102' }] }
-    await directorySync.run()
+    people[0] = person('marie', '102')
+    await roster.run()
     await until('the second sync', () => wazo.syncs.some(s => s.includes('102=marie')))
     expect(wazo.holders.get('102')).toBe('marie')
     await app.close()
@@ -1198,22 +1057,18 @@ describe('the mailboxes, with several Gateways', () => {
 
   it('never lets a Gateway without a voicemail server write the mailboxes, nor stop the one that has one', async () => {
     const store = new MemoryStore()
-    const people = [
-      { id: 'alice', displayName: 'Alice Martin', numbers: [{ type: 'extension' as const, number: '101' }] },
-      { id: 'jean', displayName: 'Jean', numbers: [{ type: 'extension' as const, number: '102' }] }
-    ]
-    const directory = { listAll: async () => people } as unknown as ContactDirectory
-    const directorySync = new DirectorySync({ store, directory, tenantId: 'A' })
-    const without = await setup({ store, voicemail: false, directorySync })
+    const people = [person('alice', '101'), person('jean', '102')]
+    const roster = new Roster(store, () => people)
+    await roster.run()
+    const without = await setup({ store, voicemail: false, roster, mapped: false })
     const withWazo = await setup({ store, mapped: false, changeMs: 30 })
     await until('the mailboxes, by the Gateway with Wazo', () => withWazo.sip.given.length >= 2, 5_000)
-    await directorySync.run()
     await sleep(300)
     expect([without.sip.given, without.sip.withdrawn]).toEqual([[], []])
     // The one with Wazo goes on writing them: a change of holder, on the Gateway without Wazo, is withdrawn there at
     // once (an extension given to someone else never sends calls to the previous holder) and written by the other.
-    people[1] = { id: 'marie', displayName: 'Marie', numbers: [{ type: 'extension' as const, number: '102' }] }
-    await directorySync.run()
+    people[1] = person('marie', '102')
+    await roster.run()
     await until('the withdrawal', () => without.sip.withdrawn.some(w => w.includes('102')))
     await until('written by the one with Wazo', () => withWazo.wazo.syncs.some(s => s.includes('102=marie')) && withWazo.sip.given.at(-1)!.some(b => b.extension === '102'))
     expect(without.sip.given).toEqual([])
@@ -1322,20 +1177,16 @@ describe('the mailboxes, with several Gateways', () => {
 
   it('hears of a change of holder another Gateway made, at once, and tries a withdrawal that failed again', async () => {
     const store = new MemoryStore()
-    const people = [
-      { id: 'alice', displayName: 'Alice Martin', numbers: [{ type: 'extension' as const, number: '101' }] },
-      { id: 'jean', displayName: 'Jean', numbers: [{ type: 'extension' as const, number: '102' }] }
-    ]
-    const directory = { listAll: async () => people } as unknown as ContactDirectory
-    const leader = await setup({ store, changeMs: 30 })
+    const people = [person('alice', '101'), person('jean', '102')]
+    const roster = new Roster(store, () => people)
+    await roster.run()
+    const leader = await setup({ store, mapped: false, changeMs: 30 })
     await until('the mailboxes', () => leader.sip.given.length >= 2, 5_000)
-    // Another Gateway, which does not write the mailboxes, hears the directory give 102 to Marie.
-    const directorySync = new DirectorySync({ store, directory, tenantId: 'A' })
-    const other = await setup({ store, mapped: false, directorySync })
-    await directorySync.run()
+    // Another Gateway, which does not write the mailboxes, hears the platform give 102 to Marie.
+    const other = await setup({ store, mapped: false, roster })
     other.sip.hooks.failWithdraw = 1
-    people[1] = { id: 'marie', displayName: 'Marie', numbers: [{ type: 'extension' as const, number: '102' }] }
-    await directorySync.run()
+    people[1] = person('marie', '102')
+    await roster.run()
     // It withdraws 102 there (once more after a failure), and the one that writes them gives Marie hers.
     await until('the withdrawal', () => other.sip.withdrawn.some(w => w.includes('102')), 5_000)
     await until('the leader synchronises', () => leader.wazo.syncs.some(s => s.includes('102=marie')), 5_000)
@@ -1346,24 +1197,20 @@ describe('the mailboxes, with several Gateways', () => {
 
   it('never undoes a withdrawal with a round that read the holders before it', async () => {
     const store = new MemoryStore()
-    const people = [
-      { id: 'alice', displayName: 'Alice Martin', numbers: [{ type: 'extension' as const, number: '101' }] },
-      { id: 'jean', displayName: 'Jean', numbers: [{ type: 'extension' as const, number: '102' }] }
-    ]
-    const directory = { listAll: async () => people } as unknown as ContactDirectory
-    const directorySync = new DirectorySync({ store, directory, tenantId: 'A' })
-    const { app, wazo, sip } = await setup({ store, directorySync, changeMs: 30 })
+    const people = [person('alice', '101'), person('jean', '102')]
+    const roster = new Roster(store, () => people)
+    await roster.run()
+    const { app, wazo, sip } = await setup({ store, roster, mapped: false, changeMs: 30 })
     await until('the mailboxes', () => sip.given.length >= 2)
-    await directorySync.run()
-    await until('idle', () => wazo.syncs.length >= 2 && wazo.waiting() === 0)
+    await until('idle', () => wazo.waiting() === 0)
     await sleep(100)
     // A round waits for a slow Wazo, its holders read (Jean at 102, his mailbox there). Meanwhile 102 passes to Marie.
     const release = wazo.hold()
     await changed(store)
     await until('the round waiting', () => wazo.waiting() === 1)
     sip.order.length = 0
-    people[1] = { id: 'marie', displayName: 'Marie', numbers: [{ type: 'extension' as const, number: '102' }] }
-    await directorySync.run()
+    people[1] = person('marie', '102')
+    await roster.run()
     await until('the withdrawal', () => sip.order.includes('withdraw 102'))
     release()
     await until('the round with Marie', () => sip.order.includes('set 101,102'), 5_000)
@@ -1710,31 +1557,26 @@ describe('the mailboxes, at the junction with the providers', () => {
     await app.close()
   })
 
-  it('marks a change of the directory for the Gateway that writes the mailboxes before it withdraws, a name too', async () => {
+  it('marks a member event for the Gateway that writes the mailboxes before it withdraws, a name too', async () => {
     const store = new MemoryStore()
-    const people = [
-      { id: 'alice', displayName: 'Alice Martin', numbers: [{ type: 'extension' as const, number: '101' }] },
-      { id: 'jean', displayName: 'Jean', numbers: [{ type: 'extension' as const, number: '102' }] }
-    ]
-    const directory = { listAll: async () => people } as unknown as ContactDirectory
-    const leader = await setup({ store, changeMs: 30 })
+    const people = [person('alice', '101'), person('jean', '102')]
+    const roster = new Roster(store, () => people)
+    await roster.run()
+    const leader = await setup({ store, mapped: false, changeMs: 30 })
     await until('the mailboxes', () => leader.sip.given.length >= 2, 5_000)
-    const directorySync = new DirectorySync({ store, directory, tenantId: 'A' })
-    const other = await setup({ store, mapped: false, directorySync })
-    await directorySync.run()
-    await until('the round', () => leader.wazo.syncs.length >= 2, 2_000)
+    const other = await setup({ store, mapped: false, roster })
     await sleep(100)
     // A name only: no extension to withdraw, marked all the same, and the leader goes round.
     let syncs = leader.wazo.syncs.length
     people[0] = { ...people[0]!, displayName: 'Alice Martin-Durand' }
-    await directorySync.run()
+    await roster.run()
     await until('the round for the name', () => leader.wazo.syncs.length > syncs, 2_000)
     // 102 to Marie, the withdrawal hanging: the mark is there before it, and the leader goes round meanwhile.
     let letGo: (() => void) | undefined
     other.sip.hooks.onWithdraw = () => new Promise<void>(resolve => (letGo = resolve))
     syncs = leader.wazo.syncs.length
-    people[1] = { id: 'marie', displayName: 'Marie', numbers: [{ type: 'extension' as const, number: '102' }] }
-    await directorySync.run()
+    people[1] = person('marie', '102')
+    await roster.run()
     await until('the round for Marie', () => leader.wazo.syncs.some(s => s.includes('102=marie')), 2_000)
     expect(other.sip.withdrawn).toEqual([])
     expect(letGo).toBeDefined()
@@ -1825,7 +1667,7 @@ if (process.env.TEST_DATABASE_URL) {
       await a.app.close()
     })
 
-    it('holds back the mailboxes of a directory come back with two of six people, their rows kept in voicemail_boxes', async () => {
+    it('holds back the mailboxes of four of six people deleted while the voicemail server is down, their rows kept in voicemail_boxes', async () => {
       await massGoneThroughTheGateway(db())
       // The two kept, and the one listed again after the release, at their own mailbox.
       expect((await rows()).map(r => r.split('>')[0])).toEqual(['201', '202', '204'])
@@ -1833,17 +1675,12 @@ if (process.env.TEST_DATABASE_URL) {
 
     it("never lets a round of one Gateway undo another Gateway's withdrawal made between its last read of the holders and its write", async () => {
       const store = new MemoryStore()
-      const people = [
-        { id: 'alice', displayName: 'Alice Martin', numbers: [{ type: 'extension' as const, number: '101' }] },
-        { id: 'jean', displayName: 'Jean', numbers: [{ type: 'extension' as const, number: '102' }] }
-      ]
-      const directory = { listAll: async () => people } as unknown as ContactDirectory
-      const a = await setup({ store, changeMs: 30, db: db() })
+      const people = [person('alice', '101'), person('jean', '102')]
+      const roster = new Roster(store, () => people)
+      await roster.run()
+      const a = await setup({ store, mapped: false, changeMs: 30, db: db() })
       await until('the mailboxes, by A', async () => (await rows()).join() === '101>1001@ctx,102>1002@ctx', 5_000)
-      const directorySync = new DirectorySync({ store, directory, tenantId: 'A' })
-      const b = await setup({ store, mapped: false, db: db(), directorySync })
-      await directorySync.run()
-      await until("A's round for that run", () => a.wazo.syncs.length >= 2, 5_000)
+      const b = await setup({ store, mapped: false, db: db(), roster })
       await sleep(200)
       // A's round read Jean at 102; just before its write, B gives 102 to Marie and withdraws it. A's write leaves 102
       // out, in the database's transaction, and says so.
@@ -1852,8 +1689,8 @@ if (process.env.TEST_DATABASE_URL) {
       a.sip.hooks.beforeSet = async boxes => {
         if (!armed || !boxes.some(x => x.extension === '102')) return
         armed = false
-        people[1] = { id: 'marie', displayName: 'Marie', numbers: [{ type: 'extension' as const, number: '102' }] }
-        await directorySync.run()
+        people[1] = person('marie', '102')
+        await roster.run()
         await until('B withdrew 102', () => b.sip.withdrawn.some(w => w.includes('102')))
         expect(await rows()).toEqual(['101>1001@ctx'])
       }
@@ -1945,12 +1782,6 @@ describe('wazoFromEnv', () => {
     expect(retentionDaysOf({ VOICEMAIL_RETENTION_DAYS: '0' })).toBe(0)
     expect(retentionDaysOf({ VOICEMAIL_RETENTION_DAYS: '90' })).toBe(90)
     expect(() => retentionDaysOf({ VOICEMAIL_RETENTION_DAYS: '-1' })).toThrow(/VOICEMAIL_RETENTION_DAYS/)
-    // The absence before an id is someone else's: VOICEMAIL_GRACE_DAYS, a day at least, refused when it is no number of
-    // days, on every Gateway that synchronises the directory (Wazo or not).
-    const DAY = 86_400_000
-    expect([absenceMsOf({}), absenceMsOf({ VOICEMAIL_GRACE_DAYS: '0' }), absenceMsOf({ VOICEMAIL_GRACE_DAYS: '30' })]).toEqual([7 * DAY, DAY, 30 * DAY])
-    for (const bad of ['7d', '-1', '366', '1.5']) expect(() => absenceMsOf({ VOICEMAIL_GRACE_DAYS: bad })).toThrow(/VOICEMAIL_GRACE_DAYS must be a whole number of days from 0 to 365/)
-    expect([holderRecordKeepMsOf({}), holderRecordKeepMsOf({ VOICEMAIL_GRACE_DAYS: '10', VOICEMAIL_RETENTION_DAYS: '0' })]).toEqual([38 * DAY, 11 * DAY])
   })
 
   it('refuses half a configuration, a URL that is none or carries credentials', () => {
@@ -1967,7 +1798,7 @@ describe('the lines of Wazo (step 11c-1, ADR 0027)', () => {
   const lineNames = (wazo: { state: { endpoints: { name: string; line: unknown }[] } }) => wazo.state.endpoints.filter(e => e.line).map(e => e.name).sort()
 
   it('makes a line at Wazo for each extension someone holds and tells the SIP server once it is there; a person gone loses it there only after the SIP server stopped registering it', async () => {
-    const { wazo, sip, list } = await throughTheGateway([person('p1', '201'), person('p2', '202')], undefined, undefined, lineKey)
+    const { wazo, sip, list } = await throughTheGateway([person('p1', '201'), person('p2', '202')], undefined, lineKey)
     await until('the lines told', () => sip.lines().join() === '201,202')
     expect(lineNames(wazo)).toEqual(['201', '202'])
     // Never told before Wazo had them.
@@ -2010,7 +1841,7 @@ describe('the call flows (step 11c-2, ADR 0028)', () => {
   const labels = (g: Awaited<ReturnType<typeof throughTheGateway>>) => g.wazo.state.groups.map(x => x.label).sort()
 
   it('has Wazo run a sequential group, a queue and a menu an administrator sets, and tells the SIP server once each is there (never before)', async () => {
-    const g = await throughTheGateway([person('p1', '201'), person('p2', '202'), person('p3', '203')], undefined, undefined, lineKey)
+    const g = await throughTheGateway([person('p1', '201'), person('p2', '202'), person('p3', '203')], undefined, lineKey)
     // What the SIP server is told is never ahead of Wazo: each group a route names is there when it is told.
     const aheadOfWazo: string[] = []
     g.sip.flowsHook.onTold = routes => {
@@ -2038,7 +1869,7 @@ describe('the call flows (step 11c-2, ADR 0028)', () => {
   })
 
   it('changes a flow in place and removes one: the SIP server stops sending calls there first, then Wazo drops the group', async () => {
-    const g = await throughTheGateway([person('p1', '201'), person('p2', '202')], undefined, undefined, lineKey)
+    const g = await throughTheGateway([person('p1', '201'), person('p2', '202')], undefined, lineKey)
     await post(g, flowOf({}))
     await until('told', () => g.sip.flows().length === 1, 5_000)
     const changed = await g.app.inject({ method: 'PUT', url: '/api/v1/admin/flows/810', headers: root, payload: flowOf({ members: ['202', '201'], ringSec: 20 }) })
@@ -2057,7 +1888,7 @@ describe('the call flows (step 11c-2, ADR 0028)', () => {
   })
 
   it('refuses a number that is an extension, a ring group\'s or another flow\'s, a menu that leads to what is no flow of the organisation, and a flow that a menu leads to going', async () => {
-    const g = await throughTheGateway([person('p1', '201'), person('p2', '202')], undefined, undefined, lineKey)
+    const g = await throughTheGateway([person('p1', '201'), person('p2', '202')], undefined, lineKey)
     g.sip.groups.push({ number: '200', name: 'Accueil', members: ['201'] })
     for (const [body, status, code] of [
       [flowOf({ number: '201' }), 409, 'FLOW_NUMBER_TAKEN'],
@@ -2093,7 +1924,7 @@ describe('the call flows (step 11c-2, ADR 0028)', () => {
   })
 
   it('never fails the round of the mailboxes and lines because the flows could not be read: the new holder has their mailbox and line all the same, and the flows are tried again', async () => {
-    const g = await throughTheGateway([person('p1', '201')], undefined, undefined, lineKey)
+    const g = await throughTheGateway([person('p1', '201')], undefined, lineKey)
     expect((await post(g, flowOf({ members: ['201'] }))).statusCode).toBe(201)
     await until('the flow told', () => g.sip.flows().length === 1, 5_000)
     g.wazo.state.failGroups = 2
@@ -2106,7 +1937,7 @@ describe('the call flows (step 11c-2, ADR 0028)', () => {
   })
 
   it('tells the administrators when the flows keep failing (flows-failing), and keeps trying while the SIP server still holds routes of a flow deleted meanwhile', async () => {
-    const g = await throughTheGateway([person('p1', '201')], undefined, undefined, lineKey, 60)
+    const g = await throughTheGateway([person('p1', '201')], undefined, lineKey, 60)
     expect((await post(g, flowOf({ members: ['201'] }))).statusCode).toBe(201)
     await until('the flow told', () => g.sip.flows().length === 1, 5_000)
     g.wazo.state.failGroups = 1_000
@@ -2127,7 +1958,7 @@ describe('the call flows (step 11c-2, ADR 0028)', () => {
   })
 
   it('keeps the members nobody holds any more, as positions (vacant), and drops them only when an administrator does', async () => {
-    const g = await throughTheGateway([person('p1', '201'), person('p2', '202')], undefined, undefined, lineKey)
+    const g = await throughTheGateway([person('p1', '201'), person('p2', '202')], undefined, lineKey)
     await post(g, flowOf({}))
     await g.list([person('p1', '201')])
     const read = async () => (await g.app.inject({ method: 'GET', url: '/api/v1/admin/flows', headers: root })).json().items[0]
@@ -2137,7 +1968,7 @@ describe('the call flows (step 11c-2, ADR 0028)', () => {
   })
 
   it('keeps a key of a menu that leads to an extension nobody holds now, so that renaming the menu is not refused, and refuses a new one', async () => {
-    const g = await throughTheGateway([person('p1', '201'), person('p2', '202')], undefined, undefined, lineKey)
+    const g = await throughTheGateway([person('p1', '201'), person('p2', '202')], undefined, lineKey)
     expect((await post(g, { number: '800', name: 'Standard', kind: 'menu', choices: { '1': '202' } })).statusCode).toBe(201)
     await g.list([person('p1', '201')])
     await until('202 held by nobody', async () => !(await g.store.listMappings('A')).some(m => m.extension === '202'), 5_000)

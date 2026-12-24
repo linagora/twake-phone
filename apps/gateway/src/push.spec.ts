@@ -2,11 +2,12 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { ProviderFactory, RoutedEvent, TelephonyProvider } from '@twake/telephony-provider-sdk'
 import type { Call, TelephonyEvent } from '@twake/telephony-types'
 import { buildApp } from './app.js'
-import { RateLimiter } from './contacts.js'
+import { RateLimiter } from './rate-limiter.js'
 import { TicketStore } from './auth.js'
 import { decrypt } from './crypto.js'
 import { StoreDirectory } from './directory.js'
 import { EventBus } from './events.js'
+import { MemberAccounts } from './member-events.js'
 import { DEFAULT_PUSH_SERVICES, ENDED_TTL_SEC, PUSH_SUBSCRIPTIONS_MAX, WebPush, hostAllowed, parsePushServices, parseVapidSubject } from './push.js'
 import { ProviderRegistry } from './registry.js'
 import { MemoryStore } from './store/memory.js'
@@ -191,23 +192,24 @@ describe('/me/push-subscriptions and the calls woken for', () => {
     const registry = new ProviderRegistry([{ tenantId: 'A', type: 'holding', config: {} }, { tenantId: 'B', type: 'holding', config: {} }], [rec.factory])
     const webPush = make(store)
     const bus = new EventBus()
-    // A synchronisation of the directory that changed who holds which extension, told when the test says so.
+    // A member event that changed who holds which extension, told when the test says so.
     const changed: ((tenantId: string, extensions: string[]) => void)[] = []
-    const directorySync = { onChange: (cb: (tenantId: string, extensions: string[]) => void) => void changed.push(cb) } as unknown as NonNullable<Parameters<typeof buildApp>[1]>['directorySync']
+    const memberAccounts = new MemberAccounts({ store, reserved: async () => [] })
+    memberAccounts.onChange = cb => void changed.push(cb)
     const app = await buildApp(registry, {
       store,
       bus,
       directory: new StoreDirectory(store),
       tickets: new TicketStore(),
-      directorySync,
+      memberAccounts,
       ...(withPush ? { push: webPush } : {}),
       ...(limiter ? { pushSubscriptionLimiter: limiter } : {}),
       ...(purgeGraceMs !== undefined ? { pushPurgeGraceMs: purgeGraceMs } : {})
     })
     registry.startAll()
     const as = (user: string, tenant = 'A') => ({ 'x-dev-user': user, 'x-dev-tenant': tenant })
-    const directoryChanged = (tenantId = 'A') => changed.forEach(cb => cb(tenantId, []))
-    return { app, as, store, rec, bus, webPush, directoryChanged }
+    const holdersChanged = (tenantId = 'A') => changed.forEach(cb => cb(tenantId, []))
+    return { app, as, store, rec, bus, webPush, holdersChanged }
   }
 
   it('gives the key to subscribe with, keeps the browser for the person, and tells the provider who can be woken', async () => {
@@ -350,7 +352,7 @@ describe('/me/push-subscriptions and the calls woken for', () => {
   })
 
   it('forgets the browsers of someone who no longer holds an extension (they left), not before a reconciliation after the grace period', async () => {
-    const { app, store, rec, directoryChanged } = await setup({
+    const { app, store, rec, holdersChanged } = await setup({
       purgeGraceMs: 50,
       prepare: async store => {
         for (const userId of ['jean', 'gone', 'back']) await store.savePushSubscription({ tenantId: 'A', userId, endpoint: `${service.origin}/push/${userId}`, p256dh: 'k', auth: 'a', createdAt: new Date().toISOString() })
@@ -361,13 +363,13 @@ describe('/me/push-subscriptions and the calls woken for', () => {
     expect(await store.listPushUsers('A')).toEqual(['back', 'gone', 'jean'])
     // A reconciliation within the grace period: still kept; 'back' holds an extension again.
     await store.upsertMapping({ tenantId: 'A', userId: 'back', extension: '105' })
-    directoryChanged()
+    holdersChanged()
     await until('the second restore', () => rec.wakeable.length >= 2)
     expect(await store.listPushUsers('A')).toEqual(['back', 'gone', 'jean'])
     // After it: the leaver's browsers go; 'back' left again, but only just (noted anew).
     await new Promise(r => setTimeout(r, 60))
     await store.deleteMapping('A', 'back')
-    directoryChanged()
+    holdersChanged()
     await until('the leaver forgotten', async () => (await store.listPushUsers('A')).join() === 'back,jean')
     expect(await store.listPushSubscriptions('A', 'gone')).toEqual([])
     await app.close()

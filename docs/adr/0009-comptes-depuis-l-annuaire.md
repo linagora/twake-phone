@@ -1,6 +1,8 @@
 # ADR 0009 : les postes viennent de l'annuaire LDAP, qui fait foi
 
-Date : 2026-10-14. Révisé : 2026-11-14. État : acceptée. Remplacé par : aucun. Décidée à l'ouverture de la PR 2c (étape 2), dans le fil de discussion du projet.
+Date : 2026-10-14. Révisé : 2026-12-24. État : remplacée. Remplacé par : les décisions des 2026-12-23 et 2026-12-24 de [la passerelle](../../apps/gateway/docs/decisions.md). Décidée à l'ouverture de la PR 2c (étape 2), dans le fil de discussion du projet.
+
+Les postes viennent maintenant des événements des membres de la plateforme, et la passerelle n'a plus de client LDAP. Reste en vigueur : les administrateurs désignés par le SSO. Le texte qui suit est gardé pour l'histoire.
 
 ## Contexte
 

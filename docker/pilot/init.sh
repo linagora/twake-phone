@@ -1,6 +1,6 @@
 #!/bin/sh
 # Writes docker/pilot/.env for a pilot machine: the domain, how TLS is obtained, the media address, random secrets,
-# and (with --demo) the settings of the demo identity provider and directory. Never overwrites an existing .env, and
+# and (with --demo) the settings of the demo identity provider and RabbitMQ. Never overwrites an existing .env, and
 # refuses while the kit's volumes exist: new secrets over old data break the kit (README, "Repartir de zéro").
 #
 #   ./init.sh <domain> <email|internal> [--demo] [--public-ip <ip>] [--media-ip <address>]
@@ -86,7 +86,7 @@ else
 fi
 
 secret() { head -c "$1" /dev/urandom | od -An -tx1 | tr -d ' \n'; }
-alice=$(secret 6) bob=$(secret 6) carole=$(secret 6) ldap_reader=$(secret 12)
+alice=$(secret 6) bob=$(secret 6) carole=$(secret 6) rabbitmq=$(secret 12)
 umask 077
 {
   echo "# Written by init.sh on $(date -u +%Y-%m-%dT%H:%MZ). Secrets: keep this file on the machine, and in every backup:"
@@ -98,15 +98,14 @@ umask 077
   echo "SECRETS_KEY=$(secret 32)"
   echo "HSTS_MAX_AGE=$( [ "$tls" = internal ] && echo || echo 31536000 )"
   echo
-  echo "# Demo profile: Keycloak at https://$domain/auth, OpenLDAP on the loopback, three people. Its secrets are written"
+  echo "# Demo profile: Keycloak at https://$domain/auth, RabbitMQ on the loopback, three people. Its secrets are written"
   echo "# whatever the profile, so that starting it by mistake never leaves an empty or default password."
   [ $demo = 0 ] || echo "COMPOSE_PROFILES=demo"
   echo "ALICE_PASSWORD=$alice"
   echo "BOB_PASSWORD=$bob"
   echo "CAROLE_PASSWORD=$carole"
   echo "KEYCLOAK_ADMIN_PASSWORD=$(secret 12)"
-  echo "LDAP_ADMIN_PASSWORD=$(secret 12)"
-  echo "LDAP_READONLY_PASSWORD=$ldap_reader"
+  echo "RABBITMQ_PASSWORD=$rabbitmq"
   echo
   if [ $demo = 1 ]; then
     echo "OIDC_AUTHORITY=https://$domain/auth/realms/twakephone"
@@ -115,14 +114,10 @@ umask 077
     echo "JWT_JWKS_URL=http://127.0.0.1:8180/auth/realms/twakephone/protocol/openid-connect/certs"
     echo "JWT_AUDIENCE=twakephone-gateway"
     echo "ADMIN_USERS=alice"
-    echo "LDAP_URL=ldap://127.0.0.1:3890"
-    echo "LDAP_BASE_DN=ou=people,dc=twakephone,dc=demo"
-    echo "LDAP_BIND_DN=cn=readonly,dc=twakephone,dc=demo"
-    echo "LDAP_BIND_PASSWORD=$ldap_reader"
-    echo "LDAP_ATTR_EXTENSION=employeeNumber"
+    echo "RABBITMQ_URL=amqp://twake:$rabbitmq@127.0.0.1:5672"
   else
-    echo "# Your identity provider (README, \"Votre SSO et votre annuaire\"): a public client with PKCE, whose access"
-    echo "# token is a JWT for the Gateway."
+    echo "# Your identity provider (README, \"Votre plateforme Twake\"): a public client with PKCE, whose access token is"
+    echo "# a JWT for the Gateway."
     echo "OIDC_AUTHORITY="
     echo "OIDC_CLIENT_ID=twakephone-web"
     echo "JWT_ISSUER="
@@ -130,13 +125,11 @@ umask 077
     echo "JWT_AUDIENCE=twakephone-gateway"
     echo "# Who administers: a role in the token (JWT_ROLES_CLAIM + ADMIN_ROLE) or a list of identifiers."
     echo "ADMIN_USERS="
-    echo "# Your directory, or USER_EXTENSIONS=alice:101,bob:102 without one."
-    echo "LDAP_URL="
-    echo "LDAP_BASE_DN="
-    echo "LDAP_BIND_DN="
-    echo "LDAP_BIND_PASSWORD="
-    echo "LDAP_ATTR_EXTENSION="
-    echo "USER_EXTENSIONS="
+    echo "# The platform's RabbitMQ (amqps://), whose b2b.member.* events give the extensions, your organisation's id there,"
+    echo "# and the claim of the token that holds the uuid of a member."
+    echo "RABBITMQ_URL="
+    echo "DEFAULT_TENANT="
+    echo "JWT_USER_CLAIM="
   fi
   echo
   echo "# A trunk to an operator, to call and be called from the public network (README, \"Relier un opérateur\"):"

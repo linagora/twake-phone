@@ -6,8 +6,6 @@
 
 /** A Matrix user id (`@localpart:server`), as the spec allows it for new accounts (lowercase localpart). */
 export const MATRIX_USER_ID = /^@[a-z0-9._=\-/+]{1,255}:[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?$/
-/** The code of the error of a directory that gives a person two Matrix ids (two entries, two values): no notice rather than one to the wrong account. */
-export const MATRIX_ID_AMBIGUOUS = 'MATRIX_ID_AMBIGUOUS'
 /** A room id (`!opaque:server`) or an event id (`$opaque`), as a homeserver gives them: kept and sent back as they are. */
 const ROOM_ID = /^![\x21-\x7e]{1,255}$/
 const EVENT_ID = /^\$[\x21-\x7e]{1,255}$/

@@ -4,8 +4,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Contact, HistoryItem } from '@twake/telephony-client'
-import { forgetContactsByNumber } from '../contactsByNumber.js'
+import type { HistoryItem } from '@twake/telephony-client'
 import type { useGateway } from '../gateway.js'
 import type { usePhone } from '../softphone.js'
 import { byDay, dayLabel, Recents } from './Recents.js'
@@ -23,7 +22,6 @@ vi.mock('../i18n/useT.js', () => ({ useT: () => i18n }))
 const now = new Date('2026-10-26T15:00:00')
 const item = (id: string, remoteNumber: string, extra: Partial<HistoryItem> = {}): HistoryItem =>
   ({ id, remoteNumber, direction: 'outbound', startedAt: '2026-10-26T14:12:07', ...extra }) as HistoryItem
-const jean: Contact = { id: 'jdupont', displayName: 'Jean Dupont', numbers: [{ type: 'extension', number: '102' }] }
 
 describe('the days of the Récents', () => {
   const t = (k: string) => k
@@ -50,13 +48,12 @@ describe('the Récents page', () => {
   let host: HTMLDivElement
   let actEnvironment: unknown
   const call = vi.fn(async (_target: string) => undefined)
-  const searchDirectory = vi.fn(async (q: string) => ({ items: q === '102' ? [jean] : [], truncated: false }))
   const rows = () => [...host.querySelectorAll('[data-testid="recents"] [role="button"]')] as HTMLElement[]
   const button = (name: RegExp) => [...host.querySelectorAll('button')].find(b => name.test(b.getAttribute('aria-label') ?? b.textContent ?? ''))
 
   const render = async (items: HistoryItem[]) => {
     gateway = {
-      client: { getHistory: async () => ({ items }), searchDirectory } as unknown as Gateway['client'],
+      client: { getHistory: async () => ({ items }) } as unknown as Gateway['client'],
       me: { extension: '101' } as Gateway['me'],
       onEvent: () => () => undefined,
       onConnected: listener => {
@@ -82,10 +79,8 @@ describe('the Récents page', () => {
     actEnvironment = (globalThis as { IS_REACT_ACT_ENVIRONMENT?: unknown }).IS_REACT_ACT_ENVIRONMENT
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
     vi.useFakeTimers({ now, toFake: ['setTimeout', 'clearTimeout', 'Date'] })
-    forgetContactsByNumber()
     call.mockReset()
     navigate.mockReset()
-    searchDirectory.mockClear()
     phone = { state: 'registered', calls: [], call } as unknown as typeof phone
     host = document.createElement('div')
     document.body.append(host)
@@ -106,7 +101,7 @@ describe('the Récents page', () => {
       'actions.copyNumberWhen 103',
       'actions.copyNumberWhen 104'
     ])
-    // The phone of every row, as in the directory, after « copy »; none either for those two.
+    // The phone of every row, after « copy »; none either for those two.
     const icons = [...host.querySelectorAll('li')].map(li => [...li.querySelectorAll('button')].map(b => b.getAttribute('aria-label')?.split(' ')[0]))
     expect(icons).toEqual([['actions.copyNumberWhen', 'actions.callNumberWhen'], [], [], ['actions.copyNumberWhen', 'actions.callNumberWhen']])
   })
@@ -127,17 +122,6 @@ describe('the Récents page', () => {
     await act(async () => rows()[0]!.click())
     expect(call).toHaveBeenCalledTimes(1)
     expect(navigate).toHaveBeenCalledWith('/?number=103')
-  })
-
-  it('shows the name and the photo the directory has for a number, with a link to the card', async () => {
-    await render([item('a', '102'), item('b', '103')])
-    await act(() => vi.advanceTimersByTimeAsync(0))
-    expect(host.querySelector('li strong')!.textContent).toBe('Jean Dupont')
-    expect(host.querySelector('[data-testid="recent-number"]')!.textContent).toBe('102')
-    expect(rows()[0]!.getAttribute('aria-label')).toMatch(/^recents\.callBack Jean Dupont \(102\) \| /)
-    expect(host.querySelector('a[href="/directory/jdupont"]')!.getAttribute('aria-label')).toBe('actions.openCard Jean Dupont')
-    // Each number asked once.
-    expect(searchDirectory.mock.calls.map(c => c[0])).toEqual(['102', '103'])
   })
 
   it('groups the calls by day, and shows only the missed ones when asked', async () => {

@@ -288,7 +288,6 @@ describe('the ring group form (review 7 n°7)', () => {
     expect(groupRefusal(refused(400, 'GROUP_NUMBER_RESERVED', 'x')).field).toBe('number')
     expect(groupRefusal(refused(400, 'GROUP_NAME', 'x')).field).toBe('name')
     expect(groupRefusal(refused(400, 'GROUP_MEMBER_NOT_EXTENSION', 'x'))).toEqual({ field: 'members', problem: { key: 'admin.groupMemberNotExtension' } })
-    expect(groupRefusal(refused(503, 'SYNC_RUNNING', 'x'))).toEqual({ field: 'form', problem: { key: 'admin.groupSyncRunning' } })
   })
 
   it('compares values whatever the order of their keys, as PostgreSQL and the Gateway write them (review 7 ter, n°4)', () => {

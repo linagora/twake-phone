@@ -2,10 +2,10 @@
 // disturb", ring groups, calls to someone without a window of the app, calls to and from the public network through
 // a trunk to an operator this process simulates, apps/web/test/sip-trunk.mjs): people call and transfer each other from
 // their browsers through OpenSIPS and rtpengine; the Gateway
-// subscribes to OpenSIPS's events and shows the presence of the others in the directory and the calls in the
+// subscribes to OpenSIPS's events, tells the presence of the others and keeps the calls in the
 // history; the forwards and the "do not disturb" set in the app are applied by OpenSIPS (`call_rules`). The SIP stack is the only thing
 // outside this process (docker/docker-compose.sip.yml, or OpenSIPS and rtpengine started by hand); the identity
-// provider, the directory, the Gateway (with the OpenSIPS provider) and the app run here, and three browser
+// provider, the Gateway (with the OpenSIPS provider) and the app run here, and three browser
 // contexts with a simulated microphone play Alice (101), Jean (102) and Bob (103). Step 5: a push service of this
 // process (apps/gateway/test/push-service.mjs) stands for the browsers' own; it checks and decrypts what the Gateway
 // sends, and the test hands it to the service worker as Chromium's push service would (DevTools; Firefox offers no
@@ -24,7 +24,7 @@
 //   TRUNK_ADVERTISE      the address OpenSIPS announces on that socket (its own TRUNK_ADVERTISE, host:port), as behind a
 //                        NAT: the operator is told it and reaches SIP_TRUNK through it; unset, none
 //   RTPENGINE_DTMF_LOG   where rtpengine reports the tones it sees (default 127.0.0.1:22223); "off" skips the check
-//   SIP_E2E_PRESENCE_MS  how long a presence change may take to show in the directory (default 3000; raise it on a loaded runner)
+//   SIP_E2E_PRESENCE_MS  how long a presence change may take to be told by the Gateway (default 3000; raise it on a loaded runner)
 //
 // Step 8 (ADR 0018): the phone access to the rooms, through the LiveKit server and LiveKit SIP of the same stack, which
 // sees OpenSIPS only (dial-in by the access number and a room's PIN, the rooms' calls at the name of who asked):
@@ -67,11 +67,10 @@ import pg from 'pg'
 import { chromium, firefox } from 'playwright-core'
 import { LiveKitConferenceBridge, MeetApi } from '../../../packages/conference-livekit/dist/index.js'
 import { buildApp } from '../../gateway/dist/app.js'
-import { RateLimiter } from '../../gateway/dist/contacts.js'
+import { RateLimiter } from '../../gateway/dist/rate-limiter.js'
 import { WebPush } from '../../gateway/dist/push.js'
 import { JwtAuthenticator } from '../../gateway/dist/auth.js'
-import { DirectorySync } from '../../gateway/dist/directory-sync.js'
-import { DEFAULT_ATTRIBUTES, LdapDirectory } from '../../gateway/dist/ldap-directory.js'
+import { MemberAccounts } from '../../gateway/dist/member-events.js'
 import { storedOpensipsFactory } from '../../gateway/dist/providers.js'
 import { WazoSupervision, WazoVoicemail, amiAction, holderKey, mailboxNumber } from '../../../packages/provider-wazo/dist/index.js'
 import { holderSecretOf } from '../../gateway/dist/voicemail.js'
@@ -81,10 +80,10 @@ import { ProviderRegistry } from '../../gateway/dist/registry.js'
 import { SubscriberProvisioner } from '../../../packages/provider-opensips/dist/subscriber.js'
 import { PgStore } from '../../gateway/dist/store/pg.js'
 import { parseNetworks } from '../../gateway/dist/webhook-delivery.js'
-import { BASE_DN, PEOPLE, READER_DN, READER_PASSWORD, startLdapMock } from '../../gateway/test/ldap-mock.mjs'
 import { startPushService } from '../../gateway/test/push-service.mjs'
 import { startWebhookReceiver } from '../../gateway/test/webhook-receiver.mjs'
 import { bearerOf, startOidcMock, watchBearer } from './oidc-mock.mjs'
+import { memberRoster } from './roster.mjs'
 import { serveApp } from '../server/serve.mjs'
 import { sipPhone } from './sip-phone.mjs'
 import { sipUa } from './sip-ua.mjs'
@@ -389,23 +388,22 @@ const GATEWAY_DB_URL =
   })())
 const store = new PgStore(GATEWAY_DB_URL)
 await store.migrate()
-// What an administrator (or the LDAP synchronisation) would have set: who has which extension.
-await store.upsertMapping({ tenantId: TENANT, userId: 'amartin', extension: '101', displayName: 'Alice Martin' })
-await store.upsertMapping({ tenantId: TENANT, userId: 'jdupont', extension: '102', displayName: 'Jean Dupont' })
-await store.upsertMapping({ tenantId: TENANT, userId: 'bdurand', extension: '103', displayName: 'Bob Durand' })
-// The reception desk: an extension nobody registers, that a forward can target.
-await store.upsertMapping({ tenantId: TENANT, userId: 'accueil', extension: '104', displayName: 'Accueil' })
 // What `OPENSIPS_WS_URL` and `OPENSIPS_MI_URL` make the Gateway store at startup, pointed at the relay.
 await store.upsertProvider({ tenantId: TENANT, type: 'opensips', config: { websocketUrl: relayUrl, domain: SIP_DOMAIN, subscriberDbUrlRef: 'env:OPENSIPS_DB_URL', events: { miUrl: OPENSIPS_MI_URL } } })
 const key = randomBytes(32)
 const registry = new ProviderRegistry(await store.listProviders(), [storedOpensipsFactory({ store, key, env: { OPENSIPS_DB_URL, OPENSIPS_TRUNK_SOCKET: `udp:${SIP_TRUNK}`, ...(TRUNK_ADVERTISE ? { OPENSIPS_TRUNK_ADVERTISE: TRUNK_ADVERTISE } : {}) } })])
-// The directory (same people as the web e2e; the ipPhone attribute holds the extension), for the presence next to each
-// contact, and Paul Leroy (105), who leaves the organisation during the run. The test changes the entries in place.
-const people = [...PEOPLE.map(p => ({ ...p })), { uid: 'pleroy', cn: 'Paul Leroy', sn: 'Leroy', givenName: 'Paul', mail: 'paul.leroy@example.test', ipPhone: '105', ou: 'Support' }]
-const ldap = await startLdapMock({ people })
-const contacts = new LdapDirectory({ url: ldap.url, tenantId: TENANT, bindDn: READER_DN, bindPassword: READER_PASSWORD, baseDn: BASE_DN, userFilter: '(objectClass=inetOrgPerson)', attributes: { ...DEFAULT_ATTRIBUTES, extension: 'ipPhone' } })
-// The synchronisation of the directory into the mappings, as main.ts builds it: run from Administration only here.
-const directorySync = new DirectorySync({ store, directory: contacts, tenantId: TENANT, reserved: async () => (await registry.forTenant(TENANT).listGroups()).map(g => g.number) })
+// The members the platform tells of (its events, given here without RabbitMQ): a step changes `people` in place, then
+// runs the roster.
+const people = [
+  { id: 'amartin', displayName: 'Alice Martin', extension: '101' },
+  { id: 'jdupont', displayName: 'Jean Dupont', extension: '102' },
+  { id: 'bdurand', displayName: 'Bob Durand', extension: '103' },
+  // The reception desk: an extension nobody registers, that a forward can target.
+  { id: 'accueil', displayName: 'Accueil', extension: '104' }
+]
+const memberAccounts = new MemberAccounts({ store, reserved: async () => (await registry.forTenant(TENANT).listGroups()).map(g => g.number) })
+const roster = memberRoster({ accounts: memberAccounts, tenantId: TENANT, people })
+await roster.run()
 // Web Push (step 5): the Gateway's VAPID keys made at its start (kept in the store, encrypted), its pushes sent to the
 // push service of this process only.
 const pushService = await startPushService()
@@ -505,8 +503,7 @@ const matrixTokens = Object.fromEntries(await Promise.all(['twakephone-bot', 'am
 const gateway = await buildApp(registry, {
   auth,
   store,
-  contacts,
-  directorySync,
+  memberAccounts,
   push,
   secretsKey: key,
   admin: { adminRole: 'twakephone-admin', adminUsers: new Set() },
@@ -720,7 +717,7 @@ const signOut = async who => {
   await who.page.locator('input[name=login]').waitFor()
   await who.context.close()
 }
-/** Dials from the keypad (back to it first when the page is elsewhere, such as the directory). */
+/** Dials from the keypad (back to it first when the page is elsewhere, such as Récents). */
 const dial = async (page, number) => {
   if (!(await page.getByLabel('Numéro à appeler').isVisible())) await page.getByRole('link', { name: 'Clavier' }).click()
   await page.getByLabel('Numéro à appeler').fill(number)
@@ -737,14 +734,11 @@ const bothHearEachOther = async (a, b, { last = false } = {}) => {
     })
   }
 }
-/** Opens the directory, searches `query` (one person) and waits for the presence next to that extension to read `status`. */
-const presenceIs = async (page, query, extension, status, timeout = 10_000) => {
-  await page.getByRole('link', { name: 'Clavier' }).click()
-  await page.getByLabel('Rechercher').fill(query)
-  // Two people may share an extension (Bob Durand and Marc Petit, 103): each of their chips reads the same presence.
-  const chips = page.getByTestId(`presence-${extension}`)
-  await chips.filter({ hasText: status }).first().waitFor({ timeout })
-  await until(`every chip of ${extension} reads ${status}`, async () => ((await chips.filter({ hasText: status }).count()) === (await chips.count()) ? true : null))
+/** Waits for the Gateway to tell `who` that this extension is `status` (offline when it never heard of it). */
+const presenceIs = async (who, extension, status, timeout = 10_000) => {
+  const api = await asPerson(who)
+  const now = async () => (await api('GET', '/presence')).json().items.find(i => i.extension === extension)?.presence.status ?? 'offline'
+  await until(`${extension} ${status} for ${who.name}`, async () => ((await now()) === status ? true : null), { timeout })
 }
 /** Opens Récents and reads its lines as "number: label" (newest first), once at least `atLeast` are shown. */
 const recents = async (page, atLeast) => {
@@ -818,17 +812,6 @@ const aliceCallsJean = async (alice, jean) => {
   await jean.page.getByTestId('incoming-call').getByRole('button', { name: 'Répondre' }).click()
   await jean.page.getByText('En communication avec Alice Martin (101)').waitFor()
   await alice.page.getByText('En communication avec Jean Dupont (102)').waitFor()
-}
-
-/** Starts a synchronisation of the directory as `who` (an administrator) and resolves with its report once it ended. */
-const synchronise = async who => {
-  const api = await asPerson(who)
-  const res = await api('POST', '/admin/directory/sync')
-  expectEqual(res.statusCode, 202, 'POST /admin/directory/sync')
-  return until('the synchronisation to end', async () => {
-    const { sync } = (await api('GET', '/admin/directory')).json()
-    return !sync.running && sync.last ? sync.last : null
-  })
 }
 
 let failed = false
@@ -919,22 +902,22 @@ try {
     const missed = await db.query('SELECT caller, callee, sip_code FROM missed_calls WHERE id > $1 ORDER BY id', [since.missed_calls])
     expectEqual(missed.rows.map(r => `${r.caller}>${r.callee} ${r.sip_code}`), ['101>105 404', '101>102 603'], 'rows in missed_calls')
   })
-  await step('the directory says who is free: Jean is available, Bob (not signed in) is offline', async () => {
-    await presenceIs(alice.page, 'Dupont', '102', 'Disponible')
-    await presenceIs(alice.page, 'Durand', '103', 'Hors ligne')
-    await presenceIs(jean.page, 'Martin', '101', 'Disponible')
+  await step('the Gateway says who is free: Jean is available, Bob (not signed in) is offline', async () => {
+    await presenceIs(alice, '102', 'available')
+    await presenceIs(alice, '103', 'offline')
+    await presenceIs(jean, '101', 'available')
   })
-  await step(`Jean calls Alice, who answers from the directory: Jean reads as in a call within ${PRESENCE_MS / 1000} s, available again once they hang up`, async () => {
-    await presenceIs(alice.page, 'Dupont', '102', 'Disponible')
+  await step(`Jean calls Alice, who answers: Jean is told as in a call within ${PRESENCE_MS / 1000} s, available again once they hang up`, async () => {
+    await presenceIs(alice, '102', 'available')
     await dial(jean.page, '101')
-    await alice.page.getByTestId('presence-102').filter({ hasText: 'En communication' }).waitFor({ timeout: PRESENCE_MS })
+    await presenceIs(alice, '102', 'busy', PRESENCE_MS)
     await alice.page.getByTestId('incoming-call').getByRole('button', { name: 'Répondre' }).click()
     await jean.page.getByText('En communication avec Alice Martin (101)').waitFor()
-    await presenceIs(jean.page, 'Martin', '101', 'En communication', PRESENCE_MS)
+    await presenceIs(jean, '101', 'busy', PRESENCE_MS)
     await alice.page.getByRole('button', { name: 'Raccrocher' }).click()
     await jean.page.getByText('Appel avec Alice Martin (101) terminé.').waitFor()
-    await alice.page.getByTestId('presence-102').filter({ hasText: 'Disponible' }).waitFor({ timeout: PRESENCE_MS })
-    await jean.page.getByTestId('presence-101').filter({ hasText: 'Disponible' }).waitFor({ timeout: PRESENCE_MS })
+    await presenceIs(alice, '102', 'available', PRESENCE_MS)
+    await presenceIs(jean, '101', 'available', PRESENCE_MS)
   })
   await step('step 10a: Alice, an administrator, subscribes a tool of the organisation to the missed calls and the trunks degraded (its domain allowed first); a test reaches it, signed', async () => {
     const api = await asPerson(alice)
@@ -995,7 +978,7 @@ try {
     expectEqual(await jean.page.getByTestId('incoming-call').count(), 0, 'incoming calls on Jean side')
     await until('the missed call in missed_calls', async () => ((await missedSince(missedFrom)).length ? true : null))
     expectEqual(await missedSince(missedFrom), ['101>102 487'], 'missed_calls rows of the call given up during the read')
-    await presenceIs(jean.page, 'Martin', '101', 'Disponible', PRESENCE_MS)
+    await presenceIs(jean, '101', 'available', PRESENCE_MS)
   })
   await step('Alice chooses a microphone and outputs in the settings: the next call uses them, the ringtone can be tested', async () => {
     await alice.page.getByRole('link', { name: 'Réglages' }).click()
@@ -1344,7 +1327,7 @@ try {
     const { rows } = await db.query("SELECT dnd, dnd_message, dnd_until BETWEEN now() + interval '50 minutes' AND now() + interval '70 minutes' AS in_an_hour FROM call_rules WHERE extension = $1", ['102'])
     expectEqual(JSON.stringify(rows), JSON.stringify([{ dnd: true, dnd_message: "En réunion jusqu'à 16 h", in_an_hour: true }]), 'call_rules of 102')
     const missedFrom = await lastId('missed_calls')
-    await presenceIs(alice.page, 'Dupont', '102', 'Ne pas déranger', PRESENCE_MS)
+    await presenceIs(alice, '102', 'dnd', PRESENCE_MS)
     await dial(alice.page, '102')
     const ringing = bob.page.getByTestId('incoming-call')
     await ringing.getByText('Appel entrant de Alice Martin (101)').waitFor({ timeout: 20_000 })
@@ -1389,12 +1372,12 @@ try {
     const res = await api('PUT', '/me/presence', { status: 'dnd', until: new Date(endMs).toISOString(), message: 'Bientôt libre' })
     expectEqual(res.statusCode, 200, 'PUT /me/presence')
     // Called at once (OpenSIPS reads call_rules, written before the answer): a call before the end, however slow the
-    // directory is to show the presence.
+    // presence is to be told.
     const ended = await dialUntilEnded(alice.page, '102')
     expectEqual(`${ended.endStatus} ${ended.endReason} ${ended.endMessage}`, '480 dnd Bientôt libre', 'how the call before the end ended')
     if (Date.now() >= endMs) throw new Error('the call before the end of the "do not disturb" ended after it: too slow a machine for this step')
-    // Past its end: the Gateway's own timer tells the directory, and its store no longer holds the choice.
-    await presenceIs(alice.page, 'Dupont', '102', 'Disponible', endMs - Date.now() + PRESENCE_MS + 2_000)
+    // Past its end: the Gateway's own timer tells the others, and its store no longer holds the choice.
+    await presenceIs(alice, '102', 'available', endMs - Date.now() + PRESENCE_MS + 2_000)
     expectEqual(await store.getUserPresence(TENANT, 'jdupont'), null, "Jean's choice in the store once over")
     expectEqual((await api('GET', '/me/presence')).json().choice, undefined, 'the choice Jean reads once over')
     await dial(alice.page, '102')
@@ -1425,7 +1408,7 @@ try {
     await setForwarding(bob, {})
     expectEqual((await db.query('SELECT 1 FROM call_rules')).rows.length, 0, 'call_rules rows once nothing is forwarded')
   })
-  await step('the Gateway wrote the directory name of each extension where OpenSIPS reads it (display_names)', async () => {
+  await step('the Gateway wrote the name of the holder of each extension where OpenSIPS reads it (display_names)', async () => {
     const { rows } = await db.query("SELECT extension, tenant_id, display_name FROM display_names WHERE extension IN ('101', '102', '103', '104') ORDER BY extension")
     expectEqual(rows.map(r => `${r.extension} ${r.tenant_id} ${r.display_name}`), ['101 e2e Alice Martin', '102 e2e Jean Dupont', '103 e2e Bob Durand', '104 e2e Accueil'], 'display_names rows')
   })
@@ -1480,7 +1463,7 @@ try {
     await jean.page.getByRole('alert').filter({ hasText: "Seul le poste d'un collègue" }).waitFor()
     await jean.page.getByLabel('Renvoyer tous les appels vers le poste').fill('')
   })
-  await step('the desk (104) calls 200: Alice, Jean and Bob ring at once; Jean answers, the two others stop ringing, told it was answered elsewhere; each side reads the other\'s directory name', async () => {
+  await step('the desk (104) calls 200: Alice, Jean and Bob ring at once; Jean answers, the two others stop ringing, told it was answered elsewhere; each side reads the other\'s name', async () => {
     desk = await open('accueil', 'Accueil')
     await phoneState(desk.page).getByText('En ligne').waitFor({ timeout: 20_000 })
     const started = new Date().toISOString()
@@ -1652,7 +1635,7 @@ try {
     } finally {
       for (const ua of [...windows, caller]) await ua.close()
       await api('DELETE', '/admin/groups/210')
-      // Nobody holds them any more: the next synchronisation removes their accounts (step of the names).
+      // Nobody holds them any more: the step of the names removes their accounts.
       for (const extension of [...members, '134']) await store.deleteMapping(TENANT, `ua-${extension}`)
     }
   })
@@ -2001,8 +1984,8 @@ try {
         await closeAll()
         await admin('DELETE', '/admin/groups/230')
         for (const extension of members) await store.deleteMapping(TENANT, `ua-${extension}`)
-        // Their accounts go now: the synchronisation of the step of the names removes only so many at once (a mapping
-        // emptied by mistake must not take every account), and expects those of 131 to 134 and 141 to 144.
+        // Their accounts go now: the step of the names removes only so many at once (a mapping emptied by mistake must
+        // not take every account), and expects those of 131 to 134 and 141 to 144.
         await db.query('DELETE FROM subscriber WHERE username = ANY($1::text[])', [members])
       }
     })
@@ -2011,15 +1994,15 @@ try {
     await caller?.close()
     await admin?.('DELETE', '/admin/groups/220')
     await db.query("DELETE FROM push_targets WHERE tenant_id = $1 AND holder LIKE 'ua-%'", [TENANT])
-    // Nobody holds them any more: the next synchronisation removes their accounts (step of the names).
+    // Nobody holds them any more: the step of the names removes their accounts.
     for (const extension of [...wakeable.members, '142']) await store.deleteMapping(TENANT, `ua-${extension}`)
   }
-  await step('OpenSIPS shows the name the directory gives: Bob, renamed in the directory, calls Alice as Robert Durand once Alice synchronised it from Administration (POST /admin/directory/sync); the accounts of the extensions nobody holds now go, not the one the Gateway did not write (106)', async () => {
-    const bobEntry = people.find(p => p.uid === 'bdurand')
+  await step('OpenSIPS shows the name the platform gives: Bob, renamed there, calls Alice as Robert Durand; the accounts of the extensions nobody holds now go, not the one the Gateway did not write (106)', async () => {
+    const bobEntry = people.find(p => p.id === 'bdurand')
     const nameOf103 = async () => (await db.query("SELECT display_name FROM display_names WHERE extension = '103'")).rows[0]?.display_name
-    bobEntry.cn = 'Robert Durand'
+    bobEntry.displayName = 'Robert Durand'
     try {
-      await synchronise(alice)
+      await roster.run()
       await until('the new name in display_names', async () => (await nameOf103()) === 'Robert Durand')
       // Nobody holds 131 to 134 and 141 to 144 any more: the accounts the Gateway wrote for them go. 106, written by
       // hand (no holder), stays: the Gateway removes only what it wrote.
@@ -2034,13 +2017,15 @@ try {
       await alice.page.getByRole('button', { name: 'Raccrocher' }).click()
       await bob.page.getByText('Appel avec Alice Martin (101) terminé.').waitFor()
     } finally {
-      bobEntry.cn = 'Bob Durand'
+      bobEntry.displayName = 'Bob Durand'
       await db.query("DELETE FROM subscriber WHERE username = '106'")
-      await synchronise(alice)
+      await roster.run()
       await until('the name back in display_names', async () => (await nameOf103()) === 'Bob Durand')
     }
   })
-  await step('Paul Leroy (105) signs in, then out: his account stays; signed in again, he leaves the directory: the synchronisation removes his mapping, his account and his registration at once (a call to 105 finds nobody, 404); 105 becomes a group of its own and the desk rings it', async () => {
+  await step('Paul Leroy (105) signs in, then out: his account stays; signed in again, he leaves the organisation: his mapping, his account and his registration go at once (a call to 105 finds nobody, 404); 105 becomes a group of its own and the desk rings it', async () => {
+    people.push({ id: 'pleroy', displayName: 'Paul Leroy', extension: '105' })
+    await roster.run()
     let paul = await open('pleroy', 'Paul Leroy')
     await phoneState(paul.page).getByText('En ligne').waitFor({ timeout: 20_000 })
     await signOut(paul)
@@ -2049,9 +2034,9 @@ try {
     paul = await open('pleroy', 'Paul Leroy')
     await phoneState(paul.page).getByText('En ligne').waitFor({ timeout: 20_000 })
     try {
-      people.splice(people.findIndex(p => p.uid === 'pleroy'), 1)
-      const report = await synchronise(alice)
-      expectEqual(report.removed, 1, 'mappings the synchronisation removed')
+      people.splice(people.findIndex(p => p.id === 'pleroy'), 1)
+      await roster.run()
+      expectEqual(await store.getMappingByUser(TENANT, 'pleroy'), null, 'the mapping of Paul once he left')
       await until('the account of 105 to go', async () => (await db.query("SELECT 1 FROM subscriber WHERE username = '105'")).rows.length === 0)
       // His window is still open and registered a moment ago: OpenSIPS forgot it with the account (MI ul_rm).
       const ended = await dialUntilEnded(desk.page, '105')
@@ -4247,7 +4232,7 @@ try {
         console.log(`[11c-2] dialogs left: ${JSON.stringify(((await mi('dlg_list')).result?.Dialogs ?? []).map(d => [d.callid, d.state, d.from_uri, d.to_uri]))}`)
         throw err
       })
-      await presenceIs(jean.page, 'Durand', '103', 'Disponible', 30_000)
+      await presenceIs(jean, '103', 'available', 30_000)
     })
   }
   await lineSteps()
@@ -4364,8 +4349,7 @@ try {
   await step('Jean calls Bob back from his Récents (the row): Bob\'s browser rings, they talk', async () => {
     const lines = await recents(jean.page, 1)
     if (!lines.some(l => l.startsWith('103: '))) throw new Error(`Jean's Récents: ${JSON.stringify(lines)}`)
-    // Named by the directory when one person has 103 there (Bob Durand and Marc Petit share it in the test's).
-    await jean.page.getByRole('button', { name: /^Rappeler (Bob Durand \()?103\)? \(/ }).first().click()
+    await jean.page.getByRole('button', { name: /^Rappeler 103 \(/ }).first().click()
     const ringing = bob.page.getByTestId('incoming-call')
     await ringing.getByText('Appel entrant de Jean Dupont (102)').waitFor({ timeout: 20_000 })
     await ringing.getByRole('button', { name: 'Répondre' }).click()
@@ -4963,9 +4947,9 @@ try {
     await wazo.eraseMessages({ userId: 'amartin' }).catch(() => 0)
     await wazo.eraseMessages({ userId: 'jdupont' }).catch(() => 0)
   })
-  await step('step 11a: against the real Wazo, a person\'s mailbox is theirs whatever extension they hold, at a number of their own that never changes (wazo-sysconfd never moves it): Alice (101, signed out) and Claire Petit (108, new in the directory) each have a message from the operator; Alice moves to 109, then she and Claire swap 109 and 108: each time each one\'s message is theirs, its recording read, their folder in the spool where it was; messages left in the spool under 108 and 109 (numbers of extensions, as a mailbox of before would have left them) are nobody\'s: no mailbox shows them; nothing of it is written in Wazo (no reload of Asterisk), whose mailboxes and users carry nothing of the person; Claire leaves the directory: her mailbox set aside with her message (its name says since when), which an administrator has erased through the Gateway', async () => {
-    const claire = { uid: 'cpetit', cn: 'Claire Petit', sn: 'Petit', givenName: 'Claire', mail: 'claire.petit@example.test', ipPhone: '108', ou: 'Support' }
-    const aliceEntry = people.find(p => p.uid === 'amartin')
+  await step('step 11a: against the real Wazo, a person\'s mailbox is theirs whatever extension they hold, at a number of their own that never changes (wazo-sysconfd never moves it): Alice (101, signed out) and Claire Petit (108, new in the organisation) each have a message from the operator; Alice moves to 109, then she and Claire swap 109 and 108: each time each one\'s message is theirs, its recording read, their folder in the spool where it was; messages left in the spool under 108 and 109 (numbers of extensions, as a mailbox of before would have left them) are nobody\'s: no mailbox shows them; the mailboxes and users of Wazo carry nothing of the person; Claire leaves the organisation: her mailbox set aside with her message (its name says since when), which an administrator has erased through the Gateway', async () => {
+    const claire = { id: 'cpetit', displayName: 'Claire Petit', extension: '108' }
+    const aliceEntry = people.find(p => p.id === 'amartin')
     const context = (await mailboxRows())[0].mailbox.split('@')[1]
     const SPOOL = `/var/spool/asterisk/voicemail/${context}`
     const alices = numberOf('amartin')
@@ -5026,7 +5010,7 @@ try {
       plant(alices, '109')
       await spoolIs({ [alices]: 1, 108: 1, 109: 1 }, 'the messages in the spool, those left under 108 and 109 included')
       people.push(claire)
-      await directorySync.run()
+      await roster.run()
       await rowsAre({ 108: `${claires}@${context}` }, 'a mailbox for Claire at 108, at her number')
       await sysconfdSettled()
       expectEqual(await wazoOf('cpetit'), { name: 'TwakePhone', user: 'TwakePhone' }, "Claire's mailbox and its user in Wazo: nothing of her")
@@ -5039,32 +5023,30 @@ try {
       await spoolIs({ [alices]: 1, [claires]: 1, 108: 1, 109: 1 }, 'the messages in the spool')
       // Alice moves to 109: the same mailbox, at the same number, now reached at 109; 101 has none. Nothing of the
       // mailbox is written in Wazo. The lines (step 11c-1) follow the extensions: 101 loses its line, 109 gets one.
-      aliceEntry.ipPhone = '109'
-      await directorySync.run()
+      aliceEntry.extension = '109'
+      await roster.run()
       await rowsAre({ 109: `${alices}@${context}`, 101: undefined }, "Alice's mailbox at 109, none at 101")
       await theirs('amartin', '109', '+33639980041')
       // The lines caught up (the extensions held: 108 is Claire's, 109 Alice's), and Asterisk's reloads for them over.
       await until('the lines of the extensions held after the move', async () => ((await lineRows()).includes('109') && !(await lineRows()).includes('101') ? true : null), { timeout: 60_000 })
       await sysconfdSettled()
-      // Alice and Claire swap 109 and 108: each keeps hers, and the extensions held are the same ones: nothing is
-      // written in Wazo for the mailboxes nor the lines, wazo-sysconfd reloads nothing of Asterisk for it.
-      const moving = new Date().toISOString()
-      aliceEntry.ipPhone = '108'
-      claire.ipPhone = '109'
-      await directorySync.run()
+      // Alice and Claire swap 109 and 108: each keeps hers. The platform tells of one, then of the other: Alice waits
+      // for 108 without an extension until Claire's event frees it.
+      aliceEntry.extension = '108'
+      claire.extension = '109'
+      await roster.run()
       await rowsAre({ 108: `${alices}@${context}`, 109: `${claires}@${context}` }, 'the mailboxes once they swapped')
       await theirs('amartin', '108', '+33639980041')
       await theirs('cpetit', '109', '+33639980042')
       await sysconfdSettled()
-      expectEqual(reloadsSince(moving), [], 'what wazo-sysconfd reloaded of Asterisk for the swap')
-      expectEqual([(await wazoOf('amartin')).name, (await wazoOf('cpetit')).name], ['TwakePhone', 'TwakePhone'], 'the names of the mailboxes once they swapped')
+      await until('neither mailbox set aside once they swapped', async () => ((await wazoOf('amartin'))?.name === 'TwakePhone' && (await wazoOf('cpetit'))?.name === 'TwakePhone' ? true : null), { timeout: 30_000 })
       // Nothing moved in the spool: each one's folder where it was, those under 108 and 109 untouched.
       await spoolIs({ [alices]: 1, [claires]: 1, 108: 1, 109: 1 }, 'the messages in the spool once they swapped')
       // Claire leaves: no extension sends a call to her mailbox, set aside with her message (the retention period
       // applies to it as to any); her erasure takes it.
       const leaving = new Date().toISOString()
       people.splice(people.indexOf(claire), 1)
-      await directorySync.run()
+      await roster.run()
       await rowsAre({ 109: undefined }, 'no mailbox at 109 once Claire left')
       await nameIs('cpetit', 'TwakePhone aside ', "Claire's mailbox, set aside in Wazo")
       await theirs('cpetit', '109', '+33639980042')
@@ -5093,36 +5075,36 @@ try {
       } catch {
         // Nothing there.
       }
-      aliceEntry.ipPhone = '101'
+      aliceEntry.extension = '101'
       if (people.includes(claire)) people.splice(people.indexOf(claire), 1)
-      await directorySync.run()
+      await roster.run()
       await until('Alice back at 101, nobody at 108 and 109', async () => {
         const rows = (await mailboxRows()).map(r => r.extension)
         return rows.includes('101') && !rows.includes('108') && !rows.includes('109') ? rows : null
       }, { timeout: 30_000 })
     }
   })
-  await step('step 11c, prerequisite: twelve people who join the directory at once get their mailboxes in one synchronisation: wazo-sysconfd merges the reloads that wait while one runs, a few for their 24 writes that ask for PJSIP', async () => {
-    const newcomers = Array.from({ length: 12 }, (_, i) => ({ uid: `lot${i}`, cn: `Lot Numero${i}`, sn: `Numero${i}`, givenName: 'Lot', mail: `lot${i}@example.test`, ipPhone: String(420 + i), ou: 'Support' }))
+  await step('step 11c, prerequisite: twelve people who join the organisation one right after the other get their mailboxes: wazo-sysconfd merges the reloads that wait while one runs, a few for their 24 writes that ask for PJSIP', async () => {
+    const newcomers = Array.from({ length: 12 }, (_, i) => ({ id: `lot${i}`, displayName: `Lot Numero${i}`, extension: String(420 + i) }))
     await sysconfdSettled()
     const since = new Date().toISOString()
     people.push(...newcomers)
     try {
-      await directorySync.run()
+      await roster.run()
       await until('a mailbox for each of the twelve', async () => {
         const rows = (await mailboxRows()).map(r => r.extension)
-        return newcomers.every(n => rows.includes(n.ipPhone)) ? rows : null
+        return newcomers.every(n => rows.includes(n.extension)) ? rows : null
       }, { timeout: 60_000 })
       // Their lines too (step 11c-1: an endpoint, a line and its association each, 36 more writes that ask for PJSIP).
       await until('a line for each of the twelve', async () => {
         const rows = await lineRows()
-        return newcomers.every(n => rows.includes(n.ipPhone)) ? rows : null
+        return newcomers.every(n => rows.includes(n.extension)) ? rows : null
       }, { timeout: 120_000 })
       // The queue of wazo-sysconfd drained, whatever came last.
       await sysconfdSettled()
       const ran = reloadsSince(since)
       const count = command => ran.filter(c => c === command).length
-      console.log(`     wazo-sysconfd, for twelve mailboxes made in one synchronisation (24 writes that ask for PJSIP): ${JSON.stringify(Object.fromEntries([...new Set(ran)].map(c => [c, count(c)])))}`)
+      console.log(`     wazo-sysconfd, for twelve mailboxes made one after the other (24 writes that ask for PJSIP): ${JSON.stringify(Object.fromEntries([...new Set(ran)].map(c => [c, count(c)])))}`)
       // A real Wazo reloads PJSIP slowly (wazo-confgen, then asterisk -rx: 500 ms here, the other commands are fast), so
       // the commands that wait while it runs are merged: twelve arrivals, 24 writes that ask for PJSIP, cost far fewer
       // reloads. Run one by one, as the synchronous stand-in did before, they cost 24 (and 12 voicemail reloads).
@@ -5135,17 +5117,17 @@ try {
       // They leave two at a time (a mass of them would be held back until an administrator says it is meant).
       for (let i = 0; i < newcomers.length; i += 2) {
         for (const n of newcomers.slice(i, i + 2)) people.splice(people.indexOf(n), 1)
-        await directorySync.run()
+        await roster.run()
         await until('their mailboxes no longer reached', async () => {
           const rows = (await mailboxRows()).map(r => r.extension)
-          return newcomers.slice(i, i + 2).every(n => !rows.includes(n.ipPhone)) ? rows : null
+          return newcomers.slice(i, i + 2).every(n => !rows.includes(n.extension)) ? rows : null
         }, { timeout: 60_000 })
       }
     }
   })
-  await step('the directory now shows Alice offline, and Bob available', async () => {
-    await presenceIs(jean.page, 'Martin', '101', 'Hors ligne')
-    await presenceIs(jean.page, 'Durand', '103', 'Disponible')
+  await step('the Gateway now says Alice is offline, and Bob available', async () => {
+    await presenceIs(jean, '101', 'offline')
+    await presenceIs(jean, '103', 'available')
   })
   await step('the Gateway stops: the rows of push_targets it kept alive are over at once (no call waits for a browser nobody will wake), not a row another Gateway keeps alive', async () => {
     await registry.forTenant(TENANT).setWakeableOne({ extension: '102', userId: 'jdupont' }, true)
@@ -5175,7 +5157,6 @@ try {
   await web.stop()
   if (!gatewayClosed) await gateway.close()
   await oidc.stop()
-  await ldap.stop()
   await relay.stop()
   await pushService.stop()
   await dtmf?.stop()

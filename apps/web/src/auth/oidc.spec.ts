@@ -30,8 +30,8 @@ describe('displayNameOf', () => {
 
 describe('displayNameFor', () => {
   const alice = profile({ name: 'Alice Martin' })
-  it('prefers a real name from the Gateway directory', () => {
-    expect(displayNameFor({ id: 'alice', displayName: 'Alice M. (LDAP)' }, alice)).toBe('Alice M. (LDAP)')
+  it('prefers a real name from the Gateway', () => {
+    expect(displayNameFor({ id: 'alice', displayName: 'Alice M.' }, alice)).toBe('Alice M.')
   })
   it('falls back to the identity provider when the Gateway only knows the id', () => {
     expect(displayNameFor({ id: 'alice', displayName: 'alice' }, alice)).toBe('Alice Martin')

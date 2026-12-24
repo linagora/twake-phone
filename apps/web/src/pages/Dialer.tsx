@@ -16,8 +16,7 @@ export const Dialer = () => {
   const { t } = useT()
   const { client } = useGateway()
   const phone = usePhone()
-  // The directory (beside the keypad, or a contact card) sends a number to call as ?number=: taken, then the address
-  // bar is cleaned.
+  // Another page of the app sends a number to call as ?number=: taken, then the address bar is cleaned.
   const [params, setParams] = useSearchParams()
   // Twake Chat sends a number to call as ?dial= (ADR 0031): validated and normalised here, never dialled from the link
   // itself (a page cannot make the app place a call), only put in the field with the Call button focused once calling is possible.

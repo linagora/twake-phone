@@ -853,19 +853,6 @@ export class PgStore implements ReplicaStore {
     return rows.map(transcriptOf)
   }
 
-  async listFavorites(tenantId: string, userId: string) {
-    const { rows } = await this.pool.query<{ contact_id: string }>('SELECT contact_id FROM favorites WHERE tenant_id = $1 AND user_id = $2 ORDER BY added_at, contact_id', [tenantId, userId])
-    return rows.map(r => r.contact_id)
-  }
-
-  async addFavorite(tenantId: string, userId: string, contactId: string) {
-    await this.pool.query('INSERT INTO favorites (tenant_id, user_id, contact_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING', [tenantId, userId, contactId])
-  }
-
-  async removeFavorite(tenantId: string, userId: string, contactId: string) {
-    await this.pool.query('DELETE FROM favorites WHERE tenant_id = $1 AND user_id = $2 AND contact_id = $3', [tenantId, userId, contactId])
-  }
-
   private presence(r: PresenceRow): UserPresenceRecord {
     return {
       tenantId: r.tenant_id,
