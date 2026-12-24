@@ -1,4 +1,5 @@
-import { Alert, Button, Grid, Stack, TextField, Typography } from '@linagora/twake-mui'
+import { Telephone } from '@linagora/twake-icons'
+import { Alert, Button, IconButton, SvgIcon, Typography } from '@linagora/twake-mui'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { formatNumber, toDialTarget } from '@twake/telephony-client'
@@ -6,6 +7,8 @@ import { useGateway } from '../gateway.js'
 import { useT } from '../i18n/useT.js'
 import { describeCallError } from '../components/callErrors.js'
 import { usePhone } from '../softphone.js'
+import { CallButton } from '../ds/CallButton/CallButton.js'
+import { BackspaceIcon, CallRow, Key, Keypad, NumberField } from '../ds/Keypad/Keypad.js'
 
 /** How long 0 is held down to type + (the international prefix), as on a phone. */
 const PLUS_HOLD_MS = 600
@@ -160,14 +163,12 @@ export const Dialer = () => {
       {dialed === null ? <Alert severity="error" role="alert" className="u-mb-1">{t('dialer.invalidDial')}</Alert> : null}
       {phone.state === 'failed' || phone.state === 'unregistered' ? <Alert severity="info" role="status" className="u-mb-1">{t('dialer.notRegistered')}</Alert> : null}
       <form onSubmit={e => void submit(e)}>
-        <TextField id="number" label={t('dialer.number')} type="tel" fullWidth className="u-mb-1" slotProps={{ htmlInput: { inputMode: 'tel', autoComplete: 'off' } }} value={number} onChange={e => typed(e.target.value)} />
-        <Grid container spacing={1} className="u-mb-1" role="group" aria-label={t('dialer.title')}>
+        <NumberField id="number" label={t('dialer.number')} type="tel" fullWidth className="u-mb-1-half" slotProps={{ htmlInput: { inputMode: 'tel', autoComplete: 'off' } }} value={number} onChange={e => typed(e.target.value)} />
+        <Keypad role="group" aria-label={t('dialer.title')}>
           {KEYS.map(([k, letters]) => (
-            <Grid key={k} size={4}>
-            <Button
+            <Key
+              key={k}
               type="button"
-              variant="outlined"
-              fullWidth
               onClick={() => click(k)}
               onPointerDown={() => startHold(k)}
               onPointerUp={endHold}
@@ -176,25 +177,24 @@ export const Dialer = () => {
               aria-label={k === '0' ? t('dialer.zeroPlus') : k}
             >
               {k}
-              {letters ? <Typography variant="caption" component="small" aria-hidden="true">{letters}</Typography> : null}
-            </Button>
-            </Grid>
+              {letters ? <small aria-hidden="true">{letters}</small> : null}
+            </Key>
           ))}
-        </Grid>
-        <Stack direction="row" spacing={1} useFlexGap className="u-flex-wrap">
-          <Button type="button" variant="outlined" onClick={() => setNumber(n => n.slice(0, -1))} aria-label={t('dialer.backspace')} disabled={!number}>
-            ⌫
+        </Keypad>
+        <CallRow>
+          <CallButton ref={callButton} type="submit" tone="answer" aria-label={t('dialer.call')} disabled={!canCall || !toDialTarget(number)}>
+            <SvgIcon component={Telephone} inheritViewBox />
+          </CallButton>
+          <IconButton onClick={() => setNumber(n => n.slice(0, -1))} aria-label={t('dialer.backspace')} disabled={!number}>
+            <BackspaceIcon />
+          </IconButton>
+        </CallRow>
+        {/* This browser has a phone: the person may still ring their own phone instead. Never from a link alone (ADR 0031). */}
+        {onPhone && phone.state !== 'off' ? (
+          <Button type="button" variant="text" fullWidth className="u-mt-1" onClick={() => void submitOnPhone()} disabled={ringing || !toDialTarget(number)}>
+            {t('dialer.callOnPhone')}
           </Button>
-          <Button ref={callButton} type="submit" disabled={!canCall || !toDialTarget(number)}>
-            {t('dialer.call')}
-          </Button>
-          {/* This browser has a phone: the person may still ring their own phone instead. Never from a link alone (ADR 0031). */}
-          {onPhone && phone.state !== 'off' ? (
-            <Button type="button" variant="outlined" onClick={() => void submitOnPhone()} disabled={ringing || !toDialTarget(number)}>
-              {t('dialer.callOnPhone')}
-            </Button>
-          ) : null}
-        </Stack>
+        ) : null}
       </form>
       {status ? (
         <Alert severity={status.kind} className="u-mt-1" role={status.kind === 'error' ? 'alert' : 'status'}>

@@ -88,6 +88,12 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Why: Twake Workplace opens the phone at its own address, so nothing frames it.
 - Scope: `apps/web`, `packages`, `.github/workflows/ci.yml`. Another app opens the phone on a number with a `?dial=` link (ADR 0031), which calls nobody. The rule of the log removed with `apps/workplace` stays (Quentin Valmori, 2026-12-24): the phone does not ask for `io.cozy.contacts` nor reads the address book to name a number; until Common Contacts has a search by number, a number that is not in the directory shows as a number.
 
+## 2026-12-24, [UI] The home page has the look of a phone
+
+- Decision: Twake Contacts and the keypad are two bordered panels, as on the home pages of Twake Tasks and Twake Space. The keys are round, the call button is a green icon under them, and on a narrow screen the keypad comes before the contacts.
+- Decided by: rezk2ll (platform team), 2026-12-24, for the look of Twake Chat, Tasks and Space. The details: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: the same look as the other Twake apps.
+- Scope: `apps/web` (`ds/Keypad`, `ds/Panel`, `ds/CallButton`, `pages/Dialer.tsx`, `pages/Phone.tsx`)
 ## 2026-12-24, [App] One status for the whole app
 
 - Decision: the person's own status is read once and shared by every place that shows it. It follows a change made in another tab, a reconnection, and its own end. The app keeps its own status: where the deployment has no shared settings, nothing changes for the person.
