@@ -210,6 +210,27 @@ La passerelle ne bascule rien à la panne : c'est le renvoi sur indisponibilité
 | Sauvegarder | `.env` (sans `SECRETS_KEY`, les secrets SIP de la base sont illisibles), et `docker compose exec -e PGPASSWORD="$(sed -n 's/^POSTGRES_PASSWORD=//p' .env)" postgres pg_dump -U twake -h 127.0.0.1 -p 54320 twake > twakephone.sql` ; en démo, le volume de Keycloak |
 | Console de Keycloak (`demo`) | fermée depuis Internet ; par un tunnel : `ssh -L 8180:127.0.0.1:8180 <machine>`, puis `http://localhost:8180/auth/admin` (`admin` / `KEYCLOAK_ADMIN_PASSWORD`) |
 
+### Deux rôles PostgreSQL
+
+Par défaut, la passerelle se connecte avec un seul rôle, `twake`. Pour lui en donner [deux](../../docs/CONFIGURATION.md#deux-rôles-postgresql), sur un kit déjà démarré, depuis ce dossier :
+
+```bash
+app=$(openssl rand -hex 18)
+owner=$(sed -n 's/^POSTGRES_PASSWORD=//p' .env)
+docker compose exec -T -e PGPASSWORD="$owner" postgres psql -U twake -h 127.0.0.1 -p 54320 -v ON_ERROR_STOP=1 twake <<SQL &&
+UPDATE provider_configs SET config = jsonb_set(config, '{subscriberDbUrlRef}', '"env:OPENSIPS_DB_URL"')
+WHERE config->>'subscriberDbUrlRef' = 'env:DATABASE_URL';
+CREATE ROLE twakephone_app LOGIN PASSWORD '$app';
+SQL
+cat >> .env <<ENV
+DATABASE_URL=postgres://twakephone_app:$app@127.0.0.1:54320/twake
+SYSTEM_DATABASE_URL=postgres://twake:$owner@127.0.0.1:54320/twake
+ENV
+docker compose up -d --wait gateway
+```
+
+Les mots de passe restent dans `.env`, que `init.sh` crée lisible par son seul propriétaire. Pour revenir à un seul rôle, retirer ces deux lignes de `.env` et relancer la dernière commande.
+
 ### Repartir de zéro
 
 Un kit installé quand les comptes venaient d'un LDAP ne se met pas à jour : il repart de zéro. Avant `git pull`, l'arrêter avec `docker compose down -v`, puis supprimer `.env` et relancer `init.sh`.
