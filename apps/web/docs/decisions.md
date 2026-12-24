@@ -259,3 +259,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: two alerts one above the other push the keypad down, and the emergency one has to be read first.
 - Scope: `apps/web` (`pages/Dialer.tsx`).
+
+## 2026-12-24, [UI] The administration has open lists on a small screen, and one kind of row
+
+- Decision: below the `md` width a section of the administration has no card around it, a thin line separates it from the next one. A row has one form: the name, its facts in two columns (what it is, then its value), and the buttons, which go under the text when they do not fit beside it. A value that only says nothing is set is in the secondary color.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: follows "Open lists on a small screen, one centred column on a large one" (same date). With the buttons always beside the facts, a phone left the facts half of its width.
+- Scope: `apps/web` (`admin/ui.tsx`, `ds/OpenCard`, `ds/EntityRow`, `pages/admin`).

@@ -613,6 +613,26 @@ try {
     expectEqual(test.headers['idempotency-key'], test.event.id, 'idempotency key')
     expectEqual(test.headers['x-twakephone-event'], 'webhook.test', 'event header')
   })
+  await step('every section of the administration fits a small screen, its lists without a frame', async () => {
+    const before = page.viewportSize()
+    try {
+      for (const width of [320, 390]) {
+        await page.setViewportSize({ width, height: 720 })
+        for (const link of await subnav.getByRole('link').all()) {
+          const name = await link.textContent()
+          await link.click()
+          const section = page.locator('#main section').first()
+          // What the section reads can replace it: measured once its answers are in.
+          await page.waitForTimeout(300)
+          expectEqual(await section.evaluate(el => getComputedStyle(el).borderLeftWidth), '0px', `frame of ${name} at ${width} px`)
+          expectEqual(await page.locator('#main').evaluate(el => el.scrollWidth - el.clientWidth), 0, `width of ${name} beyond ${width} px`)
+        }
+      }
+    } finally {
+      if (before) await page.setViewportSize(before)
+      await subnav.getByRole('link', { name: 'Webhooks' }).click()
+    }
+  })
   await step('Jean misses a call: the tool receives a signed call.missed, with the numbers and the person, once', async () => {
     const call = { id: 'e2e-missed-1@192.0.2.10', direction: 'inbound', remoteNumber: '+33639980001', startedAt: new Date(Date.now() - 8000).toISOString() }
     platform.tell('102', { type: 'call.ringing', timestamp: call.startedAt, payload: { call: { ...call, state: 'ringing' } } })

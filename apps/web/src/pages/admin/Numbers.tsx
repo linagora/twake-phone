@@ -1,10 +1,11 @@
-import { Alert, Button, FormControl, FormControlLabel, FormLabel, List, ListItem, Radio, RadioGroup, Stack, Typography } from '@linagora/twake-mui'
+import { Alert, Button, FormControl, FormControlLabel, FormLabel, List, Radio, RadioGroup, Stack, Typography } from '@linagora/twake-mui'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import type { DidRange, HeldDid, Trunk } from '@twake/telephony-client'
 import { TargetList } from '../../admin/TargetList.js'
 import { targetLabel, useTargets } from '../../admin/targets.js'
 import { ConfirmDelete, NoteLine, ProblemSummary, Section, SelectField, TextField, useFocusLater, useProblem, type Note } from '../../admin/ui.js'
 import { DID_FIELDS, checkDid, didForm, didRefusal, emptyDid, refusalStatus, type DidField, type DidForm, type Problems } from '../../admin/validate.js'
+import { EntityRow, Fact, Facts } from '../../ds/EntityRow/EntityRow.js'
 import { useGateway } from '../../gateway.js'
 import { useT } from '../../i18n/useT.js'
 
@@ -159,60 +160,26 @@ export const Numbers = () => {
         {dids === null ? null : dids.length ? (
           <List aria-label={t('admin.did.list')}>
             {dids.map(range => (
-              <ListItem key={range.id} divider>
-                <div className="u-flex-grow-1">
-                  <Typography variant="h6" component="h3">
-                    {numbers(range)}
-                  </Typography>
-                  <Typography component="dl" className="u-m-0">
-                    <Stack direction="row" spacing={1} useFlexGap>
-                      <Typography component="dt" color="textSecondary">
-                        {t('admin.did.id')}
-                      </Typography>
-                      <Typography component="dd" className="u-m-0">
-                        {range.id}
-                      </Typography>
-                    </Stack>
-                    <Stack direction="row" spacing={1} useFlexGap>
-                      <Typography component="dt" color="textSecondary">
-                        {t('admin.did.trunkId')}
-                      </Typography>
-                      <Typography component="dd" className="u-m-0">
-                        {trunkName(range.trunkId)}
-                      </Typography>
-                    </Stack>
-                    <Stack direction="row" spacing={1} useFlexGap>
-                      <Typography component="dt" color="textSecondary">
-                        {t('admin.did.rings')}
-                      </Typography>
-                      <Typography component="dd" className="u-m-0">
-                        {range.suffixDigits
-                          ? t('admin.did.ringsSuffix', {
-                              digits: range.suffixDigits
-                            })
-                          : targetLabel(targets, range.target ?? '')}
-                      </Typography>
-                    </Stack>
-                    {range.fallbackTarget ? (
-                      <Stack direction="row" spacing={1} useFlexGap>
-                        <Typography component="dt" color="textSecondary">
-                          {t('admin.did.fallbackTarget')}
-                        </Typography>
-                        <Typography component="dd" className="u-m-0">
-                          {targetLabel(targets, range.fallbackTarget)}
-                        </Typography>
-                      </Stack>
-                    ) : null}
-                  </Typography>
-                  {heldWords(range.id)}
-                </div>
-                <Stack direction="row" spacing={1} useFlexGap className="u-flex-wrap">
-                  <Button variant="outlined" onClick={() => edit(range)} disabled={busy} aria-label={t('admin.did.edit', { id: range.id })}>
-                    {t('admin.edit')}
-                  </Button>
-                  <ConfirmDelete label={t('admin.did.delete', { id: range.id })} question={t('admin.did.deleteConfirm', { id: range.id })} onConfirm={() => void remove(range)} disabled={busy} />
-                </Stack>
-              </ListItem>
+              <EntityRow
+                key={range.id}
+                title={numbers(range)}
+                actions={
+                  <>
+                    <Button variant="outlined" onClick={() => edit(range)} disabled={busy} aria-label={t('admin.did.edit', { id: range.id })}>
+                      {t('admin.edit')}
+                    </Button>
+                    <ConfirmDelete label={t('admin.did.delete', { id: range.id })} question={t('admin.did.deleteConfirm', { id: range.id })} onConfirm={() => void remove(range)} disabled={busy} />
+                  </>
+                }
+              >
+                <Facts>
+                  <Fact term={t('admin.did.id')}>{range.id}</Fact>
+                  <Fact term={t('admin.did.trunkId')}>{trunkName(range.trunkId)}</Fact>
+                  <Fact term={t('admin.did.rings')}>{range.suffixDigits ? t('admin.did.ringsSuffix', { digits: range.suffixDigits }) : targetLabel(targets, range.target ?? '')}</Fact>
+                  {range.fallbackTarget ? <Fact term={t('admin.did.fallbackTarget')}>{targetLabel(targets, range.fallbackTarget)}</Fact> : null}
+                </Facts>
+                {heldWords(range.id)}
+              </EntityRow>
             ))}
           </List>
         ) : (

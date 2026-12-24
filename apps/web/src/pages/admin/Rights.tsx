@@ -1,9 +1,10 @@
-import { Alert, Button, List, ListItem, NativeSelect, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography } from '@linagora/twake-mui'
+import { Alert, Button, List, NativeSelect, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography } from '@linagora/twake-mui'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { OUTBOUND_CAPS, TRUNK_OUTBOUND_CLASSES, type AdminUser, type OutboundProfile, type OutboundSettings } from '@twake/telephony-client'
 import { CapFields } from '../../admin/CapFields.js'
 import { CheckGroup, ConfirmDelete, NoteLine, useLatest, ProblemSummary, Section, SelectField, TextField, useFocusLater, useProblem, type Note } from '../../admin/ui.js'
 import { PROFILE_FIELDS, checkProfile, emptyProfile, profileForm, profileRefusal, refusalCode, refusalOf, sameValue, type ProfileField, type ProfileForm, type Problems } from '../../admin/validate.js'
+import { EntityRow, Fact, Facts } from '../../ds/EntityRow/EntityRow.js'
 import { useGateway } from '../../gateway.js'
 import type { Key } from '../../i18n/index.js'
 import { useT } from '../../i18n/useT.js'
@@ -295,51 +296,29 @@ export const Rights = () => {
         {settings.profiles.length ? (
           <List aria-label={t('admin.rights.list')}>
             {settings.profiles.map(pr => (
-              <ListItem key={pr.id} divider>
-                <div className="u-flex-grow-1">
-                  <Typography variant="h6" component="h3">
-                    {profileName(pr)}
-                    {settings.policy.defaultProfile === pr.id ? (
-                      <Typography component="span" variant="body2" color="textSecondary">
-                        {' '}
-                        · {t('admin.rights.isDefault')}
-                      </Typography>
-                    ) : null}
-                  </Typography>
-                  <Typography component="dl" className="u-m-0">
-                    <Stack direction="row" spacing={1} useFlexGap>
-                      <Typography component="dt" color="textSecondary">
-                        {t('admin.rights.allowed')}
-                      </Typography>
-                      <Typography component="dd" className="u-m-0">
-                        {pr.allowed.length ? pr.allowed.map(classLabel).join(', ') : t('admin.rights.internalOnly')}
-                      </Typography>
-                    </Stack>
-                    <Stack direction="row" spacing={1} useFlexGap>
-                      <Typography component="dt" color="textSecondary">
-                        {t('admin.rights.caps')}
-                      </Typography>
-                      <Typography component="dd" className="u-m-0">
-                        {capsText(pr) || t('admin.rights.capsDefault')}
-                      </Typography>
-                    </Stack>
-                    <Stack direction="row" spacing={1} useFlexGap>
-                      <Typography component="dt" color="textSecondary">
-                        {t('admin.rights.holders')}
-                      </Typography>
-                      <Typography component="dd" className="u-m-0">
-                        {settings.assignments.filter(a => a.profileId === pr.id).length}
-                      </Typography>
-                    </Stack>
-                  </Typography>
-                </div>
-                <Stack direction="row" spacing={1} useFlexGap className="u-flex-wrap">
-                  <Button variant="outlined" onClick={() => edit(pr)} disabled={busy} aria-label={t('admin.rights.edit', { id: pr.id })}>
-                    {t('admin.edit')}
-                  </Button>
-                  <ConfirmDelete label={t('admin.rights.delete', { id: pr.id })} question={t('admin.rights.deleteConfirm', { id: pr.id })} onConfirm={() => void remove(pr)} disabled={busy} />
-                </Stack>
-              </ListItem>
+              <EntityRow
+                key={pr.id}
+                title={profileName(pr)}
+                note={settings.policy.defaultProfile === pr.id ? t('admin.rights.isDefault') : undefined}
+                actions={
+                  <>
+                    <Button variant="outlined" onClick={() => edit(pr)} disabled={busy} aria-label={t('admin.rights.edit', { id: pr.id })}>
+                      {t('admin.edit')}
+                    </Button>
+                    <ConfirmDelete label={t('admin.rights.delete', { id: pr.id })} question={t('admin.rights.deleteConfirm', { id: pr.id })} onConfirm={() => void remove(pr)} disabled={busy} />
+                  </>
+                }
+              >
+                <Facts>
+                  <Fact term={t('admin.rights.allowed')} empty={!pr.allowed.length}>
+                    {pr.allowed.length ? pr.allowed.map(classLabel).join(', ') : t('admin.rights.internalOnly')}
+                  </Fact>
+                  <Fact term={t('admin.rights.caps')} empty={!capsText(pr)}>
+                    {capsText(pr) || t('admin.rights.capsDefault')}
+                  </Fact>
+                  <Fact term={t('admin.rights.holders')}>{settings.assignments.filter(a => a.profileId === pr.id).length}</Fact>
+                </Facts>
+              </EntityRow>
             ))}
           </List>
         ) : (

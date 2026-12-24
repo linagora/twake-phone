@@ -1,5 +1,6 @@
-import { Alert, Button, Card, CardContent, Checkbox, FormControl, FormControlLabel, FormGroup, FormHelperText, FormLabel, Stack, TextField as MuiTextField, Typography } from '@linagora/twake-mui'
+import { Alert, Button, CardContent, Checkbox, FormControl, FormControlLabel, FormGroup, FormHelperText, FormLabel, Stack, TextField as MuiTextField, Typography } from '@linagora/twake-mui'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { OpenCard } from '../ds/OpenCard/OpenCard.js'
 import type { Key } from '../i18n/index.js'
 import { useT } from '../i18n/useT.js'
 import type { Problem } from './validate.js'
@@ -350,12 +351,12 @@ export const ConfirmDelete = ({
 
 /** A section of the administration with its heading. */
 export const Section = ({ id, title, children }: { id: string; title: string; children: ReactNode }) => (
-  <Card component="section" variant="outlined" aria-labelledby={id} className="u-mb-1">
+  <OpenCard component="section" variant="outlined" aria-labelledby={id} className="u-mb-1">
     <CardContent>
       <Typography variant="h5" component="h2" id={id} gutterBottom>
         {title}
       </Typography>
       {children}
     </CardContent>
-  </Card>
+  </OpenCard>
 )
