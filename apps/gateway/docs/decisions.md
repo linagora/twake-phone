@@ -164,3 +164,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Quentin Valmori, 2026-12-24, for the check of the role and for the start refused without `OPENSIPS_DB_URL` with two roles. The members of a role, the saved providers, and `OPENSIPS_DB_URL` required with one role too: default choice made while implementing, not yet confirmed by Khaled Ferjani.
 - Why: row level security does not hold such a role, and nothing else says so. The role of `DATABASE_URL` has no right on the SIP server's tables: the old default would fail when the Gateway writes there, not when it starts.
 - Scope: `apps/gateway` (`main.ts`, `providers.ts`, `store/pg.ts`), `docker/pilot`. An install with `OPENSIPS_WS_URL` alone sets `OPENSIPS_DB_URL` before its update. With one role, a provider saved with `env:DATABASE_URL` still works. The role is read at the start only: a right given later is seen at the next start.
+
+## 2026-12-24, [Architecture] No row level security
+
+- Decision: the Gateway does not use the row level security of PostgreSQL. The store's code keeps the organisations apart: in a method that works for one organisation, each statement names it, or uses a key unique in the deployment that the method has just read under it. `isolation.spec.ts` calls each of these methods for one organisation, with and without another one beside it, and expects the same result, the same rows, and the rows of the other one as they were. A method that reaches a table with a `tenant_id` and has no call there fails `store.spec.ts`. This differs from ADR 067 of twake-adr, which asks for row level security.
+- Decided by: Crash-- (CTO), 2026-12-24
+- Why: row level security ties the Gateway to PostgreSQL.
+- Scope: `apps/gateway` (`store/`). The methods that find a row by a key unique in the deployment name no organisation: a route that uses one compares the organisation of the row with the person's. Open question for Crash--: whether `app.org_id` in each transaction and the second database role stay, since both were made for row level security.
