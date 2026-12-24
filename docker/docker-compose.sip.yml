@@ -550,6 +550,8 @@ services:
       # The requests a source may send in 2 s before pike drops the next ones (ADR 0036). Every phone of the e2e and of
       # trunk.sip.mjs sends from 127.0.0.1, and their bursts pass 60 (pike dropped a BYE nothing sends again).
       PIKE_DENSITY: ${PIKE_DENSITY:-1000}
+      # The same on the trunk socket (60 to 100000).
+      TRUNK_DENSITY: ${TRUNK_DENSITY:-600}
       # Wazo's Asterisk (step 11a, ADR 0022): its address (empty: no mailboxes), and OpenSIPS's socket for it, the only
       # party it takes calls from (its WAZO_OPENSIPS).
       WAZO_SIP: ${WAZO_SIP-127.0.0.1:5100}

@@ -36,7 +36,7 @@ for (const command of ['getent', 'sleep']) chmodSync(join(bin, command), 0o755)
 const renderWhole = (env: Record<string, string> = {}) => {
   const out = join(tmp, `opensips-${Math.random().toString(36).slice(2)}.cfg`)
   const run = spawnSync('sh', [join(dir, 'entrypoint.sh')], {
-    env: { PATH: `${bin}:${process.env.PATH ?? '/usr/bin:/bin'}`,CFG_TEMPLATE: join(dir, 'opensips.cfg.tpl'), CFG_OUT: out, OPENSIPS_BIN: join(tmp, 'opensips'), TLS_CERT: join(tmp, 'cert.pem'), TLS_KEY: join(tmp, 'key.pem'), ...env },
+    env: { PATH: `${bin}:${process.env.PATH ?? '/usr/bin:/bin'}`, CFG_TEMPLATE: join(dir, 'opensips.cfg.tpl'), CFG_OUT: out, OPENSIPS_BIN: join(tmp, 'opensips'), TLS_CERT: join(tmp, 'cert.pem'), TLS_KEY: join(tmp, 'key.pem'), ...env },
     encoding: 'utf8'
   })
   return { status: run.status, stderr: run.stderr, cfg: run.status === 0 ? readFileSync(out, 'utf8') : '' }
@@ -1914,6 +1914,21 @@ describe.skipIf(!hasEnvsubst)('docker/opensips', () => {
     expect(trunkIn).toContain('send_reply(404, "Not Found");')
     // The extension the number reaches rings as if it were dialled: its rules, forwards, "do not disturb", groups, push.
     expect(section('route[trunk_in_loaded]', 'route[ring]')).toContain('route(rules_next);')
+  })
+
+  it('bounds the requests of each address on the trunk socket before it answers any, those no trunk declares by /16, which bounds the counters', () => {
+    const { cfg } = render({ TRUNK_DENSITY: '400' })
+    const main = cfg.slice(cfg.indexOf('\nroute {'))
+    const count = main.indexOf('cache_add("local", "trunk_rate:$var(source)", 1, 2, $var(rate));')
+    expect(count).toBeGreaterThan(0)
+    expect(main.slice(0, count)).toMatch(
+      /if \(\$socket_in\(ip\) == "127\.0\.0\.1" && \$socket_in\(port\) == 5070\) \{\n\t\t\$var\(source\) = \$si;\n\t\tif \(!ds_is_in_list\("\$si", 0\)\)\n\t\t\t\$var\(source\) = \$\(si\{s\.select,0,\.\}\) \+ "\." \+ \$\(si\{s\.select,1,\.\}\);\s*$/
+    )
+    expect(main.slice(count)).toMatch(/^[^\n]+\n\t\tif \(\$var\(rate\) > 400\) \{[^}]*exit;\n\t\t\}/)
+    expect(count).toBeLessThan(main.indexOf('mf_process_maxfwd_header('))
+    expect(count).toBeLessThan(main.indexOf('send_reply('))
+    expect(render().cfg).toContain('if ($var(rate) > 600) {')
+    for (const v of ['', '59', '100001', '1e3', 'x']) expect(render({ TRUNK_DENSITY: v }).status, v).toBe(v ? 1 : 0)
   })
 
   it('refuses a PUSH_WAIT_SEC that is no number of seconds from 5 to 120', () => {
