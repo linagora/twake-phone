@@ -262,6 +262,8 @@ export class PgStore implements ReplicaStore {
     for (const pool of [this.pool, this.leasePool]) pool.on('connect', client => void client.query("SET DateStyle = 'ISO, MDY'").catch(() => undefined))
     // Postgres closing an idle connection (restart, failover, kill) is emitted on the pool: without a listener it ends the process. The pool drops that client and connects again on the next query.
     for (const pool of [this.pool, this.leasePool]) pool.on('error', err => this.log.warn({ err }, 'postgres closed an idle connection, the pool reconnects on the next query'))
+    // The same for a connection in use, which the pool does not listen to. Nothing to log: its queries reject.
+    for (const pool of [this.pool, this.leasePool]) pool.on('connect', client => void client.on('error', () => undefined))
   }
 
   /**
