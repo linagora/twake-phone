@@ -9,7 +9,9 @@ import type { Key } from '../i18n/index.js'
 import { useT } from '../i18n/useT.js'
 import { usePhone } from '../softphone.js'
 import { useColleague } from '../useColleague.js'
+import { usePeopleSearch } from '../usePeopleSearch.js'
 import { describeCallError, describeConferenceError } from './callErrors.js'
+import { PeopleResults } from './PeopleResults.js'
 import { PersonAvatar } from './PersonAvatar.js'
 import { CallEndIcon, MicIcon, MicOffIcon, PauseIcon } from '../ds/MediaIcons/MediaIcons.js'
 import { Appear } from '../ds/Appear/Appear.js'
@@ -648,13 +650,18 @@ const ConferenceCall = ({ call, tones, onError, onNotice }: { call: SoftCall; to
   )
 }
 
-/** Where to send the person: typed once, then transferred at once or called first (consultation). */
+/** Where to send the person: a number, or someone found by name, then transferred at once or called first (consultation). */
 const TransferForm = ({ call, onClose, onError }: { call: SoftCall; onClose: () => void; onError: (message: string | null) => void }) => {
   const { t } = useT()
   const phone = usePhone()
   const [target, setTarget] = useState('')
+  const [chosen, setChosen] = useState('')
   const [busy, setBusy] = useState(false)
-  const dialable = toDialTarget(target)
+  const form = useRef<HTMLFormElement>(null)
+  const search = usePeopleSearch(/\p{L}/u.test(target) ? target : '')
+  const searchable = search.status !== 'off'
+  const searching = searchable && search.status !== 'idle'
+  const dialable = searching ? null : toDialTarget(target)
   const run = (fn: (target: string) => Promise<unknown>) => (e: SyntheticEvent) => {
     e.preventDefault()
     if (!dialable) return
@@ -671,9 +678,42 @@ const TransferForm = ({ call, onClose, onError }: { call: SoftCall; onClose: () 
       }
     })()
   }
+  const submit = (e: SyntheticEvent<HTMLFormElement>) => {
+    if (!searching) return run(to => call.transfer(to))(e)
+    // As in the dialer: Enter goes to the first person found, and transfers to nobody.
+    e.preventDefault()
+    e.currentTarget.querySelector<HTMLElement>('li [role="button"]')?.focus()
+  }
   return (
-    <form id={`transfer-form-${call.id}`} onSubmit={run(to => call.transfer(to))} data-testid="transfer-form">
-      <TextField id={`transfer-${call.id}`} label={t('call.transferTarget')} type="tel" fullWidth className="u-mb-1" slotProps={{ htmlInput: { inputMode: 'tel', autoComplete: 'off' } }} value={target} onChange={e => setTarget(e.target.value)} disabled={busy} />
+    <form ref={form} tabIndex={-1} id={`transfer-form-${call.id}`} onSubmit={submit} data-testid="transfer-form">
+      <TextField
+        id={`transfer-${call.id}`}
+        label={t(searchable ? 'call.transferWho' : 'call.transferTarget')}
+        type={searchable ? 'text' : 'tel'}
+        fullWidth
+        className="u-mb-1"
+        slotProps={{ htmlInput: { inputMode: searchable ? 'text' : 'tel', autoComplete: 'off', ...(searchable ? { maxLength: 100 } : {}) } }}
+        value={target}
+        helperText={chosen}
+        onChange={e => {
+          setTarget(e.target.value)
+          setChosen('')
+        }}
+        disabled={busy}
+      />
+      {searching ? (
+        <PeopleResults
+          {...search}
+          disabled={busy}
+          action="choose"
+          onPick={(extension, who) => {
+            setTarget(extension)
+            setChosen(who)
+            // The row that had the focus goes. Not to the field: a touch screen would open its keyboard.
+            form.current?.focus()
+          }}
+        />
+      ) : null}
       <Actions>
         <Button type="submit" disabled={busy || !dialable}>
           {t('call.transferBlind')}
@@ -745,7 +785,7 @@ const Active = ({ call, tones, original, hasOther, compact, onError }: { call: S
   const busy = call.renegotiating || call.transferring || call.conferencing || (original?.transferring ?? false)
   return (
     <CallSection aria-labelledby={`call-${call.id}`} data-testid={original ? 'consultation' : undefined}>
-      <Party call={call} colleague={colleague} title={title} live compact={compact || keypad}>
+      <Party call={call} colleague={colleague} title={title} live compact={compact || keypad || transfer}>
         {!connected ? <Badge aria-hidden="true">{t('call.stateDialing')}</Badge> : null}
         {call.state === 'held' ? <Badge aria-hidden="true">{t('call.stateHeld')}</Badge> : null}
         {call.voicemail ? <Badge aria-hidden="true">{t('nav.voicemail')}</Badge> : null}
@@ -831,6 +871,11 @@ export const CallPanel = () => {
   const { t } = useT()
   const { calls, lastEnded, tones } = usePhone()
   const [error, setError] = useState<string | null>(null)
+  const alert = useRef<HTMLDivElement>(null)
+  // The window scrolls when it is full: an error under the calls would be out of sight.
+  useEffect(() => {
+    if (error) alert.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [error])
   // Who came into or left a conference (review 8b, n°2 and n°11): written in a region always there, so it is read out.
   // Shown while the conference call it came from goes on only: never read again at the next one (second review 8b, n°7).
   // Each message its own paragraph (`seq`): the same words again are read out again.
@@ -882,7 +927,7 @@ export const CallPanel = () => {
         ) : null}
       </div>
       {error && calls.length ? (
-        <Alert severity="error" role="alert">
+        <Alert ref={alert} severity="error" role="alert">
           {error}
         </Alert>
       ) : null}

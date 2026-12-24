@@ -16,12 +16,12 @@ vi.mock('../i18n/useT.js', () => ({ useT: () => i18n }))
 describe('PeopleResults', () => {
   let root: Root
   let host: HTMLDivElement
-  const onCall = vi.fn<PeopleResultsProps['onCall']>()
+  const onPick = vi.fn<PeopleResultsProps['onPick']>()
   const show = (props: Partial<PeopleResultsProps>) =>
     act(() =>
       root.render(
         <TwakeMuiThemeProvider>
-          <PeopleResults status="done" people={[]} disabled={false} onCall={onCall} {...props} />
+          <PeopleResults status="done" people={[]} disabled={false} onPick={onPick} {...props} />
         </TwakeMuiThemeProvider>
       )
     )
@@ -31,7 +31,7 @@ describe('PeopleResults', () => {
 
   beforeEach(() => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-    onCall.mockReset()
+    onPick.mockReset()
     host = document.body.appendChild(document.createElement('div'))
     root = createRoot(host)
   })
@@ -47,7 +47,7 @@ describe('PeopleResults', () => {
     expect(host.querySelector('img')?.src).toBe(ALICE.avatarUrl)
     expect(callable()).toHaveLength(1)
     act(() => callable()[0]!.click())
-    expect(onCall.mock.calls).toEqual([['201']])
+    expect(onPick.mock.calls).toEqual([['201', 'Alice Martin']])
   })
 
   it('has nobody to call among oneself and the contacts without a number', () => {

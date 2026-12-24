@@ -10,10 +10,12 @@ import { PersonAvatar } from './PersonAvatar.js'
 
 export interface PeopleResultsProps extends PeopleSearch {
   disabled: boolean
-  onCall: (extension: string) => void
+  /** What a click on someone does: calls them, or only chooses them. */
+  action?: 'call' | 'choose'
+  onPick: (extension: string, who: string) => void
 }
 
-export const PeopleResults = ({ status, people, disabled, onCall }: PeopleResultsProps) => {
+export const PeopleResults = ({ status, people, disabled, action = 'call', onPick }: PeopleResultsProps) => {
   const { t } = useT()
   const { me } = useGateway()
   const said = () => {
@@ -41,9 +43,9 @@ export const PeopleResults = ({ status, people, disabled, onCall }: PeopleResult
     return (
       <ListItem key={email ?? `${who} ${i}`} disablePadding={callable}>
         {callable ? (
-          <ListItemButton disabled={disabled} onClick={() => onCall(extension)} aria-label={t('people.call', { who, extension })}>
+          <ListItemButton disabled={disabled} onClick={() => onPick(extension, who)} aria-label={t(`people.${action}`, { who, extension })}>
             {content}
-            <SvgIcon component={Telephone} inheritViewBox color="primary" />
+            {action === 'call' ? <SvgIcon component={Telephone} inheritViewBox color="primary" /> : null}
           </ListItemButton>
         ) : (
           content
