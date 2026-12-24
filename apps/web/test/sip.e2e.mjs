@@ -1120,7 +1120,7 @@ try {
       const c = await calls(alice.page)
       return c.length === 1 && !c[0].remoteHold ? c : null
     })
-    await jean.page.getByRole('button', { name: 'Fermer' }).click()
+    await transferButton(jean.page).click()
     await bothHearEachOther(alice, jean)
   })
   await step('Jean transfers Alice directly to Bob (REFER): Bob answers Alice, Jean is freed, Alice and Bob hear each other', async () => {
@@ -2604,7 +2604,7 @@ try {
     await transferTarget(alice.page).fill('08 99 00 00 00')
     await alice.page.getByRole('button', { name: 'Transférer directement' }).click()
     await alice.page.getByRole('alert').getByText('Un appel avec un correspondant extérieur ne peut pas encore être transféré').waitFor({ timeout: 20_000 })
-    await alice.page.getByRole('button', { name: 'Fermer' }).click()
+    await transferButton(alice.page).click()
     await alice.page.getByText('En communication avec +33 6 39 98 00 01').waitFor()
     if (call.requests.some(r => r.method === 'REFER') || operator.state.requests.some(r => r.method === 'REFER')) throw new Error('a REFER reached the operator')
     await alice.page.getByRole('button', { name: 'Raccrocher' }).click()

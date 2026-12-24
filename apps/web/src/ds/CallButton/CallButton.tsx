@@ -19,7 +19,7 @@ export const CallButton = styled(ButtonBase, { shouldForwardProp: prop => prop !
         '&[aria-pressed="true"]': { color: theme.vars.palette.background.default, backgroundColor: theme.vars.palette.text.primary }
       }
     : {
-        color: theme.vars.palette[PALETTE[tone]].contrastText,
+        color: theme.vars.palette.common.white,
         backgroundColor: theme.vars.palette[PALETTE[tone]].dark,
         '&:hover': { backgroundColor: theme.vars.palette[PALETTE[tone]].main }
       }),
@@ -27,17 +27,17 @@ export const CallButton = styled(ButtonBase, { shouldForwardProp: prop => prop !
   '&.Mui-focusVisible': { outline: `2px solid ${theme.vars.palette.primary.main}`, outlineOffset: 3 }
 }))
 
-/** The controls of a call, three in a row as on a phone. */
-export const CallControls = styled('div')({
+/** The controls of a call, three in a row as on a phone; `wide`: four, for a last one not to be alone on its row. */
+export const CallControls = styled('div', { shouldForwardProp: prop => prop !== 'wide' })<{ wide?: boolean }>(({ wide }) => ({
   display: 'flex',
   flexWrap: 'wrap',
   justifyContent: 'center',
   rowGap: 16,
-  maxWidth: 288,
+  maxWidth: wide ? 320 : 288,
   marginLeft: 'auto',
   marginRight: 'auto',
-  '& > *': { width: 96 }
-})
+  '& > *': { width: wide ? 80 : 96 }
+}))
 
 /** What follows goes on a row of its own. */
 export const RowBreak = styled('span')({ '&&': { width: '100%' } })

@@ -238,9 +238,6 @@ const AddParticipantForm = ({ id, run, onClose, onError, making }: { id: string;
         <Button type="submit" disabled={!dialable}>
           {t('call.addParticipantSubmit')}
         </Button>
-        <Button type="button" variant="outlined" onClick={onClose}>
-          {t('call.addParticipantClose')}
-        </Button>
       </Actions>
     </form>
   )
@@ -745,9 +742,6 @@ const TransferForm = ({ call, onClose, onError }: { call: SoftCall; onClose: () 
         <Button type="button" variant="outlined" disabled={busy || !dialable} onClick={run(to => phone.call(to))}>
           {t('call.transferConsult')}
         </Button>
-        <Button type="button" variant="outlined" disabled={busy} onClick={onClose}>
-          {t('call.transferClose')}
-        </Button>
       </Actions>
     </form>
   )
@@ -809,9 +803,11 @@ const Active = ({ call, tones, original, hasOther, waits, compact, onError }: { 
   // While the transfer of the original is on its way, the consultation must stay: its dialog is what the far end
   // takes over (Replaces); hanging it up first would make the transfer fail.
   const busy = call.renegotiating || call.transferring || call.conferencing || (original?.transferring ?? false)
+  const form = !connected || keypad ? null : transfer && !hasOther && !room ? 'transfer' : adding && canAdd ? 'add' : null
+  const all = !keypad && !form
   return (
     <CallSection aria-labelledby={`call-${call.id}`} data-testid={original ? 'consultation' : undefined}>
-      <Party call={call} colleague={colleague} title={title} live compact={compact || keypad || transfer}>
+      <Party call={call} colleague={colleague} title={title} live compact={compact || keypad || !!form}>
         {!connected ? <Badge aria-hidden="true">{t('call.stateDialing')}</Badge> : null}
         {call.state === 'held' ? <Badge aria-hidden="true">{t('call.stateHeld')}</Badge> : null}
         {call.voicemail ? <Badge aria-hidden="true">{t('nav.voicemail')}</Badge> : null}
@@ -853,36 +849,33 @@ const Active = ({ call, tones, original, hasOther, waits, compact, onError }: { 
         </div>
         </Appear>
       ) : null}
-      {/* As on a phone, the keys take the place of the controls: hanging up stays in sight. */}
-      {waits ? null : <CallControls className="u-mb-1">
+      {form ? (
+        <Appear>
+          <div>
+            {form === 'transfer' ? (
+              <TransferForm call={call} onClose={closeTransfer} onError={onError} />
+            ) : (
+              <AddParticipantForm id={`add-${call.id}`} making run={n => phone.addParticipant(call, n)} onClose={closeAdd} onError={onError} />
+            )}
+          </div>
+        </Appear>
+      ) : null}
+      {/* As on a phone, the keys and the forms take the place of the controls: what closes them and hanging up stay in sight. */}
+      {waits ? null : <CallControls className="u-mb-1" wide={all && !canAdd}>
         {connected ? (
           <>
-            {!keypad ? <RoundAction label={call.muted ? t('call.unmute') : t('call.mute')} icon={call.muted ? <MicOffIcon /> : <MicIcon />} pressed={call.muted} onClick={guard(() => call.setMuted(!call.muted))} /> : null}
-            <RoundAction label={t('call.keypad')} icon={<DialpadIcon />} pressed={keypad} aria-controls={`dtmf-${call.id}`} onClick={() => setKeypad(k => !k)} />
+            {all ? <RoundAction label={call.muted ? t('call.unmute') : t('call.mute')} icon={call.muted ? <MicOffIcon /> : <MicIcon />} pressed={call.muted} onClick={guard(() => call.setMuted(!call.muted))} /> : null}
+            {!form ? <RoundAction label={t('call.keypad')} icon={<DialpadIcon />} pressed={keypad} aria-controls={`dtmf-${call.id}`} onClick={() => setKeypad(k => !k)} /> : null}
             {/* With two calls, hold and resume belong to the consultation (automatic): no switching between the two. */}
-            {!keypad && !room ? <RoundAction label={call.state === 'held' ? t('call.resume') : t('call.hold')} icon={<PauseIcon />} pressed={call.state === 'held'} disabled={busy || hasOther} onClick={guard(() => (call.state === 'held' ? call.resume() : call.hold()))} /> : null}
-            {!keypad && !hasOther && !room ? <RoundAction buttonRef={transferButton} label={t('call.transfer')} icon={<SvgIcon component={Exchange} inheritViewBox />} pressed={transfer} aria-controls={`transfer-form-${call.id}`} disabled={busy} onClick={() => (transfer ? closeTransfer() : setTransfer(true))} /> : null}
-            {!keypad && canAdd ? <RoundAction buttonRef={addButton} label={t('call.addParticipant')} icon={<SvgIcon component={PersonAdd} inheritViewBox />} pressed={adding} aria-controls={`add-${call.id}`} disabled={busy} onClick={() => (adding ? closeAdd() : setAdding(true))} /> : null}
+            {all && !room ? <RoundAction label={call.state === 'held' ? t('call.resume') : t('call.hold')} icon={<PauseIcon />} pressed={call.state === 'held'} disabled={busy || hasOther} onClick={guard(() => (call.state === 'held' ? call.resume() : call.hold()))} /> : null}
+            {(all || form === 'transfer') && !hasOther && !room ? <RoundAction buttonRef={transferButton} label={t('call.transfer')} icon={<SvgIcon component={Exchange} inheritViewBox />} pressed={transfer} aria-controls={`transfer-form-${call.id}`} disabled={busy} onClick={() => (transfer ? closeTransfer() : setTransfer(true))} /> : null}
+            {(all || form === 'add') && canAdd ? <RoundAction buttonRef={addButton} label={t('call.addParticipant')} icon={<SvgIcon component={PersonAdd} inheritViewBox />} pressed={adding} aria-controls={`add-${call.id}`} disabled={busy} onClick={() => (adding ? closeAdd() : setAdding(true))} /> : null}
           </>
         ) : null}
-        {!keypad ? <RowBreak /> : null}
+        {all ? <RowBreak /> : null}
         {/* Hanging up during a transfer of this call is allowed: the far end goes on to its new call without us. */}
         <RoundAction label={t('call.hangup')} icon={<CallEndIcon />} tone="hangup" disabled={original?.transferring ?? false} onClick={guard(() => call.hangup())} />
       </CallControls>}
-      {transfer && connected && !hasOther && !room ? (
-        <Appear>
-          <div>
-            <TransferForm call={call} onClose={closeTransfer} onError={onError} />
-          </div>
-        </Appear>
-      ) : null}
-      {adding && connected && canAdd ? (
-        <Appear>
-          <div>
-            <AddParticipantForm id={`add-${call.id}`} making run={n => phone.addParticipant(call, n)} onClose={closeAdd} onError={onError} />
-          </div>
-        </Appear>
-      ) : null}
     </CallSection>
   )
 }
