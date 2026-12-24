@@ -164,3 +164,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Quentin Valmori, 2026-12-24, for the check of the role and for the start refused without `OPENSIPS_DB_URL` with two roles. The members of a role, the saved providers, and `OPENSIPS_DB_URL` required with one role too: default choice made while implementing, not yet confirmed by Khaled Ferjani.
 - Why: row level security does not hold such a role, and nothing else says so. The role of `DATABASE_URL` has no right on the SIP server's tables: the old default would fail when the Gateway writes there, not when it starts.
 - Scope: `apps/gateway` (`main.ts`, `providers.ts`, `store/pg.ts`), `docker/pilot`. An install with `OPENSIPS_WS_URL` alone sets `OPENSIPS_DB_URL` before its update. With one role, a provider saved with `env:DATABASE_URL` still works. The role is read at the start only: a right given later is seen at the next start.
+
+## 2026-12-24, [Architecture] The picture of a colleague is an address on their Twake Workplace
+
+- Decision: the Gateway keeps the `email` and `workspaceUrl` of the `b2b.member.*` events, and gives with a colleague's name their email and the address of their picture, `https://<workspaceUrl>/public/avatar?fallback=404`. It neither fetches nor keeps the picture. `POST /people/lookup` gives the colleague who has a number.
+- Decided by: default choice made while implementing, not yet confirmed by Khaled Ferjani.
+- Why: these events already feed the names, and the Workplace is where the person sets their picture. The 404 lets the app show the initials.
+- Scope: `apps/gateway` (`member-events.ts`, `member-names.ts`, `app.ts`). A member already known gets both at their next event: an install that has members needs the platform to publish them again.
