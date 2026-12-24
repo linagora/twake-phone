@@ -1401,7 +1401,8 @@ route[meet_call] {
 		t_reply(482, "Loop Detected");
 		exit;
 	}
-	# Who calls: the extension, the operator's caller; `anonymous` for all who hide their number.
+	# Who calls: the extension in its organisation (`101@tenant`), the operator's caller, one whatever organisation they
+	# call; `anonymous` for all who hide their number.
 	$var(pin_who) = "other";
 	if ($avp(caller) =~ "^[A-Za-z0-9._+-]{1,64}$")
 		$var(pin_who) = $avp(caller);
@@ -1411,6 +1412,8 @@ route[meet_call] {
 		$var(pin_cap) = ${MEET_PIN_TRIES_ALL};
 		$var(m_cap) = ${MEET_CALLS_ALL};
 	}
+	if ($dlg_val(trunk) == NULL)
+		$var(pin_who) = $var(pin_who) + "@" + $avp(tenant);
 	# The calls to the access number at the same time, this one counted in, under a lock: of two calls at once, one
 	# counts the other. Its dialog leaves the profiles when it ends, refused or not.
 	get_static_lock("meet_count");

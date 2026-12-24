@@ -705,7 +705,7 @@ describe.skipIf(!hasEnvsubst)('docker/opensips', () => {
       return i
     }
     // The calls at the same time, this one counted in, under a lock; those who hide their number under the cap of all.
-    expect(call).toContain('$var(pin_cap) = 4;\n\t$var(m_cap) = 3;\n\tif ($var(pin_who) == "anonymous" || $var(pin_who) == "other") {\n\t\t$var(pin_cap) = 50;\n\t\t$var(m_cap) = 40;\n\t}')
+    expect(call).toContain('$var(pin_cap) = 4;\n\t$var(m_cap) = 3;\n\tif ($var(pin_who) == "anonymous" || $var(pin_who) == "other") {\n\t\t$var(pin_cap) = 50;\n\t\t$var(m_cap) = 40;\n\t}\n\tif ($dlg_val(trunk) == NULL)\n\t\t$var(pin_who) = $var(pin_who) + "@" + $avp(tenant);\n')
     expect(call).toContain('get_static_lock("meet_count");\n\tset_dlg_profile("meet_caller", "$var(pin_who)");\n\tset_dlg_profile("meet_all");\n\tget_profile_size("meet_caller", "$var(pin_who)", $var(m_mine));\n\tget_profile_size("meet_all", , $var(m_all));\n\trelease_static_lock("meet_count");')
     expect(call).toContain('if ($var(m_all) > 40) {')
     expect(at('t_reply(503, "Service Unavailable");')).toBeGreaterThan(at('route(meet_alert, "calls", $var(m_all), 40);'))
