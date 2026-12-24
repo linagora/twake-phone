@@ -5,6 +5,7 @@ import type { Call, TelephonyEvent } from '@twake/telephony-types'
 import { buildApp } from './app.js'
 import { StoreDirectory } from './directory.js'
 import { PgEventBus } from './events.js'
+import { createMetrics, type Metrics } from './metrics.js'
 import { WebPush } from './push.js'
 import { ProviderRegistry } from './registry.js'
 import { PgStore } from './store/pg.js'
@@ -91,6 +92,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('Gateways of one deployment, eac
     app: Awaited<ReturnType<typeof buildApp>>
     bus: PgEventBus
     store: PgStore
+    metrics: Metrics
     fake: ReturnType<ReturnType<typeof sipServer>['provider']>['fake']
     /** What goes away with a Gateway that is stopped. */
     stop: () => Promise<void>
@@ -114,12 +116,15 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('Gateways of one deployment, eac
       const { p, fake } = sip.provider()
       const factory: ProviderFactory<unknown> = { type: 'fake', create: () => p as unknown as TelephonyProvider }
       const registry = new ProviderRegistry([{ tenantId: tenant, type: 'fake', config: {} }], [factory])
+      const metrics = createMetrics()
       const app = await buildApp(registry, {
         store,
         bus,
         directory: new StoreDirectory(store),
         push: new WebPush({ store, key: Buffer.alloc(32, 7), subject: 'mailto:admin@example.test', allowEndpoint: u => u.origin === service.origin, agent: service.agent }),
-        providerLeaseMs: LEASE_MS
+        providerLeaseMs: LEASE_MS,
+        metrics,
+        sharedPlatform: true
       })
       registry.startAll()
       let stopped = false
@@ -138,7 +143,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('Gateways of one deployment, eac
         await bus.close()
         await store.close()
       }
-      const r = { app, bus, store, fake, stop, freeze }
+      const r = { app, bus, store, metrics, fake, stop, freeze }
       replicas.push(r)
       return r
     }
@@ -218,6 +223,39 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('Gateways of one deployment, eac
     await service.next(browser.id, m => m.data?.callId === 'w1')
     await wait(600)
     expect(pushed(browser.id)).toEqual(['call:w1'])
+  })
+
+  it('logs an alert of the whole platform on both replicas and counts it on the holder of the lease, and still logs it while none holds it', async () => {
+    const { seed, tenant, sip, both } = await deployment()
+    const replicas = await both()
+    const logged = replicas.map(() => 0)
+    replicas.forEach((r, i) => {
+      const warn = r.app.log.warn.bind(r.app.log)
+      r.app.log.warn = (...args: Parameters<typeof warn>) => {
+        if (String(args[1]).startsWith('platform alert')) logged[i]!++
+        return warn(...args)
+      }
+    })
+    const counted = async () => {
+      const texts = await Promise.all(replicas.map(r => r.metrics.render()))
+      return texts.reduce((n, text) => n + Number(/^twakephone_platform_alerts_total\{param="calls-all"\} (\d+)$/m.exec(text)![1]), 0)
+    }
+    const alert = (): TelephonyEvent => ({ type: 'alert.raised', timestamp: new Date().toISOString(), payload: { alert: { kind: 'voicemail', param: 'calls-all', scope: 'tenant', extension: '102', value: 30, threshold: 30 } } })
+    // The holder writes once its lease is old enough.
+    await wait(LEASE_MS * 3)
+    sip.emit('102', alert())
+    await until('the count', async () => (await counted()) === 1)
+    await wait(200)
+    expect([logged, await counted()]).toEqual([[1, 1], 1])
+
+    // The database out of reach of both: no lease holds.
+    for (const r of replicas) r.store.clock = async () => Promise.reject(new Error('database down'))
+    await wait(LEASE_MS * 3)
+    sip.emit('102', alert())
+    await until('both logs', () => logged.every(n => n === 2))
+    await wait(200)
+    expect(await counted()).toBe(1)
+    expect(await seed.listAlerts(tenant)).toEqual([])
   })
 
   describe.each([0, 1])('the replica %i of two goes away', gone => {

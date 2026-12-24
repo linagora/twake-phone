@@ -4,6 +4,9 @@ import type { Store } from './store/types.js'
 
 const seconds = (start: bigint) => Number(process.hrtime.bigint() - start) / 1e9
 
+/** The alerts (`param`) whose count is of the callers of every organisation together. */
+export const PLATFORM_ALERTS = ['meet-calls', 'pin-tries', 'calls-all', 'hidden-all']
+
 /**
  * What a Gateway measures. Labels say what kind of thing happened (a route template, a status), never who or which
  * call: a tenant, a user, an extension, a number or a call id would be one series each and would leak.
@@ -28,14 +31,14 @@ export const createMetrics = () => {
     registers: [register]
   })
   const dbErrors = new Counter({ name: 'twakephone_db_query_errors_total', help: 'Queries to the store that failed', registers: [register] })
-  const accessNumberAlerts = new Counter({
-    name: 'twakephone_access_number_alerts_total',
-    help: 'Alerts of the access number of the rooms, all organisations together: its calls at the same time, the tries of a PIN',
+  const platformAlerts = new Counter({
+    name: 'twakephone_platform_alerts_total',
+    help: 'Alerts about the callers of all organisations together: the access number of the rooms, the mailboxes',
     labelNames: ['param'],
     registers: [register]
   })
   // At 0 from the start: Prometheus's increase() misses a series that appears at 1.
-  for (const param of ['meet-calls', 'pin-tries']) accessNumberAlerts.inc({ param }, 0)
+  for (const param of PLATFORM_ALERTS) platformAlerts.inc({ param }, 0)
   const active = new Set<string>()
   new Gauge({
     name: 'twakephone_calls_active',
@@ -56,7 +59,7 @@ export const createMetrics = () => {
     socketOpened: () => sockets.inc(),
     socketClosed: () => sockets.dec(),
     providerError: () => providerErrors.inc(),
-    accessNumberAlert: (param: string) => accessNumberAlerts.inc({ param }),
+    platformAlert: (param: string) => platformAlerts.inc({ param }),
     call: (id: string, ended: boolean) => void (ended ? active.delete(id) : active.add(id)),
     /** The store, each of its methods timed, and counted when it rejects. */
     store: <S extends Store>(store: S): S =>

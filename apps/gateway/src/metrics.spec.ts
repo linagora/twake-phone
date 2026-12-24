@@ -34,7 +34,7 @@ const total = (text: string, name: string, where: Record<string, string> = {}) =
 
 type Fake = { push: (e: { extension: string; event: TelephonyEvent }) => void; end: () => void }
 /** A provider whose events the test sends when it wants, and whose originate can be made to fail. */
-const setup = async (opts: { originateFails?: boolean; historyFails?: boolean; subscribeFails?: boolean; sharedAccessNumber?: boolean } = {}) => {
+const setup = async (opts: { originateFails?: boolean; historyFails?: boolean; subscribeFails?: boolean; sharedPlatform?: boolean } = {}) => {
   const queue: { extension: string; event: TelephonyEvent }[] = []
   let wake: (() => void) | undefined
   let over = false
@@ -74,7 +74,7 @@ const setup = async (opts: { originateFails?: boolean; historyFails?: boolean; s
   if (opts.historyFails) store.listHistory = async () => { throw new Error('connection terminated') }
   const metrics = createMetrics()
   const registry = new ProviderRegistry([{ tenantId: 'acme-secret', type: 'fake', config: {} }], [factory])
-  const app = await buildApp(registry, { store, metrics, ...(opts.sharedAccessNumber ? { sharedAccessNumber: true } : {}) })
+  const app = await buildApp(registry, { store, metrics, ...(opts.sharedPlatform ? { sharedPlatform: true } : {}) })
   registry.startAll()
   await new Promise(r => setTimeout(r, 50))
   closers.push(async () => {
@@ -184,13 +184,13 @@ describe('what is measured', () => {
     expect(total(await lost.metrics.render(), 'twakephone_provider_errors_total')).toBeGreaterThanOrEqual(1)
   })
 
-  it("counts the alerts of the access number and logs them with no organisation named when several share it, and leaves them to the administrators when one has it", async () => {
-    const raised = (param: string, kind: 'meet' | 'limit' = 'meet') =>
-      ({ extension: '8000', event: { type: 'alert.raised', timestamp: '2026-12-25T10:00:00.000Z', payload: { alert: { kind, param, scope: 'tenant', number: '8000', value: 101, threshold: 100 } } } }) as { extension: string; event: TelephonyEvent }
-    const alerts = [raised('meet-calls'), raised('pin-tries'), raised('pin-tries'), raised('concurrent', 'limit')]
+  it('counts the alerts about every caller of the platform and logs them with no organisation named when several share it, and leaves them to the administrators of the only one', async () => {
+    const raised = (kind: 'meet' | 'voicemail', param: string) =>
+      ({ extension: '4242', event: { type: 'alert.raised', timestamp: '2026-12-25T10:00:00.000Z', payload: { alert: { kind, param, scope: 'tenant', ...(kind === 'meet' ? { number: '8000' } : { extension: '4242' }), value: 101, threshold: 100 } } } }) as { extension: string; event: TelephonyEvent }
+    const alerts = [raised('meet', 'meet-calls'), raised('meet', 'pin-tries'), raised('meet', 'pin-tries'), raised('voicemail', 'calls-all'), raised('voicemail', 'hidden-all'), raised('voicemail', 'hidden-calls')]
     const kept = async (store: MemoryStore) => (await store.listAlerts('acme-secret')).map(r => r.alert.param).sort()
 
-    const shared = await setup({ sharedAccessNumber: true })
+    const shared = await setup({ sharedPlatform: true })
     const logged: unknown[][] = []
     const warn = shared.app.log.warn.bind(shared.app.log)
     shared.app.log.warn = (...args: Parameters<typeof warn>) => {
@@ -198,24 +198,27 @@ describe('what is measured', () => {
       return warn(...args)
     }
     for (const a of alerts) shared.fake.push(a)
-    await expect.poll(() => kept(shared.store)).toEqual(['concurrent'])
+    await expect.poll(() => kept(shared.store)).toEqual(['hidden-calls'])
     const text = await shared.metrics.render()
-    expect(samples(text, 'twakephone_access_number_alerts_total')).toEqual([
+    expect(samples(text, 'twakephone_platform_alerts_total')).toEqual([
       { labels: { param: 'meet-calls' }, value: 1 },
-      { labels: { param: 'pin-tries' }, value: 2 }
+      { labels: { param: 'pin-tries' }, value: 2 },
+      { labels: { param: 'calls-all' }, value: 1 },
+      { labels: { param: 'hidden-all' }, value: 1 }
     ])
-    expect(JSON.stringify(logged.filter(([, message]) => /meet/.test(String(message))))).not.toContain('acme-secret')
-    const platform = logged.filter(([, message]) => /^platform alert/.test(String(message)))
-    expect(platform.map(([fields]) => fields)).toEqual([
-      { alert: { kind: 'meet', param: 'meet-calls', value: 101, threshold: 100 } },
-      { alert: { kind: 'meet', param: 'pin-tries', value: 101, threshold: 100 } },
-      { alert: { kind: 'meet', param: 'pin-tries', value: 101, threshold: 100 } }
+    expect(logged.filter(([, message]) => /alert: /.test(String(message))).map(([fields, message]) => [message, fields])).toEqual([
+      ['platform alert: meet meet-calls', { alert: { kind: 'meet', param: 'meet-calls', value: 101, threshold: 100 } }],
+      ['platform alert: meet pin-tries', { alert: { kind: 'meet', param: 'pin-tries', value: 101, threshold: 100 } }],
+      ['platform alert: meet pin-tries', { alert: { kind: 'meet', param: 'pin-tries', value: 101, threshold: 100 } }],
+      ['platform alert: voicemail calls-all', { alert: { kind: 'voicemail', param: 'calls-all', value: 101, threshold: 100 } }],
+      ['platform alert: voicemail hidden-all', { alert: { kind: 'voicemail', param: 'hidden-all', value: 101, threshold: 100 } }],
+      ['telephony alert: voicemail hidden-calls', expect.objectContaining({ tenantId: 'acme-secret' })]
     ])
 
     const alone = await setup()
     for (const a of alerts) alone.fake.push(a)
-    await expect.poll(() => kept(alone.store)).toEqual(['concurrent', 'meet-calls', 'pin-tries'])
-    expect(total(await alone.metrics.render(), 'twakephone_access_number_alerts_total')).toBe(0)
+    await expect.poll(() => kept(alone.store)).toEqual(['calls-all', 'hidden-all', 'hidden-calls', 'meet-calls', 'pin-tries'])
+    expect(total(await alone.metrics.render(), 'twakephone_platform_alerts_total')).toBe(0)
   })
 
   it('times the queries to the store, and counts those that fail', async () => {
