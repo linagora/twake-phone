@@ -1,13 +1,11 @@
 import { SdkProvider, TwakeBar } from '@linagora/twake-bar'
-import { Button, Chip, Stack, Typography, type ChipProps } from '@linagora/twake-mui'
+import { Button, Stack, Typography } from '@linagora/twake-mui'
 import { useAuth } from '../auth/AuthProvider.js'
 import { displayNameFor } from '../auth/oidc.js'
 import { useGateway } from '../gateway.js'
 import { useT } from '../i18n/useT.js'
 import { usePhone } from '../softphone.js'
-
-/** The softphone's registration, coloured by what it means for calls. */
-const PHONE_STATE_COLOR: Record<string, ChipProps['color']> = { registered: 'success', failed: 'error', unregistered: 'error' }
+import { StatusMenu } from './StatusMenu.js'
 
 /** The top bar of the Twake apps. */
 export const TopBar = ({ onSignOut }: { onSignOut: () => void }) => {
@@ -27,17 +25,7 @@ export const TopBar = ({ onSignOut }: { onSignOut: () => void }) => {
         </span>
         {me ? <span>{me.extension ? t('auth.extension', { extension: me.extension }) : t('auth.noExtension')}</span> : null}
       </Typography>
-      {phone.state !== 'off' ? (
-        <Chip
-          size="small"
-          variant="outlined"
-          color={PHONE_STATE_COLOR[phone.state]}
-          role="status"
-          data-testid="phone-state"
-          title={phone.detail ?? undefined}
-          label={t(`phone.${phone.state}`)}
-        />
-      ) : null}
+      <StatusMenu />
     </Stack>
   )
   const bar = (

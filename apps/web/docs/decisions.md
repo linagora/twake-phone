@@ -94,6 +94,13 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: rezk2ll (platform team), 2026-12-24.
 - Why: two places reading the status apart can show two answers.
 - Scope: `apps/web` (`presence.tsx`, `pages/CallRulesSettings.tsx`)
+
+## 2026-12-24, [UI] The status is chosen from the top bar
+
+- Decision: the state of the phone in the top bar opens a menu: available, or "do not disturb" for an hour, until tomorrow morning or without an end. The settings keep the message and any other end, and follow a change made in the bar or in another tab. The trouble of the phone shows before the status.
+- Decided by: rezk2ll (platform team), 2026-12-24, for a "do not disturb" at hand. The choices of the menu: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: a status three screens away is not used, and one that shows nowhere is forgotten.
+- Scope: `apps/web` (`presence.tsx`, `components/StatusMenu.tsx`, `pages/CallRulesSettings.tsx`)
 ## 2026-12-24, [UI] A person shows with the picture of their Twake Workplace
 
 - Decision: `PersonAvatar` shows the picture the Gateway gives, the initials when there is none or it does not load, and a phone for a number nobody is known to have. The colour comes from the email, so a person keeps it wherever they show. The people searched are the person's contacts in Common Contacts, which the app asks only through the Gateway (`POST /people/search`). In a search, a contact without a number shows, without a call button.
