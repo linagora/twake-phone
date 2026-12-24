@@ -1,9 +1,10 @@
 import '../../test/own-database.mjs'
 import pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { BY_KEY, FOR_ALL, FOR_ONE } from '../../test/tenant-isolation.js'
 import { watchTenants } from '../../test/tenant-watch.js'
 import { storeContract } from './contract.js'
-import { PgStore, TENANT_TABLES } from './pg.js'
+import { PgStore, SYSTEM_METHODS, TENANT_TABLES } from './pg.js'
 
 const system = process.env.TEST_DATABASE_URL
 
@@ -39,9 +40,14 @@ describe.skipIf(!system)('a PgStore with a role for the tenants and one for the 
     return tenants.watch(store)
   }, async () => tenants.watch(await open()))
 
-  it('reaches the rows of a tenant with the role of the tenants in a transaction of that tenant only', () => {
+  it('reaches the rows of a tenant with the role of the tenants, but for the methods that work across tenants', () => {
     // The whole contract ran above, watched.
-    expect([...tenants.outside]).toEqual([])
+    const { jobs, queue, byKey } = SYSTEM_METHODS
+    expect([...tenants.outside].sort()).toEqual([...jobs, ...queue, ...byKey].sort())
+  })
+
+  it('has a call in isolation.spec.ts for each method that reaches the rows of a tenant', () => {
+    expect([...tenants.reached].sort()).toEqual([...Object.keys(FOR_ONE), ...Object.keys(BY_KEY), ...FOR_ALL].sort())
   })
 
   it('gives the role of the tenants the tables that hold rows of a tenant, and no other', async () => {

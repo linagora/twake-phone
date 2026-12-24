@@ -237,9 +237,6 @@ const historyLock = (tenantId: string, userId: string) => `call_history|${tenant
 /** The window of matchCdrs (RECONCILE_EARLY_MS, RECONCILE_LATE_MS), in SQL: an erased entry would take a record in it. */
 const NEAR_WINDOW = "c.started_at >= h.started_at - interval '60 seconds' AND c.started_at <= coalesce(h.ended_at, h.started_at) + interval '60 seconds'"
 
-/** Local to the transaction, so that a pooled connection never carries the tenant on. */
-const settingTenant = (tenantId: string) => `SELECT set_config('app.org_id', ${pg.escapeLiteral(tenantId)}, true)`
-
 /** A deadlock's victim (40P01) or a serialization failure (40001): rolled back whole, safe to run again. */
 const retryable = (err: unknown) => {
   const code = (err as { code?: unknown } | null)?.code
@@ -1180,14 +1177,12 @@ export class PgStore implements ReplicaStore {
   async upsertTrunks(records: TrunkRecord[]) {
     if (!records[0]) return
     await this.inTransaction(records[0].tenantId, async client => {
-      for (const t of records) {
-        await client.query(settingTenant(t.tenantId))
+      for (const t of records)
         await client.query(
           `INSERT INTO trunk_configs (tenant_id, id, config, password_enc) VALUES ($1, $2, $3, $4)
            ON CONFLICT (tenant_id, id) DO UPDATE SET config = EXCLUDED.config, password_enc = EXCLUDED.password_enc`,
           [t.tenantId, t.id, JSON.stringify(t.config), t.passwordEnc ?? null]
         )
-      }
     })
   }
 
@@ -1420,27 +1415,34 @@ export class PgStore implements ReplicaStore {
     return rows[0] ? webhookOf(rows[0]) : null
   }
 
-  private queryAs<R extends pg.QueryResultRow = pg.QueryResultRow>(scope: Scope, text: string, values: unknown[]) {
-    return this.inTransaction(scope, client => client.query<R>(text, values))
+  private poolOf(scope: Scope) {
+    return typeof scope === 'string' ? this.pool : this.system(scope.system)
   }
 
   /** `run` can be called twice: once more after a deadlock or a serialization failure (retryable). */
-  private async inTransaction<T>(scope: Scope, run: (client: pg.PoolClient) => Promise<T>): Promise<T> {
+  private async twiceAtMost<T>(run: () => Promise<T>): Promise<T> {
     try {
-      return await this.transactionOnce(scope, run)
+      return await run()
     } catch (err) {
       if (!retryable(err)) throw err
       this.retried++
-      return this.transactionOnce(scope, run)
+      return run()
     }
   }
 
+  /** One statement: PostgreSQL makes it a transaction of its own. */
+  private queryAs<R extends pg.QueryResultRow = pg.QueryResultRow>(scope: Scope, text: string, values: unknown[]) {
+    return this.twiceAtMost(() => this.poolOf(scope).query<R>(text, values))
+  }
+
+  private inTransaction<T>(scope: Scope, run: (client: pg.PoolClient) => Promise<T>): Promise<T> {
+    return this.twiceAtMost(() => this.transactionOnce(scope, run))
+  }
+
   private async transactionOnce<T>(scope: Scope, run: (client: pg.PoolClient) => Promise<T>): Promise<T> {
-    const ofTenant = typeof scope === 'string'
-    const client = await (ofTenant ? this.pool : this.system(scope.system)).connect()
+    const client = await this.poolOf(scope).connect()
     try {
-      // One round trip for both, hence no parameter: PostgreSQL takes several statements only without any.
-      await client.query(ofTenant ? `BEGIN; ${settingTenant(scope)}` : 'BEGIN')
+      await client.query('BEGIN')
       const out = await run(client)
       await client.query('COMMIT')
       return out
