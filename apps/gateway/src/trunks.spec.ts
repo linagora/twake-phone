@@ -433,22 +433,29 @@ describe('trunk routes', () => {
     const logged: unknown[][] = []
     const refuse = (trunks: Trunk[]) => {
       const t = trunks.find(x => x.name === 'refused')
-      return t && Object.assign(new Error(`Trunk ${t.id}: refused`), { statusCode: 400, trunkId: t.id })
+      return t && Object.assign(new Error(`Trunk ${t.id}: refused`), { statusCode: 409, code: 'NUMBER_OTHER_TENANT', trunkId: t.id })
     }
-    const { app, admin, handed } = await setup({ store, key, refuse, logged })
+    const { app, as, admin, handed } = await setup({ store, key, refuse, logged })
     await vi.waitFor(() => expect(handed.filter(set => set.trunks.length)).toMatchObject([{ trunks: [{ id: 'good' }], dids: [{ id: 'alice' }] }]))
-    expect((await app.inject({ url: '/api/v1/admin/trunks/status', headers: admin })).json().active).toBe(true)
+    const status = async (headers = admin) => (await app.inject({ url: '/api/v1/admin/trunks/status', headers })).json()
+    const refusal = (id: string) => ({ id, code: 'NUMBER_OTHER_TENANT', message: `Trunk ${id}: refused` })
+    // Said even when the provider cannot say how the others are doing.
+    expect(await status()).toEqual({ available: false, active: true, items: [], refused: [refusal('bad'), refusal('worse')] })
+    expect(await status(as('root', 'twakephone-admin', 'B'))).not.toHaveProperty('refused')
     expect(logged.filter(([level]) => level === 'error').map(([, fields]) => (fields as { trunkId: string }).trunkId)).toEqual(['bad', 'worse'])
 
     // The other one still refused keeps neither a change nor a correction from being made; a trunk refused as it is
     // being saved is not left out in silence.
     expect((await write(app, 'good', { ...good, name: 'Renamed' })).statusCode).toBe(200)
     expect(handed.at(-1)!.trunks.map(t => t.id)).toEqual(['good'])
-    expect((await write(app, 'bad', { ...bad, name: 'refused', domain: 'other.example' })).statusCode).toBe(400)
-    expect((await write(app, 'good', { ...good, name: 'refused' })).statusCode).toBe(400)
+    expect((await write(app, 'bad', { ...bad, name: 'refused', domain: 'other.example' })).statusCode).toBe(409)
+    expect((await write(app, 'good', { ...good, name: 'refused' })).statusCode).toBe(409)
+    expect((await status()).refused).toEqual([refusal('bad'), refusal('worse')])
     expect((await write(app, 'bad', { ...bad, name: 'Corrected' })).statusCode).toBe(200)
+    expect((await status()).refused).toEqual([refusal('worse')])
     expect(handed.at(-1)).toMatchObject({ trunks: [{ id: 'good', name: 'Renamed' }, { id: 'bad' }], dids: [{ id: 'alice' }, { id: 'jean' }] })
     expect((await app.inject({ method: 'DELETE', url: '/api/v1/admin/trunks/worse', headers: admin })).statusCode).toBe(204)
+    expect(await status()).not.toHaveProperty('refused')
     expect(logged.filter(([level]) => level === 'error')).toHaveLength(2)
   })
 

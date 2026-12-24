@@ -15,7 +15,7 @@ import { createLogger, genReqId } from '@linagora/twake-node-telemetry'
 import { LiveKitError, PIN_DIGITS, maskNumber, splitParticipantId, verifyWebhook, type LiveKitConferenceBridge, type MeetApi, type MeetRoom, type ParticipantCall } from '@twake/conference-livekit'
 import { OUTBOUND_ALLOWED, REPLACES, classify, countryAllowed } from '@twake/provider-opensips'
 import type { DialedParticipant, MediaProvider, OperatorProvider, RoomCallGrantToken, SupervisionProvider, TelephonyProvider, VoicemailBox, VoicemailProvider, VoicemailSync } from '@twake/telephony-provider-sdk'
-import { EXTENSION_FORMAT, FRAUD_DEFAULTS, OUTBOUND_CAP_DEFAULTS, isReservedNumber, type CallDirection, type DidRange, type EmergencySite, type Endpoint, type ForwardingRules, type HistoryErasure, type Presence, type PresenceStatus, type RingGroup, type TelephonyEvent, type TrunkStatus, type User, type Voicemail } from '@twake/telephony-types'
+import { EXTENSION_FORMAT, FRAUD_DEFAULTS, OUTBOUND_CAP_DEFAULTS, isReservedNumber, type CallDirection, type DidRange, type EmergencySite, type Endpoint, type ForwardingRules, type HistoryErasure, type Presence, type PresenceStatus, type RingGroup, type TelephonyEvent, type TrunkRefusal, type TrunkStatus, type User, type Voicemail } from '@twake/telephony-types'
 import { adminPolicyFromEnv, isAdmin, isTrunkAdmin, platformOrganization, type AdminPolicy } from './admin.js'
 import { authenticatorFromEnv, TicketStore, type Authenticator, type Identity } from './auth.js'
 import { RateLimiter } from './rate-limiter.js'
@@ -1454,14 +1454,14 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
   /** The tenants whose provider has their trunks: the others' are saved and carry no call (GET /admin/trunks/status). */
   const trunksHanded = new Set<string>()
   /** The trunks each tenant's provider refused as they are kept: the others are handed over without them. */
-  const trunksRefused = new Map<string, ReadonlySet<string>>()
+  const trunksRefused = new Map<string, ReadonlyMap<string, TrunkRefusal>>()
   /**
    * Hands the set to the provider without the trunks it refuses, when they `mayBeLeftOut`: one saved before the
    * provider was there (which alone checks some of it) never keeps the others from their calls. The provider names the
    * trunk at fault (`trunkId`) and has written nothing then; any other failure is thrown.
    */
   const handTrunks = async (tenantId: string, setTrunks: NonNullable<TelephonyProvider['setTrunks']>, set: Awaited<ReturnType<typeof trunksFor>>, mayBeLeftOut: (trunkId: string) => boolean) => {
-    const refused = new Set<string>()
+    const refused = new Map<string, TrunkRefusal>()
     const kept = (x: { trunkId: string }) => !refused.has(x.trunkId)
     for (;;) {
       try {
@@ -1469,9 +1469,9 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         trunksRefused.set(tenantId, refused)
         return
       } catch (err) {
-        const trunkId = (err as { trunkId?: string }).trunkId
+        const { trunkId, code, message } = err as Error & { trunkId?: string; code?: string }
         if (!trunkId || refused.has(trunkId) || !set.trunks.some(t => t.id === trunkId) || !mayBeLeftOut(trunkId)) throw err
-        refused.add(trunkId)
+        refused.set(trunkId, { id: trunkId, code, message })
         if (!trunksRefused.get(tenantId)?.has(trunkId)) app.log.error({ err, tenantId, trunkId }, 'trunk refused by the provider: left out, with its numbers, until it is changed')
       }
     }
@@ -2362,13 +2362,15 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       // How each trunk is doing now (step 7): its registration and servers, as the SIP server says. `available`: false
       // when the provider cannot say (no control channel) or did not answer (logged): the screen says it does not know.
       // `active`: true once the provider has the trunks; false before: they are saved, and carry no call yet.
+      // `refused`: those it was handed without, and why, for an administrator to correct them.
       v1.get('/admin/trunks/status', async req => {
         const user = await trunkAdministrator(req)
         trunksOf(user.tenantId)
         const provider = providerOf(user.tenantId)
         if (!provider || !trunksHanded.has(user.tenantId)) return { available: false, active: false, items: [] }
-        if (!provider.getTrunkStatus) return { available: false, active: true, items: [] }
-        return { active: true, ...(await trunkStatusOf(user.tenantId, provider)) }
+        const status = provider.getTrunkStatus ? await trunkStatusOf(user.tenantId, provider) : { available: false, items: [] }
+        const refused = [...(trunksRefused.get(user.tenantId)?.values() ?? [])]
+        return { active: true, ...status, ...(refused.length ? { refused } : {}) }
       })
       v1.put<{ Params: { id: string } }>('/admin/trunks/:id', async (req, reply) => {
         const user = await trunkAdministrator(req)
