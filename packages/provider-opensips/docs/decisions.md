@@ -67,6 +67,12 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Why: the number called says whose call it is, so it can only be one organisation's. Two registrations of one address of record would take each other's calls. OpenSIPS keeps the set of each default trunk in memory: a set given again would send an organisation's emergency call through another's trunk.
 - Scope: trunks.ts, subscriber.ts, docker/opensips/{trunk,subscriber}.sql. Known limit: the first organisation to enter a number has it, and gets its calls when its trunk declares the operator's address; nothing here checks that the number is really its own. Where organisations manage their own trunks with the same operator, the platform has to confirm their numbers before their calls are opened.
 
+## 2026-12-24, [Architecture] Each socket of the phones has its address, and the name they are given is its own setting
+
+- Decision: WSS listens on `LISTEN_IP`, WS on `WS_LISTEN_IP` (`LISTEN_IP` by default), UDP on `UDP_LISTEN_IP` (the loopback by default). OpenSIPS announces `SIP_ADVERTISE` (`SIP_DOMAIN` by default), the only one of the two that must resolve.
+- Decided by: default choice, not yet confirmed.
+- Why: a proxy that ends TLS reaches WS from another machine, and only the user agents of the tests use UDP. The SIP domain of an organisation can be a name without a DNS record.
+- Scope: the sockets of the script, entrypoint.sh; docs/CONFIGURATION.md.
 ## 2026-12-24, [Architecture] A media session carries a TURN credential made for it
 
 - Decision: a provider given a relay (`turn`: its URLs, the shared secret, a life in seconds) adds it to the ICE servers of each session. The user name is `<end, seconds since 1970>:<extension>` and the password its HMAC-SHA1 with the secret, in base64: what coturn checks with `use-auth-secret`.
