@@ -94,3 +94,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Khaled Ferjani.
 - Why: the other Twake apps show people that way. A contact left out of a search would look like a contact the person does not have.
 - Scope: `apps/web` (`PersonAvatar.tsx`, `usePeopleSearch.ts`). The browser loads a picture only from the origins of `PLATFORM_ORIGINS`.
+
+## 2026-12-24, [UI] The lists show who each call is with
+
+- Decision: Recents and Voicemail show the picture of the person, else their initials, else a phone. In Recents an arrow says whether the call was made, received or missed, and the times line up.
+- Decided by: rezk2ll (platform team), 2026-12-24, for the pictures of the contacts and the look of Twake Space and Tasks. The details: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: a person is found faster by a picture and a colour than by reading each line.
+- Scope: `apps/web` (`pages/Recents.tsx`, `pages/Voicemail.tsx`, `ds/CallIcons`, `ds/HoverActions`, `ds/RowAvatar`)

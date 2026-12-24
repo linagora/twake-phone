@@ -107,8 +107,11 @@ describe('the Récents page', () => {
   })
 
   it('shows the name of a colleague with their number, and never on a hidden number or one\'s own conference', async () => {
-    await render([item('a', '103', { remoteName: 'Bob Durand' }), item('b', '104'), item('c', 'anonymous', { remoteName: 'X' }), item('d', '101', { conference: true, remoteName: 'Alice Martin' })])
+    await render([item('a', '103', { remoteName: 'Bob Durand' }), item('b', '104'), item('c', 'anonymous', { remoteName: 'X', remoteEmail: 'x@example.com', remoteAvatarUrl: 'https://example.com/x.png' }), item('d', '101', { conference: true, remoteName: 'Alice Martin' })])
     expect([...host.querySelectorAll('[data-testid="recent-number"]')].map(n => n.textContent)).toEqual(['Bob Durand (103)', '104', 'call.hiddenNumber', 'recents.conferenceMine'])
+    // Initials for a person with a name, a phone for a number alone; nothing tells who hides their number.
+    expect([...host.querySelectorAll('.MuiAvatar-root')].map(n => n.textContent)).toEqual(['BD', '', '', ''])
+    expect(host.querySelector('.MuiAvatar-root img')).toBeNull()
     expect(rows()[0]!.getAttribute('aria-label')).toMatch(/^recents\.callBack Bob Durand \(103\) \| /)
     await act(async () => rows()[0]!.click())
     expect(call).toHaveBeenCalledWith('103')
