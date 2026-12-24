@@ -1,0 +1,23 @@
+import { loginRequiredMessage } from '@linagora/twake-embed'
+import { isFramed } from '../embedded.js'
+import { isListed } from './platform.js'
+
+/** The page of the Workplace to go back to, in the address the Workplace app opens for a sign-in (`apps/workplace`). */
+const RETURN_PARAM = 'workplace'
+
+/**
+ * Framed, only the page around the app can show the identity provider: it is asked to. It answers nothing: it leaves, or
+ * stays when it cannot help.
+ */
+export const askWorkplaceToSignIn = () => window.parent.postMessage(loginRequiredMessage(), '*')
+
+/** Where to go back once signed in. Only a listed workplace: any site can write this address. */
+export const workplaceToReturnTo = (platformOrigins: string[] = []): string | null => {
+  const asked = new URLSearchParams(window.location.search).get(RETURN_PARAM)
+  if (!asked || isFramed() || !URL.canParse(asked)) return null
+  const url = new URL(asked)
+  return url.protocol === 'https:' && isListed(url.host, platformOrigins) ? url.href : null
+}
+
+/** Signed in: back to the Workplace, without this page in the history. */
+export const leaveFor = (workplace: string) => window.location.replace(workplace)
