@@ -690,6 +690,10 @@ export class PgStore implements ReplicaStore {
     return rows[0]?.at ? new Date(rows[0].at).toISOString() : undefined
   }
 
+  async numberChanged(tenantId: string, number: string) {
+    await this.queryAs(tenantId, "INSERT INTO number_changes (tenant_id, kind, first_number, last_number) VALUES ($1, 'did', $2, $2)", [tenantId, number])
+  }
+
   async knownOperatorCdrs(tenantId: string, operator: string, ids: readonly string[]) {
     if (!ids.length) return []
     const { rows } = await this.queryAs<{ id: string }>(tenantId, 'SELECT id FROM operator_cdrs WHERE tenant_id = $1 AND operator = $2 AND id = ANY($3::text[])', [tenantId, operator, ids])

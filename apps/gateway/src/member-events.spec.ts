@@ -45,6 +45,26 @@ describe('MemberAccounts', () => {
     expect(changes).toHaveLength(1)
   })
 
+  it('says when who has which work number may have changed, and only then', async () => {
+    const { accounts, send } = setup()
+    const told: string[] = []
+    accounts.onNumbersChange(tenantId => told.push(tenantId))
+    const tells = async (event: string, username: string, fields: object = {}) => {
+      told.length = 0
+      await send(event, username, fields)
+      return told
+    }
+    expect(await tells('created', 'alice', { extension: '201', workPhone: '+33199000101' })).toEqual(['acme'])
+    expect(await tells('updated', 'alice', { displayName: 'Alice Martin', workPhone: '+33199000101' })).toEqual([])
+    expect(await tells('updated', 'alice', { workPhone: '+33199000102' })).toEqual(['acme'])
+    expect(await tells('updated', 'alice', { extension: '202' })).toEqual(['acme'])
+    // Bob has no extension: his number is no longer shared once he is disabled.
+    expect(await tells('created', 'bob', { workPhone: '+33199000102' })).toEqual(['acme'])
+    expect(await tells('disabled', 'bob')).toEqual(['acme'])
+    expect(await tells('enabled', 'bob')).toEqual(['acme'])
+    expect(await tells('deleted', 'bob')).toEqual(['acme'])
+  })
+
   it('keeps the extension a member had before their first event, until an event says otherwise', async () => {
     const { store, send, extensionOf } = setup()
     await store.upsertMapping({ tenantId: 'acme', userId: 'uuid-alice', extension: '201' })

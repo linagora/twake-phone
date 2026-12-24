@@ -267,3 +267,17 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Crash-- (CTO), 2026-12-24, in review, for the version and the index.
 - Why: the common settings raise the version at each change, and ask their consumers to compare it. When they send everyone's settings again, each message carries the time it is sent, so settings read before a change could undo it. The person is found by email, not by `nickname`: the message has no `uuid`, and a username is not unique across organisations.
 - Scope: `apps/gateway` (`user-language.ts`, `store/`, `migrations/031_member_email.sql`).
+
+## 2026-12-24, [Product] The work number of a member rings their extension
+
+- Decision: the work number that a `b2b.member.*` event gives is a direct number of the member's extension, with nothing to enter by hand. It goes on the trunk whose blocks of numbers have it, else on the trunk of a range of direct numbers that covers it. A number that neither covers (a mobile, a number at another operator) is left alone: it does not ring the extension and is never presented. When an administrator gave the same number a target, the administrator's entry wins. A member who is disabled, deleted or without an extension gets nothing, and a number that several members have rings none of them.
+- Decided by: default choice, not yet confirmed by Quentin Valmori.
+- Why: the platform already knows the number and the extension of each member, so nobody enters them twice.
+- Scope: `apps/gateway` (`work-numbers.ts`, `member-events.ts`, `app.ts`, `operator.ts`), `packages/provider-opensips` (`trunks.ts`, `index.ts`), `docker/opensips`.
+  - These numbers are computed, never stored: `GET /admin/dids` does not list them, `GET /admin/numbers/free` counts them as taken.
+  - A range by last digits that covers one is cut around it before the SIP server gets it, so no number is in two ranges there. The number keeps the fallback of that range.
+  - The member presents their work number when they call out, unless an administrator gave their extension a number: that one stays presented.
+  - A number that another organisation has is left out and logged, and the trunk stays. It is tried again at the next change of the organisation, or at the next start.
+  - The number of a site has to be in a range an administrator entered: a work number that only a block covers can go with its member.
+  - Changes reach the SIP server about a second after the event, together.
+  - A record of the operator older than the last change of a work number enters nobody's history.

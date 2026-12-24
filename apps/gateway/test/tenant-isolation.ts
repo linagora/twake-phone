@@ -140,6 +140,7 @@ export const FOR_ONE: Calls = {
   numbersErasedAt: async ({ s, of }) => [...(await s.numbersErasedAt(A, [of.goneNumber]))],
   erasedCalls: ({ s }) => s.erasedCalls(A, BEFORE, AFTER),
   numberChangedAt: async ({ s, of }) => [await s.numberChangedAt(A, of.goneExtension, 'none'), await s.numberChangedAt(A, 'none', of.did)],
+  numberChanged: ({ s, of }) => s.numberChanged(A, of.did),
   knownOperatorCdrs: ({ s, of }) => s.knownOperatorCdrs(A, 'ovh', [of.cdr.id]),
   addOperatorCdrs: ({ s, r }) => s.addOperatorCdrs(A, 'ovh', [r.cdr, { ...r.cdr, id: 'new' }]),
   pendingOperatorCdrs: ({ s }) => s.pendingOperatorCdrs(A, 'ovh', FUTURE, 9),

@@ -8,6 +8,7 @@ import { buildApp, restoreRefusalOf } from './app.js'
 import { TicketStore } from './auth.js'
 import { StoreDirectory } from './directory.js'
 import { EventBus } from './events.js'
+import { MemberAccounts } from './member-events.js'
 import { OPERATOR_KEPT_MS, OperatorSync, erasedNumbersOf, matchesFallback } from './operator.js'
 import { ProviderRegistry } from './registry.js'
 import { MemoryStore } from './store/memory.js'
@@ -621,6 +622,36 @@ describe('what the platform keeps in step with the operator', () => {
     expect((await store.listHistory('A', 'lea')).items.map(e => e.remoteNumber)).toEqual(['+33639980004'])
   })
 
+  it('knows whom a work number rings, enters no record of before in the history of whom it rings now, and erases it with their history', async () => {
+    const { f, store, sync, advance, at } = await setup()
+    await store.upsertTrunks([{ tenantId: 'A', id: 'main', config: config({ operator: { lines: [LINE] } }) }])
+    await store.upsertDid({ tenantId: 'A', id: 'team', trunkId: 'main', first: '+33199000101', last: '+33199000109', suffixDigits: 3 })
+    await store.upsertMapping({ tenantId: 'A', userId: 'lea', extension: '101' })
+    const called = async (calling: string) => {
+      f.addConsumption(ACCOUNT, LINE, { calling, called: '0033199000101', creationDatetime: new Date(at() - 60_000).toISOString().replace('Z', '+00:00'), duration: 0, wayType: 'incoming' })
+      await sync.round('A')
+      advance(61_000)
+      await sync.round('A')
+    }
+    const members = new MemberAccounts({ store, reserved: async () => [] })
+    await members.apply('b2b.member.created', { organizationId: 'A', uuid: 'jean', username: 'jean', extension: '205', workPhone: '+33199000101', timestamp: new Date(at()).toISOString() })
+    await called('0033639980002')
+    expect((await store.listHistory('A', 'jean')).items).toEqual([])
+    advance(600_000)
+    await called('0033639980004')
+    expect((await store.listHistory('A', 'jean')).items.map(e => e.remoteNumber)).toEqual(['+33639980004'])
+    expect(await erasedNumbersOf(store, 'A', 'jean')).toEqual(['+33199000101'])
+    expect(await restoreRefusalOf(store)('A', '+33199000101', 'main')).toBe('loop')
+    // Jean loses it: the number rings Lea, who never sees the calls he was given.
+    advance(600_000)
+    await members.apply('b2b.member.updated', { organizationId: 'A', uuid: 'jean', username: 'jean', workPhone: '', timestamp: new Date(at()).toISOString() })
+    await called('0033639980005')
+    expect((await store.listHistory('A', 'lea')).items).toEqual([])
+    advance(600_000)
+    await called('0033639980006')
+    expect((await store.listHistory('A', 'lea')).items.map(e => e.remoteNumber)).toEqual(['+33639980006'])
+  })
+
   it('writes a call the operator alone had and forwarded to the fallback as missed, forwarded (second review 10b, n°4)', async () => {
     const { f, store, sync, advance } = await setup()
     await store.upsertTrunks([{ tenantId: 'A', id: 'main', config: config({ operator: { lines: [LINE] } }) }])
@@ -1109,7 +1140,7 @@ describe('the routes of the operator', () => {
   })
 
   it('refuses a fallback before the inside one ends, without its number, to a number of the platform, on a line another trunk keeps another one on, or without an operator', async () => {
-    const { app, admin } = await setup()
+    const { app, admin, store } = await setup()
     const refused = async (operator: unknown, id = 'main', over: Partial<TrunkInput> = {}) => {
       const r = await app.inject({ method: 'PUT', url: `/api/v1/admin/trunks/${id}`, headers: admin, payload: { ...trunk, ...over, operator } })
       return [r.statusCode, r.json().code, r.json().message.split(':')[0]]
@@ -1126,6 +1157,10 @@ describe('the routes of the operator', () => {
     expect((await app.inject({ method: 'PUT', url: '/api/v1/admin/trunks/main', headers: admin, payload: trunk })).statusCode).toBe(201)
     expect((await app.inject({ method: 'PUT', url: '/api/v1/admin/dids/desk', headers: admin, payload: { trunkId: 'main', first: '+33199000101', target: '101' } })).statusCode).toBe(201)
     expect(await refused({ lines: [LINE], fallback: { number: '+33199000101', onUnavailable: true } })).toEqual([409, 'OPERATOR_FALLBACK_LOOP', 'operator.fallback.number'])
+    // Nor the work number of a member, which its blocks cover.
+    const userId = (await store.getMappingByExtension('A', '101'))!.userId
+    await store.putOperatorState('A', `member:${userId}`, { workPhone: '+33199000105' })
+    expect(await refused({ lines: [LINE], fallback: { number: '+33199000105', onUnavailable: true } }, 'main', { numbers: [{ first: '+33199000105', last: '+33199000105' }] })).toEqual([409, 'OPERATOR_FALLBACK_LOOP', 'operator.fallback.number'])
     // Nor a line of a trunk, nor the number a trunk presents (review 10b, n°26).
     expect(await refused({ lines: [LINE, LINE2], fallback: { number: '+33199000200', onUnavailable: true } })).toEqual([409, 'OPERATOR_FALLBACK_LOOP', 'operator.fallback.number'])
     expect(await refused({ lines: [LINE2], fallback: { number: '+33199000100', onUnavailable: true } })).toEqual([409, 'OPERATOR_FALLBACK_LOOP', 'operator.fallback.number'])

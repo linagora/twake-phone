@@ -802,10 +802,12 @@ export interface Store {
   erasedCalls(tenantId: string, from: string, to: string): Promise<ErasedCall[]>
   /**
    * When an extension, or the range of direct numbers `number` (E.164) is in, last changed hands (second review 10b,
-   * n°3): a mapping deleted or given another extension, a range changed or deleted, or either taken again after.
-   * Undefined when neither did in the last days.
+   * n°3): a mapping deleted or given another extension, a range changed or deleted, or either taken again after, or a
+   * number given to numberChanged. Undefined when neither did in the last days.
    */
   numberChangedAt(tenantId: string, extension: string, number: string): Promise<string | undefined>
+  /** Records that the work number of a member (E.164) changes hands now, for numberChangedAt: no range changes then. */
+  numberChanged(tenantId: string, number: string): Promise<void>
 
   /** Which of these ids of the operator's records (step 10b) the store keeps already. */
   knownOperatorCdrs(tenantId: string, operator: string, ids: readonly string[]): Promise<string[]>

@@ -265,6 +265,10 @@ export class MemoryStore implements ReplicaStore {
     return at
   }
 
+  async numberChanged(tenantId: string, number: string) {
+    this.changed(tenantId, 'did', number, number)
+  }
+
   async knownOperatorCdrs(tenantId: string, operator: string, ids: readonly string[]) {
     return ids.filter(id => this.operatorCdrs.has(key(tenantId, operator, id)))
   }

@@ -424,6 +424,10 @@ export const storeContract = (name: string, make: () => Promise<Store>, replica:
       await s.upsertDid({ tenantId: 'A', id: 'third', trunkId: 'main', first: '+33199000401', last: '+33199000401', target: '107' })
       await s.deleteTrunk('A', 'main')
       expect(await s.numberChangedAt('A', '107', '+33199000401')).toBeDefined()
+      // The work number of a member, which no range keeps: that number alone.
+      await s.numberChanged('A', '+33199000501')
+      expect(await s.numberChangedAt('A', '108', '+33199000501')).toBeDefined()
+      expect([await s.numberChangedAt('A', '108', '+33199000502'), await s.numberChangedAt('B', '108', '+33199000501')]).toEqual([undefined, undefined])
       // Kept a few days only, whatever the operator (third review 10b, n°3).
       await s.purgeErasures(new Date(Date.now() - 60_000).toISOString())
       expect(await s.numberChangedAt('A', '102', '+33199000102')).toBeDefined()

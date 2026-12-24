@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto'
-import type { OperatorFallback, OperatorForward, OperatorLineForwards, WebhookForwardTarget, WebhookTrunkFallback } from '@twake/telephony-types'
+import type { DidRange, OperatorFallback, OperatorForward, OperatorLineForwards, WebhookForwardTarget, WebhookTrunkFallback } from '@twake/telephony-types'
 import { OperatorError, type OperatorErrorCode, type OperatorProvider } from '@twake/telephony-provider-sdk'
 import { e164Of } from './e164.js'
 import { RECONCILE_EARLY_MS, RECONCILE_LATE_MS, directNumbersOf, extensionOfDid, localOf, matchCdrs, remoteOf } from './reconcile.js'
 import type { ErasedCallsKept, HistoryEntry, HistoryNearQuery, OperatorCdrOutcome, OperatorCdrRecord, OperatorCdrStats, Store, TrunkRecord, UserMapping } from './store/types.js'
+import { readWorkNumbers, withWorkNumbers } from './work-numbers.js'
 
 /** How often the operator is read (fallbacks, records of calls): every 10 minutes. */
 export const OPERATOR_SYNC_MS = 600_000
@@ -954,13 +955,13 @@ export class OperatorSync {
     const operator = this.options.operators.get(tenantId)!
     const store = this.options.store
     const readBefore = this.iso(this.now() - (this.options.settleMs ?? OPERATOR_SETTLE_MS))
-    let dids: Awaited<ReturnType<Store['listDids']>> | undefined
+    let dids: DidRange[] | undefined
     const holders = new Map<string, UserMapping | null>()
     const erasures = new Map<string, string | undefined>()
     const holderOf = async (r: OperatorCdrRecord) => {
       const local = localOf(r)
       if (!local) return null
-      dids ??= await store.listDids(tenantId)
+      dids ??= withWorkNumbers(await store.listDids(tenantId), await readWorkNumbers(store, tenantId))
       const extension = extensionOfDid(dids, local)
       if (!extension) return null
       if (!holders.has(extension)) holders.set(extension, await store.getMappingByExtension(tenantId, extension))
@@ -1219,7 +1220,7 @@ export class OperatorSync {
  */
 export const erasedNumbersOf = async (store: Store, tenantId: string, userId: string) => {
   const mapping = await store.getMappingByUser(tenantId, userId)
-  return mapping ? directNumbersOf(await store.listDids(tenantId), mapping.extension) : []
+  return mapping ? directNumbersOf(withWorkNumbers(await store.listDids(tenantId), await readWorkNumbers(store, tenantId)), mapping.extension) : []
 }
 
 /** The records the platform should have had a call for (FR-D4): reconciled, or not; the rest apart (second review 10b, n°5). */
