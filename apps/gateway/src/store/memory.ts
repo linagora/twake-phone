@@ -4,7 +4,7 @@ import type { WebhookEventType } from '@twake/telephony-types'
 import { randomBytes } from 'node:crypto'
 import { EMPTY_OUTBOUND, outboundVersion, staleOutbound } from '../outbound.js'
 import { e164Of } from '../e164.js'
-import { decided, inOrder, meets, within, type NumberBlock, type NumberDecisionRecord } from '../number-claims.js'
+import { claimsOf, confirmedInUse, decided, inOrder, meets, within, type NumberBlock, type NumberDecisionRecord } from '../number-claims.js'
 import { RECONCILE_EARLY_MS, RECONCILE_LATE_MS, remoteOf } from '../reconcile.js'
 
 const key = (...parts: string[]) => parts.join('\u0000')
@@ -55,6 +55,7 @@ export class MemoryStore implements ReplicaStore {
   private trunks: TrunkRecord[] = []
   private dids = new Map<string, DidRecord>()
   private numberDecisions: NumberDecisionRecord[] = []
+  private numbersInUseConfirmed = false
   private sites = new Map<string, SiteRecord>()
   private callFlows = new Map<string, CallFlowRecord>()
   private recordings = new Map<string, RecordingRecord>()
@@ -758,6 +759,18 @@ export class MemoryStore implements ReplicaStore {
 
   async keepNumberDecisions(tenantId: string, kept: readonly NumberBlock[]) {
     this.changeNumberDecisions(tenantId, mine => within(mine, kept))
+  }
+
+  async confirmNumbersInUse(by: Pick<NumberDecisionRecord, 'decidedAt' | 'decidedBy'>) {
+    if (this.numbersInUseConfirmed) return undefined
+    const dids = [...this.dids.values()]
+    const claims = this.trunks.flatMap(t =>
+      claimsOf([{ id: t.id, defaultNumber: t.config.defaultNumber, numbers: t.config.numbers }], dids.filter(d => d.tenantId === t.tenantId)).map(c => ({ first: c.first, last: c.last, tenantId: t.tenantId }))
+    )
+    const { decisions, conflicts } = confirmedInUse(claims, this.numberDecisions, { ...by, decidedAt: new Date(by.decidedAt).toISOString() })
+    this.numberDecisions = decisions
+    this.numbersInUseConfirmed = true
+    return conflicts
   }
 
   private changeNumberDecisions(tenantId: string, change: (mine: NumberDecisionRecord[]) => NumberDecisionRecord[]) {

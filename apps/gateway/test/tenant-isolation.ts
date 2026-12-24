@@ -280,5 +280,5 @@ export const KEY_TAKEN: Calls = {
 /** Methods that work on the rows of every organisation at once: the start, the periodic jobs and the webhook queue. */
 export const FOR_ALL = [
   'listProviders', 'listTenantIntegrations', 'purgeAlerts', 'purgeErasures', 'purgeOperatorCdrs', 'purgeSupervisionLog', 'purgeWebhookDeliveries', 'deletePurgedRecordings',
-  'claimWebhookDeliveries', 'sweepWebhookDeliveries', 'listAllNumberDecisions', 'decideNumbers'
+  'claimWebhookDeliveries', 'sweepWebhookDeliveries', 'listAllNumberDecisions', 'decideNumbers', 'confirmNumbersInUse'
 ]
