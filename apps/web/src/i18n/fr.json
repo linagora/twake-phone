@@ -7,7 +7,6 @@
   "nav.settings": "Réglages",
   "auth.loading": "Connexion en cours…",
   "auth.signin": "Se connecter",
-  "auth.signout": "Se déconnecter",
   "auth.welcome": "Bienvenue sur TwakePhone. Connectez-vous avec votre compte Twake pour passer et recevoir des appels.",
   "auth.error": "La connexion a échoué : {reason}",
   "auth.extension": "Poste {extension}",

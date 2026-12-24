@@ -2,19 +2,19 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { LoginRequiredError, onSessionEndedElsewhere, resumeSession, type SignInResult } from '@linagora/twake-oidc'
+import { LoginRequiredError, onSessionEndedElsewhere, resumeSession, signInWithPopup, type SignInResult } from '@linagora/twake-oidc'
 import { AuthProvider, useAuth } from './AuthProvider.js'
 
 vi.mock('@linagora/twake-oidc', async importOriginal => ({
   ...(await importOriginal<typeof import('@linagora/twake-oidc')>()),
   relayCallback: () => false,
   resumeSession: vi.fn(),
+  signInWithPopup: vi.fn(),
   onSessionEndedElsewhere: vi.fn()
 }))
 
-const { framed, leaveFor } = vi.hoisted(() => ({ framed: vi.fn(() => false), leaveFor: vi.fn() }))
+const { framed } = vi.hoisted(() => ({ framed: vi.fn(() => false) }))
 vi.mock('../embedded.js', () => ({ isFramed: framed }))
-vi.mock('./workplace.js', async importOriginal => ({ ...(await importOriginal<typeof import('./workplace.js')>()), leaveFor }))
 
 const ORIGINS = ['https://*.example.org']
 
@@ -48,7 +48,6 @@ describe('AuthProvider', () => {
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
     framed.mockReturnValue(false)
-    leaveFor.mockClear()
     window.history.replaceState(null, '', '/')
   })
 
@@ -70,28 +69,21 @@ describe('AuthProvider', () => {
     expect(window.location.pathname + window.location.search).toBe('/?dial=101')
   })
 
-  it('framed, asks the page around it to sign the person in', async () => {
-    framed.mockReturnValue(true)
-    const post = vi.spyOn(window.parent, 'postMessage').mockImplementation(() => undefined)
-    vi.mocked(resumeSession).mockRejectedValue(new LoginRequiredError('/'))
-    await mount()
-    expect(post).toHaveBeenCalledExactlyOnceWith({ type: 'twake-embed:login-required' }, '*')
-  })
-
-  it('framed, asks nothing when the identity provider cannot be reached: the page says why', async () => {
-    framed.mockReturnValue(true)
-    const post = vi.spyOn(window.parent, 'postMessage').mockImplementation(() => undefined)
+  it('says why when the identity provider cannot be reached', async () => {
     vi.mocked(resumeSession).mockRejectedValue(new Error('unreachable'))
     await mount()
     expect(auth.state).toEqual({ status: 'anonymous', error: 'unreachable' })
-    expect(post).not.toHaveBeenCalled()
   })
 
-  it('opened by the Workplace to sign in, goes back to it', async () => {
-    window.history.replaceState(null, '', `/?workplace=${encodeURIComponent('https://alice.example.org/#/bridge/')}`)
-    vi.mocked(resumeSession).mockResolvedValue({ tokenSet: { access_token: 'first' }, userinfo: { sub: 'alice' } } as unknown as SignInResult)
+  it('framed, waits for the click of the person and signs them in in a popup', async () => {
+    framed.mockReturnValue(true)
+    vi.mocked(resumeSession).mockRejectedValue(new LoginRequiredError('/'))
+    vi.mocked(signInWithPopup).mockResolvedValue({ tokenSet: { access_token: 'first' }, userinfo: { sub: 'alice' } } as unknown as SignInResult)
     await mount()
-    expect(leaveFor).toHaveBeenCalledExactlyOnceWith('https://alice.example.org/#/bridge/')
-    expect(auth.state.status).toBe('loading')
+    expect(auth.state).toEqual({ status: 'anonymous' })
+    expect(signInWithPopup).not.toHaveBeenCalled()
+    await act(() => auth.signIn())
+    expect(signInWithPopup).toHaveBeenCalledOnce()
+    expect(auth.state.status).toBe('signed-in')
   })
 })
