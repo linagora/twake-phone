@@ -89,19 +89,29 @@ const goesOut = async (from, other, dialled, number) => {
   expect('the number presented', header(at.invite, 'from').includes(`sip:${number}@`), header(at.invite, 'from'))
   expect("nothing on the other organisation's trunk", !sentTo(other.operator, call))
 }
-/** A call of `operator` to `number` rings 101 of `to`, never that of `other`. */
-const comesIn = async (operator, number, to, other) => {
-  const placed = await operator.call(number)
+/** A call of `operator` to `number` rings `ext` of `to`, never that of `other`. */
+const comesIn = async (operator, number, to, other, { ext = '101', ...options } = {}) => {
+  const placed = await operator.call(number, options)
   const answer = await placed.final
   expect('answered', answer.status === 200, answer.first)
-  expect('its 101 rang', rang(to.phones['101'], placed.callId))
-  expect("the other organisation's 101 did not", !rang(other.phones['101'], placed.callId))
+  expect(`its ${ext} rang`, rang(to.phones[ext], placed.callId))
+  expect(`the other organisation's ${ext} did not`, !rang(other.phones[ext], placed.callId))
   expect('BYE', (await placed.hangup()).status === 200)
 }
+/** A call of `operator` to `number` is answered `status`, and rings nobody. */
+const isRefused = async (operator, number, status, options) => {
+  const placed = await operator.call(number, options)
+  const answer = await placed.final
+  expect(`the call to ${number}`, answer.status === status, answer.first)
+  for (const o of orgs) for (const p of Object.values(o.phones)) expect(`${p.user} of ${o.tenantId} did not ring`, !rang(p, placed.callId))
+}
+/** A second number of acme, to its 102, that no call reaches before the steps about it. */
+const second = { ...acme.did, id: 'second', first: '+33199000402', last: '+33199000402', target: '102' }
 
 try {
   await step('both organisations register their trunk with the same operator', async () => {
-    for (const o of [acme, beta]) await o.tables.set([o.trunk], [o.did])
+    await acme.tables.set([acme.trunk], [acme.did, second])
+    await beta.tables.set([beta.trunk], [beta.did])
     await reload()
     for (const o of [acme, beta]) await o.operator.registered(1)
     for (const o of orgs) for (const p of Object.values(o.phones)) expect(`registration of ${p.user}`, (await p.register()) === 200)
@@ -125,10 +135,13 @@ try {
 
   await step("a server only beta declares reaches beta's number, and not acme's (404)", async () => {
     await comesIn(betaOnly, beta.did.first, beta, acme)
-    const placed = await betaOnly.call(acme.did.first)
-    const answer = await placed.final
-    expect("acme's number", answer.status === 404, answer.first)
-    expect("acme's 101 did not ring", !rang(acme.phones['101'], placed.callId))
+    await isRefused(betaOnly, acme.did.first, 404)
+  })
+
+  await step("the Request-URI and the To name two organisations: the call is the Request-URI's, or nobody's (404)", async () => {
+    await comesIn(acme.operator, beta.did.first, acme, beta, { ruri: acme.did.first })
+    await comesIn(acme.operator, acme.did.first, beta, acme, { ruri: beta.did.first })
+    await isRefused(betaOnly, beta.did.first, 404, { ruri: acme.did.first })
   })
 
   await step("a call out leaves by the trunk of the caller's organisation, with its number", async () => {
@@ -150,6 +163,30 @@ try {
     expect('the registration', registration === '409 REGISTRATION_OTHER_TENANT', String(registration))
     await reload()
     await comesIn(beta.operator, beta.did.first, beta, acme)
+  })
+
+  await step('while the database does not answer, a call to a number not read yet gets 503, and rings once it does', async () => {
+    const locker = new pg.Client({ connectionString: DB_URL })
+    await locker.connect()
+    try {
+      await locker.query('BEGIN')
+      await locker.query('LOCK TABLE dids IN ACCESS EXCLUSIVE MODE')
+      await isRefused(acme.operator, second.first, 503)
+      await isRefused(acme.operator, beta.did.first, 503, { ruri: second.first })
+    } finally {
+      await locker.query('ROLLBACK').catch(() => undefined)
+      await locker.end()
+    }
+    await comesIn(acme.operator, second.first, acme, beta, { ext: '102' })
+  })
+
+  await step('a number that goes from acme to beta rings at beta from the next call', async () => {
+    await comesIn(acme.operator, second.first, acme, beta, { ext: '102' })
+    await acme.tables.set([acme.trunk], [acme.did])
+    await beta.tables.set([beta.trunk], [beta.did, second])
+    await reload()
+    await mi('cache_remove_chunk', { glob: 'did_org:*' })
+    await comesIn(acme.operator, second.first, beta, acme, { ext: '102' })
   })
 
   await step('while the trunks cannot be read, 112 leaves by the trunk of its own organisation, and by none without one', async () => {
