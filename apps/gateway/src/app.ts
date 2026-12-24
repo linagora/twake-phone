@@ -2456,6 +2456,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       }
       v1.get('/admin/trunks', async req => {
         const user = await trunkAdministrator(req)
+        // Alone on its line, here and below: it refuses at once an organisation whose provider takes no trunks.
         trunksOf(user.tenantId)
         return { items: (await store.listTrunks(user.tenantId)).map(publicTrunk) }
       })
@@ -2490,7 +2491,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       })
       v1.put<{ Params: { id: string } }>('/admin/trunks/:id', async (req, reply) => {
         const user = await trunkWriter(req, trunkWrites)
-        const apply = trunksOf(user.tenantId)
+        trunksOf(user.tenantId)
         const id = req.params.id
         if (!TRUNK_ID.test(id)) throw Object.assign(new Error('id: lower case letters, digits and dashes, 32 at most'), { statusCode: 400, code: 'TRUNK_INVALID' })
         // Before the turn: a slow DNS would hold the organisation's other changes, or outlast the turn.
@@ -2556,7 +2557,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
           const updated = (t: TrunkRecord) => (t.id === id ? record : (unmarked.find(u => u.id === t.id) ?? t))
           const next = current ? records.map(updated) : [...records.map(updated), record]
           // The marks moved together, or not at all.
-          await changeTrunks(user.tenantId, apply, next, dids, () => store.upsertTrunks([...unmarked, record]))
+          await changeTrunks(user.tenantId, trunksOf(user.tenantId), next, dids, () => store.upsertTrunks([...unmarked, record]))
           return { record, created: !current, before: current }
         })
         // The state read before the change is no longer theirs: the screen reads it again at once.
@@ -2584,7 +2585,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         })
       v1.delete<{ Params: { id: string } }>('/admin/trunks/:id', async (req, reply) => {
         const user = await trunkWriter(req, trunkWrites)
-        const apply = trunksOf(user.tenantId)
+        trunksOf(user.tenantId)
         const gone = await inTurn(user.tenantId, async () => {
           const records = await store.listTrunks(user.tenantId)
           const current = records.find(t => t.id === req.params.id)
@@ -2596,7 +2597,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
           if ((await store.listSites(user.tenantId)).some(x => x.trunkId === req.params.id)) throw Object.assign(new Error(`The trunk ${req.params.id} carries sites: delete them, or move them to another trunk, first`), { statusCode: 409, code: 'TRUNK_HAS_SITES' })
           // Its direct numbers go with it.
           const dids = (await store.listDids(user.tenantId)).filter(d => d.trunkId !== req.params.id).map(publicDid)
-          await changeTrunks(user.tenantId, apply, records.filter(t => t.id !== req.params.id), dids, () => store.deleteTrunk(user.tenantId, req.params.id))
+          await changeTrunks(user.tenantId, trunksOf(user.tenantId), records.filter(t => t.id !== req.params.id), dids, () => store.deleteTrunk(user.tenantId, req.params.id))
           return current
         })
         trunkStatus.delete(user.tenantId)
@@ -2619,7 +2620,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       // 202 with what is owed still, done at the next rounds (n°1).
       v1.delete<{ Params: { id: string } }>('/admin/trunks/:id/operator/fallback', async (req, reply) => {
         const user = await trunkWriter(req, trunkWrites)
-        const apply = trunksOf(user.tenantId)
+        trunksOf(user.tenantId)
         if (!operatorSync?.serves(user.tenantId)) throw Object.assign(new Error('No operator is configured for this organisation'), { statusCode: 409, code: 'OPERATOR_NONE' })
         const record = await inTurn(user.tenantId, async () => {
           const records = await store.listTrunks(user.tenantId)
@@ -2630,7 +2631,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
           const { fallback: _gone, ...operator } = current.config.operator
           const record: TrunkRecord = { ...current, config: { ...current.config, operator } }
           const dids = (await store.listDids(user.tenantId)).map(publicDid)
-          await changeTrunks(user.tenantId, apply, records.map(t => (t.id === record.id ? record : t)), dids, () => store.upsertTrunks([record]))
+          await changeTrunks(user.tenantId, trunksOf(user.tenantId), records.map(t => (t.id === record.id ? record : t)), dids, () => store.upsertTrunks([record]))
           return record
         })
         const pending = await removing(user.tenantId, record.config.operator!.lines, record.id, req.log)
@@ -2836,7 +2837,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       v1.put<{ Params: { id: string } }>('/admin/dids/:id', async (req, reply) => {
         const user = await trunkWriter(req, didWrites)
         const provider = providerOf(user.tenantId)
-        const apply = trunksOf(user.tenantId)
+        trunksOf(user.tenantId)
         const { did, created } = await inTurn(user.tenantId, async () => {
           const records = await store.listTrunks(user.tenantId)
           const dids = (await store.listDids(user.tenantId)).map(publicDid)
@@ -2849,18 +2850,18 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
             throw Object.assign(new Error(`${looping.config.operator!.fallback!.number} is the fallback trunk ${looping.id} keeps at the operator: it cannot be a direct number of the platform`), { statusCode: 409, code: 'OPERATOR_FALLBACK_LOOP' })
           await checkTarget(user.tenantId, provider, 'target', did.target, 'DID_TARGET')
           await checkTarget(user.tenantId, provider, 'fallbackTarget', did.fallbackTarget, 'FALLBACK_TARGET')
-          await changeTrunks(user.tenantId, apply, records, current ? dids.map(d => (d.id === did.id ? did : d)) : [...dids, did], () => store.upsertDid({ tenantId: user.tenantId, ...did }))
+          await changeTrunks(user.tenantId, trunksOf(user.tenantId), records, current ? dids.map(d => (d.id === did.id ? did : d)) : [...dids, did], () => store.upsertDid({ tenantId: user.tenantId, ...did }))
           return { did, created: !current }
         })
         return reply.code(created ? 201 : 200).send(did)
       })
       v1.delete<{ Params: { id: string } }>('/admin/dids/:id', async (req, reply) => {
         const user = await trunkWriter(req, didWrites)
-        const apply = trunksOf(user.tenantId)
+        trunksOf(user.tenantId)
         await inTurn(user.tenantId, async () => {
           const dids = (await store.listDids(user.tenantId)).map(publicDid)
           if (!dids.some(d => d.id === req.params.id)) throw notFound('direct number')
-          await changeTrunks(user.tenantId, apply, await store.listTrunks(user.tenantId), dids.filter(d => d.id !== req.params.id), () => store.deleteDid(user.tenantId, req.params.id))
+          await changeTrunks(user.tenantId, trunksOf(user.tenantId), await store.listTrunks(user.tenantId), dids.filter(d => d.id !== req.params.id), () => store.deleteDid(user.tenantId, req.params.id))
         })
         return reply.code(204).send()
       })
@@ -2875,7 +2876,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       })
       v1.put<{ Params: { id: string } }>('/admin/sites/:id', async (req, reply) => {
         const user = await administrator(req)
-        const apply = trunksOf(user.tenantId)
+        trunksOf(user.tenantId)
         const { site, created } = await inTurn(user.tenantId, async () => {
           const records = await store.listTrunks(user.tenantId)
           const dids = (await store.listDids(user.tenantId)).map(publicDid)
@@ -2900,18 +2901,18 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
           if (unknown) throw Object.assign(new Error(`members: ${unknown} has no extension`), { statusCode: 400, code: 'SITE_MEMBER' })
           site.members = site.members.filter(m => known.has(m))
           const next = [...sites.filter(x => x.id !== site.id).map(x => ({ ...x, members: x.members.filter(m => !site.members.includes(m)) })), site]
-          await changeTrunks(user.tenantId, apply, records, dids, () => store.upsertSite({ tenantId: user.tenantId, ...site }), next)
+          await changeTrunks(user.tenantId, trunksOf(user.tenantId), records, dids, () => store.upsertSite({ tenantId: user.tenantId, ...site }), next)
           return { site, created: !current }
         })
         return reply.code(created ? 201 : 200).send(site)
       })
       v1.delete<{ Params: { id: string } }>('/admin/sites/:id', async (req, reply) => {
         const user = await administrator(req)
-        const apply = trunksOf(user.tenantId)
+        trunksOf(user.tenantId)
         await inTurn(user.tenantId, async () => {
           const sites = (await store.listSites(user.tenantId)).map(publicSite)
           if (!sites.some(x => x.id === req.params.id)) throw notFound('site')
-          await changeTrunks(user.tenantId, apply, await store.listTrunks(user.tenantId), (await store.listDids(user.tenantId)).map(publicDid), () => store.deleteSite(user.tenantId, req.params.id), sites.filter(x => x.id !== req.params.id))
+          await changeTrunks(user.tenantId, trunksOf(user.tenantId), await store.listTrunks(user.tenantId), (await store.listDids(user.tenantId)).map(publicDid), () => store.deleteSite(user.tenantId, req.params.id), sites.filter(x => x.id !== req.params.id))
         })
         return reply.code(204).send()
       })
