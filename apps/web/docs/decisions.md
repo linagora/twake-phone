@@ -231,3 +231,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: a page can stay open for days. Without a call, it learns the loss at the next refresh of its registration, at most 5 minutes later. The text of the dialer no longer names the platform, because it is also read by a person whose organisation is suspended (it replaces the text quoted in "A member without an extension is told to ask for one", same date).
 - Scope: `packages/softphone`, `apps/web`, `docker/opensips`.
+
+## 2026-12-24, [UI] Open lists on a small screen, one centred column on a large one
+
+- Decision: on a small screen the home page has no frame around the keypad and the contacts, the top bar shows the status without the name and the extension, and a row of the recent calls has no icon of its own (a touch on it calls back). On a large screen the recent calls, the voicemail and the settings share one centred column, with the page title at the same place. The filter of the recent calls is the segmented control of the design system, on its own line. A recent call shows the name first, then the direction and the extension under it. The fields are the small ones of the design system (48px).
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: on a narrow screen, a frame inside the page and an icon that repeats what the row does take the room of the names.
+- Scope: `apps/web` (`main.tsx`, `components/Layout.tsx`, `components/TopBar.tsx`, `pages/Recents.tsx`, `ds/Panel`, `ds/HoverActions`, `ds/RowAvatar`).

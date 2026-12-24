@@ -214,7 +214,7 @@ export const SupervisionPage = () => {
     })
 
   const heading = (
-    <Typography variant="h4" component="h1" gutterBottom ref={title} tabIndex={-1}>
+    <Typography variant="h4" component="h1" className="u-mb-1" ref={title} tabIndex={-1}>
       {t('supervision.title')}
     </Typography>
   )

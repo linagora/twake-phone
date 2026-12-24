@@ -6,7 +6,6 @@ const Section = styled('section')(({ theme }) => ({
   display: 'grid',
   gridTemplateColumns: 'minmax(0, 260px) minmax(0, 1fr)',
   gap: '12px 40px',
-  maxWidth: 880,
   padding: '24px 0',
   borderTop: `1px solid ${theme.vars.palette.divider}`,
   '&:first-of-type': { borderTop: 0, paddingTop: 8 },

@@ -795,16 +795,27 @@ try {
     const endedAt = new Date().toISOString()
     platform.tell('101', { type: 'call.ended', timestamp: endedAt, payload: { call: { ...call, state: 'ended', endedAt } } })
     await page.getByRole('heading', { level: 2, name: "Aujourd'hui" }).waitFor()
-    const jean = page.locator('[data-testid=recents] > li').filter({ has: page.getByTestId('recent-number').getByText('Jean Dupont (102)', { exact: true }) })
+    const jean = page.locator('[data-testid=recents] > li').filter({ has: page.getByTestId('recent-number').getByText('Jean Dupont', { exact: true }) }).filter({ has: page.getByTestId('recent-extension').getByText('102', { exact: true }) })
     await jean.waitFor()
     // Copy, then the phone.
     expectEqual(JSON.stringify(await jean.locator('button[aria-label]').evaluateAll(bs => bs.map(b => b.getAttribute('aria-label').replace(/ \(.*/, '')))), JSON.stringify(['Copier le 102', 'Appeler le 102']), 'icons of the row')
-    await page.getByRole('button', { name: 'Manqués' }).click()
+    await page.getByRole('tab', { name: 'Manqués' }).click()
     await page.locator('[data-testid=recents] > li', { hasText: '+33 6 39 98 00 02' }).waitFor()
     await jean.waitFor({ state: 'detached' })
-    await page.getByRole('button', { name: 'Tous' }).click()
+    await page.getByRole('tab', { name: 'Tous' }).click()
     await jean.hover()
     await shot(page, 'recents')
+    const before = page.viewportSize()
+    try {
+      for (const width of [320, 390]) {
+        await page.setViewportSize({ width, height: 720 })
+        expectEqual(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 0, `width of the page beyond ${width} px`)
+        const account = await page.getByTestId('twake-bar-user-button').boundingBox()
+        expectEqual(!!account && account.x >= 0 && account.x + account.width <= width, true, `account menu in view at ${width} px`)
+      }
+    } finally {
+      if (before) await page.setViewportSize(before)
+    }
     await jean.getByRole('button', { name: /^Rappeler Jean Dupont \(102\) \(Entrant, / }).click()
     await page.getByRole('heading', { level: 1, name: 'Téléphone' }).waitFor()
     expectEqual(await page.getByLabel('Numéro à appeler').inputValue(), '102', 'number sent to the keypad')
