@@ -598,13 +598,66 @@ const browser =
       })
 console.log(`browser: ${BROWSER} ${browser.version()}`)
 
+const CALL_TRACE = '[call trace]'
+/** In the page: when the microphone, the ICE gathering and each SIP message of a call came, told to its console. */
+const traceCalls = prefix => {
+  const say = (...what) => console.debug(prefix, new Date().toISOString().slice(11, 23), ...what)
+  const devices = navigator.mediaDevices
+  if (devices) {
+    const getUserMedia = devices.getUserMedia.bind(devices)
+    devices.getUserMedia = async constraints => {
+      say('microphone asked')
+      try {
+        const stream = await getUserMedia(constraints)
+        say('microphone given')
+        return stream
+      } catch (err) {
+        say('microphone refused', err.name)
+        throw err
+      }
+    }
+  }
+  window.RTCPeerConnection = class extends window.RTCPeerConnection {
+    constructor(...args) {
+      super(...args)
+      say('connection made')
+      this.addEventListener('icegatheringstatechange', () => say('ICE gathering', this.iceGatheringState))
+      this.addEventListener('iceconnectionstatechange', () => say('ICE connection', this.iceConnectionState))
+    }
+  }
+  window.WebSocket = class extends window.WebSocket {
+    constructor(...args) {
+      super(...args)
+      this.sip = [args[1]].flat().includes('sip')
+      if (!this.sip) return
+      this.addEventListener('open', () => say('SIP connection open'))
+      this.addEventListener('close', () => say('SIP connection closed'))
+      this.addEventListener('message', e => this.tell('received', e.data))
+    }
+    // Neither the headers nor the SDP: they hold credentials and addresses.
+    tell(way, data) {
+      if (typeof data === 'string' && data.trim()) say(way, data.split('\r\n', 1)[0], /^CSeq: *(.*)$/im.exec(data)?.[1] ?? '')
+    }
+    send(data) {
+      if (this.sip) this.tell(this.readyState === WebSocket.OPEN ? 'sent' : 'not sent, connection not open:', data)
+      super.send(data)
+    }
+  }
+}
 /** One person in their own browser context: signs in, lands on the dialer. `timezoneId`: the browser's time zone. */
 const open = async (login, name, { timezoneId } = {}) => {
   const context = await browser.newContext({ locale: 'fr-FR', ignoreHTTPSErrors: true, ...(timezoneId ? { timezoneId } : {}) })
   watchBearer(context)
   // SIP_E2E_DEBUG=1: every SIP message JsSIP sends and receives, in this process's output.
   if (process.env.SIP_E2E_DEBUG) await context.addInitScript(() => localStorage.setItem('debug', 'JsSIP:*'))
+  await context.addInitScript(traceCalls, CALL_TRACE)
+  const trace = []
   const page = await context.newPage()
+  page.on('console', msg => {
+    if (!msg.text().startsWith(CALL_TRACE)) return
+    trace.push(msg.text())
+    if (trace.length > 60) trace.shift()
+  })
   await page.route(/fonts\.g(static|oogleapis)\.com/, route => route.fulfill({ status: 200, contentType: 'text/css', body: '' }))
   page.on('pageerror', err => console.log(`[${name}] page error:`, err.message))
   page.on('console', msg => { if (process.env.SIP_E2E_DEBUG || ['error', 'warning'].includes(msg.type())) console.log(`[${name}] browser ${msg.type()}:`, msg.text()) })
@@ -615,7 +668,7 @@ const open = async (login, name, { timezoneId } = {}) => {
   await page.getByRole('button', { name: 'Continue' }).click()
   await page.waitForURL(`${appOrigin}/`)
   await page.getByTestId('who').getByText(name).waitFor()
-  return { page, context, name }
+  return { page, context, name, trace }
 }
 const phoneState = page => page.getByTestId('phone-state')
 /** A number as the page writes it (+33 6 39 98 00 07). */
@@ -5153,6 +5206,7 @@ try {
     console.log(`[${who.name}] url:`, who.page.url())
     console.log(`[${who.name}] text:`, (await who.page.locator('body').innerText().catch(() => '')).slice(0, 600))
     console.log(`[${who.name}] calls:`, JSON.stringify(await calls(who.page).catch(() => null)))
+    for (const line of who.trace) console.log(`[${who.name}] ${line}`)
     await who.page.screenshot({ path: fileURLToPath(new URL(`../dist/sip-e2e-failure-${who.name.split(' ')[0]}.png`, import.meta.url)) }).catch(() => {})
   }
 } finally {
