@@ -140,8 +140,8 @@ export const SoftphoneProvider = ({ children }: { children: ReactNode }) => {
     let cancelled = false
     let lastEndedTimer: ReturnType<typeof setTimeout> | undefined
     const softphone = new Softphone({
-      getSession: async () => {
-        const session = await client.getMediaSession()
+      getSession: async signal => {
+        const session = await client.getMediaSession(signal)
         if (session.type !== 'sip-webrtc') throw new Error('no browser audio on this platform')
         return session
       },

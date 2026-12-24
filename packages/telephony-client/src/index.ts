@@ -676,8 +676,8 @@ export class TelephonyClient {
     return this.request<AdminAlert>(`/admin/alerts/${encodeURIComponent(id)}/acknowledge`, { method: 'POST', body: JSON.stringify({ lastAt, count }) })
   }
 
-  getMediaSession() {
-    return this.request<MediaSession>('/me/media-session')
+  getMediaSession(signal?: AbortSignal) {
+    return this.request<MediaSession>('/me/media-session', { signal })
   }
 
   hangup(callId: string) {
