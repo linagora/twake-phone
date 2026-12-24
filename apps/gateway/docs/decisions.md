@@ -281,3 +281,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
   - The number of a site has to be in a range an administrator entered: a work number that only a block covers can go with its member.
   - Changes reach the SIP server about a second after the event, together.
   - A record of the operator older than the last change of a work number enters nobody's history.
+
+## 2026-12-24, [Product] The platform's service decides the numbers, an organisation reads where they stand
+
+- Decision: `PUT /admin/numbers/decisions` confirms or refuses a range for the organisation the request names, and only the platform's service may call it (`PLATFORM_TOKEN`): an administrator of the organisation, or of the deployment, gets 403. A decision covers numbers the organisation declares on its trunks, all of them or none: nothing is confirmed ahead of a trunk. `decidedBy` is given by the service and kept as it is. `GET /admin/numbers/claims` gives the state of each declared range to the administrators of the organisation's trunks and to the service. An organisation reads its own ranges and the reason of a refusal, never who decided nor the name of another organisation; the service is told which organisation already has a number.
+- Decided by: Quentin Valmori (CTO), 2026-12-24, for the platform that activates and the administrator who proposes. The routes, the refusal of numbers not declared and `decidedBy`: default choice made while implementing, not yet confirmed by Quentin Valmori or Khaled Ferjani.
+- Why: the one who asks for a number must not be the one who grants it. A confirmation of numbers nobody declares would wait for the first organisation that writes them.
+- Scope: `apps/gateway` (`number-routes.ts`, `app.ts`). These decisions hold no call back yet: the hand-over to the SIP server comes with the confirmation of the numbers in use. Not done: one list of what waits in every organisation, for the dashboard.

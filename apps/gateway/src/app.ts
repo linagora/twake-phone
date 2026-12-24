@@ -28,6 +28,7 @@ import type { MemberAccounts } from './member-events.js'
 import { MemberNames, type Colleague } from './member-names.js'
 import type { ContactSearch } from './contact-search.js'
 import type { UserLanguages } from './user-language.js'
+import { numberRoutes } from './number-routes.js'
 import { mergePeople } from './people-search.js'
 import type { Metrics } from './metrics.js'
 import type { ProviderRegistry } from './registry.js'
@@ -2750,6 +2751,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         const dids = (await store.listDids(user.tenantId)).map(publicDid)
         return freeNumbers(trunks, withWorkNumbers(dids, await readWorkNumbers(store, user.tenantId, { trunks, dids })), limit)
       })
+      numberRoutes(v1, { store, reader: trunkAdministrator, platform: req => platformOrganization(req, admin) })
       v1.put<{ Params: { id: string } }>('/admin/dids/:id', async (req, reply) => {
         const user = await trunkWriter(req, didWrites)
         const provider = providerOf(user.tenantId)
