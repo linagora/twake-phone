@@ -977,7 +977,7 @@ export const storeContract = (name: string, make: () => Promise<Store>, replica:
       await s.close()
     })
 
-    it('confirms the numbers in use once: to the oldest trunk what two tenants declare, and nothing at the second call', async () => {
+    it('confirms the numbers in use once: what two tenants declare to the one that uses it, then to the oldest trunk, and nothing at the second call', async () => {
       const s = await make()
       const by = { decidedAt: '2026-12-25T08:00:00.000Z', decidedBy: 'migration' }
       const trunk = (tenantId: string, defaultNumber: string, numbers?: { first: string; last: string }[]) =>
@@ -987,9 +987,15 @@ export const storeContract = (name: string, make: () => Promise<Store>, replica:
       await trunk('A', '+33199000250', [{ first: '+33199000190', last: '+33199000209' }])
       await s.upsertDid({ tenantId: 'A', id: 'desk', trunkId: 'main', first: '+33199000300', last: '+33199000309', target: '101' })
       await s.decideNumbers({ tenantId: 'A', first: '+33199000305', last: '+33199000305', state: 'refused', reason: 'not_yours', decidedAt: by.decidedAt, decidedBy: 'platform' })
-      expect(await s.confirmNumbersInUse(by)).toEqual([{ tenantId: 'A', takenBy: 'B', first: '+33199000190', last: '+33199000199' }])
+      // The newest trunk presents a number that B only lists in a block: it carries calls, so D has it.
+      await trunk('D', '+33199000150')
+      expect(await s.confirmNumbersInUse(by)).toEqual([
+        { tenantId: 'B', takenBy: 'D', first: '+33199000150', last: '+33199000150' },
+        { tenantId: 'A', takenBy: 'B', first: '+33199000190', last: '+33199000199' }
+      ])
       const ranges = async (tenantId: string) => (await s.listNumberDecisions(tenantId)).map(d => `${d.first} ${d.last} ${d.state} ${d.decidedBy}`)
-      expect(await ranges('B')).toEqual(['+33199000100 +33199000199 confirmed migration'])
+      expect(await ranges('D')).toEqual(['+33199000150 +33199000150 confirmed migration'])
+      expect(await ranges('B')).toEqual(['+33199000100 +33199000149 confirmed migration', '+33199000151 +33199000199 confirmed migration'])
       expect(await ranges('A')).toEqual([
         '+33199000200 +33199000209 confirmed migration',
         '+33199000250 +33199000250 confirmed migration',
@@ -1001,7 +1007,7 @@ export const storeContract = (name: string, make: () => Promise<Store>, replica:
       await trunk('C', '+33199000400')
       expect(await s.confirmNumbersInUse(by)).toBeUndefined()
       expect(await s.listNumberDecisions('C')).toEqual([])
-      expect(await ranges('B')).toHaveLength(1)
+      expect(await ranges('B')).toHaveLength(2)
       await s.close()
     })
 

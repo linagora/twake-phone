@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { DidRange, EmergencySite } from '@twake/telephony-types'
-import { claimsOf, confirmedInUse, confirmedOnly, decided, isNumberBlock, merged, statusOf, within, without, type NumberDecisionRecord } from './number-claims.js'
+import { claimsInUse, claimsOf, confirmedInUse, confirmedOnly, decided, isNumberBlock, merged, statusOf, within, without, type NumberDecisionRecord } from './number-claims.js'
 
 // Fictional numbers only (ARCEP: 01 99 00 xx xx).
 const n = (last: number) => `+3319900${String(last).padStart(4, '0')}`
@@ -203,6 +203,18 @@ describe('confirmedInUse', () => {
     expect(changed).toEqual(['first', 'second'])
     expect(conflicts).toEqual([{ ...range(90, 99), tenantId: 'second', takenBy: 'first' }])
     expect(statusOf('second', range(90, 109), decisions)).toEqual({ state: 'waiting', confirmed: [range(100, 109)] })
+  })
+
+  it('confirms a number that carries calls before one only listed in a block, however old the trunk of the block', () => {
+    const trunk = (tenantId: string, defaultNumber: number, ...numbers: { first: string; last: string }[]) => ({ tenantId, id: 'main', defaultNumber: range(defaultNumber).first, numbers })
+    const claims = claimsInUse([trunk('older', 0, range(0, 99)), trunk('newer', 50)], [{ tenantId: 'newer', trunkId: 'main', ...range(60, 69) }])
+    const { decisions, conflicts } = confirmedInUse(claims, [], start)
+    expect(decisions.filter(d => d.tenantId === 'newer')).toEqual([inUse(50, 50, 'newer'), inUse(60, 69, 'newer')])
+    expect(decisions.filter(d => d.tenantId === 'older')).toEqual([inUse(0, 49, 'older'), inUse(51, 59, 'older'), inUse(70, 99, 'older')])
+    expect(conflicts).toEqual([
+      { ...range(50), tenantId: 'older', takenBy: 'newer' },
+      { ...range(60, 69), tenantId: 'older', takenBy: 'newer' }
+    ])
   })
 
   it('keeps what was decided before: a refusal stays one, and a confirmation of another organisation holds', () => {

@@ -4,6 +4,7 @@ import type { DidRange, Trunk } from '@twake/telephony-types'
 import { buildApp } from './app.js'
 import { ProviderRegistry } from './registry.js'
 import { MemoryStore } from './store/memory.js'
+import { checkNumbersOnce } from './trunks.js'
 
 const TOKEN = 'the-token-of-the-platform-service-of-the-tests'
 const n = (i: number) => `+33199000${String(i).padStart(3, '0')}`
@@ -14,7 +15,7 @@ const inUse = async () => {
   const store = new MemoryStore()
   await store.upsertTrunk({ tenantId: 'A', id: 'operator', config: config(n(100), [{ first: n(100), last: n(199) }]) })
   await store.upsertDid({ tenantId: 'A', id: 'desk', trunkId: 'operator', first: n(300), last: n(309), target: '101' })
-  await store.upsertTrunk({ tenantId: 'B', id: 'operator', config: config(n(150)) })
+  await store.upsertTrunk({ tenantId: 'B', id: 'operator', config: config(n(305)) })
   await store.upsertTrunk({ tenantId: 'B', id: 'second', config: config(n(500)) })
   return store
 }
@@ -24,18 +25,19 @@ const start = async (store: MemoryStore, confirmNumbers = true) => {
   const handed: Record<string, { trunks: string[]; dids: string[] }[]> = { A: [], B: [] }
   const factory: ProviderFactory<unknown> = {
     type: 'recording',
-    create: (_config, { tenantId }) =>
+    create: (_config, context) =>
       ({
         getStatus: () => 'CONNECTED',
         getCapabilities: async () => ({ trunks: true }),
         subscribe: async function* () {},
         close: async () => {},
         setTrunks: async (trunks: Trunk[], dids: DidRange[]) => {
-          handed[tenantId]!.push({ trunks: trunks.map(t => t.id), dids: dids.map(d => d.id) })
+          handed[context!.tenantId]!.push({ trunks: trunks.map(t => t.id), dids: dids.map(d => d.id) })
         }
       }) as unknown as TelephonyProvider
   }
   const registry = new ProviderRegistry(['A', 'B'].map(tenantId => ({ tenantId, type: 'recording', config: {} })), [factory])
+  if (confirmNumbers) await checkNumbersOnce({ MULTI_TENANT: '1' }, store, registry.tenants())
   const app = await buildApp(registry, { store, confirmNumbers, admin: { adminRole: 'twakephone-admin', adminUsers: new Set(), orgAdminRoles: new Set(['owner']), platformToken: TOKEN } })
   const errors: unknown[][] = []
   const write = app.log.error.bind(app.log)
@@ -54,10 +56,10 @@ describe('trunks and the numbers the platform confirmed', () => {
     const store = await inUse()
     const { app, errors, owner, decide, refused, last } = await start(store)
     await vi.waitFor(() => expect(last('B')).toBeDefined())
-    // B declares a number of A: A, whose trunk is the oldest, keeps it, and that trunk of B waits.
+    // B presents a direct number of A: A, whose trunk is the oldest, keeps it, and that trunk of B waits.
     expect(last('A')).toEqual({ trunks: ['operator'], dids: ['desk'] })
     expect(last('B')).toEqual({ trunks: ['second'], dids: [] })
-    expect(errors.map(e => e[0])).toContainEqual({ tenantId: 'B', takenBy: 'A', first: n(150), last: n(150) })
+    expect(errors.map(e => e[0])).toContainEqual({ tenantId: 'B', takenBy: 'A', first: n(305), last: n(305) })
     expect(await refused('A')).toBeUndefined()
     expect(await refused('B')).toEqual(['operator NUMBERS_WAITING'])
     expect((await store.listNumberDecisions('A')).every(d => d.decidedBy === 'migration')).toBe(true)
@@ -90,6 +92,26 @@ describe('trunks and the numbers the platform confirmed', () => {
     await again.app.close()
   })
 
+  it('starts with the same numbers declared by two organisations: one has them, never both, and the other waits', async () => {
+    const store = new MemoryStore()
+    const block = { first: n(100), last: n(109) }
+    for (const tenantId of ['A', 'B']) {
+      await store.upsertTrunk({ tenantId, id: 'operator', config: config(n(100), [block]) })
+      await store.upsertDid({ tenantId, id: 'desk', trunkId: 'operator', first: n(105), last: n(105), target: '101' })
+    }
+    // The first start confirms the numbers in use, the next one finds one organisation confirmed and the other waiting.
+    for (let i = 0; i < 2; i++) {
+      const { app, refused, last } = await start(store)
+      await vi.waitFor(() => expect(last('A') && last('B')).toBeDefined())
+      expect(last('A')).toEqual({ trunks: ['operator'], dids: ['desk'] })
+      expect(last('B')).toEqual({ trunks: [], dids: [] })
+      expect(await refused('B')).toEqual(['operator NUMBERS_WAITING'])
+      expect((await store.listNumberDecisions('A')).map(d => [d.first, d.last, d.state])).toEqual([[n(100), n(109), 'confirmed']])
+      expect(await store.listNumberDecisions('B')).toEqual([])
+      await app.close()
+    }
+  })
+
   it('takes nothing from the SIP server while the numbers in use could not be confirmed', async () => {
     const store = await inUse()
     store.confirmNumbersInUse = async () => {
@@ -100,7 +122,7 @@ describe('trunks and the numbers the platform confirmed', () => {
     expect(handed).toEqual({ A: [], B: [] })
     // A change meanwhile hands every trunk, as before numbers were confirmed.
     expect((await app.inject({ method: 'PUT', url: '/api/v1/admin/trunks/new', headers: owner('B'), payload: { auth: 'ip', domain: 'other.example', sources: ['192.0.2.40'], codecs: ['PCMA'], defaultNumber: n(400) } })).statusCode).toBe(201)
-    expect(handed.B.at(-1)!.trunks).toEqual(['operator', 'second', 'new'])
+    expect(handed.B!.at(-1)!.trunks).toEqual(['operator', 'second', 'new'])
     expect(await refused('B')).toBeUndefined()
     expect(await store.listAllNumberDecisions()).toEqual([])
     await app.close()

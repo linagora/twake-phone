@@ -58,13 +58,15 @@ describe('admin policy', () => {
     await did('acme', '+33199000100', '+33199000109')
     await did('beta', '+33199000110')
     await did('gamma', '+33199000105')
-    await expect(checkNumbersOnce(store, ['acme', 'beta'])).resolves.toBeUndefined()
+    await expect(checkNumbersOnce({}, store, ['acme', 'beta'])).resolves.toBeUndefined()
     // gamma has no SIP server: what it saved carries no call, and must not keep the others' from starting.
-    await expect(checkNumbersOnce(store, ['acme', 'beta', 'gamma'])).rejects.toThrow(/\+33199000105.*(acme.*gamma|gamma.*acme)/)
+    await expect(checkNumbersOnce({}, store, ['acme', 'beta', 'gamma'])).rejects.toThrow(/\+33199000105.*(acme.*gamma|gamma.*acme)/)
     await store.upsertTrunk({ tenantId: 'beta', id: 'main', config: { ...config, numbers: [{ first: '+33199000108', last: '+33199000110' }] } })
-    await expect(checkNumbersOnce(store, ['acme', 'beta'])).rejects.toThrow(/acme.*beta|beta.*acme/)
+    await expect(checkNumbersOnce({}, store, ['acme', 'beta'])).rejects.toThrow(/acme.*beta|beta.*acme/)
     // Twice within one organisation is that organisation's own.
-    await expect(checkNumbersOnce(store, ['beta'])).resolves.toBeUndefined()
+    await expect(checkNumbersOnce({}, store, ['beta'])).resolves.toBeUndefined()
+    // For several organisations, the platform's decision says who has it.
+    await expect(checkNumbersOnce({ MULTI_TENANT: '1' }, store, ['acme', 'beta', 'gamma'])).resolves.toBeUndefined()
   })
 })
 

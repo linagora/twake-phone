@@ -295,3 +295,11 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Quentin Valmori (CTO), 2026-12-24, for holding a trunk back until the platform confirms. Confirming the numbers in use at the first start, who keeps a number declared twice, and holding nothing back while that step fails: default choice made while implementing, not yet confirmed by Quentin Valmori or Khaled Ferjani.
 - Why: a number must not carry the calls of an organisation that only says it is its own. The trunks that work today keep working through the deployment of the rule, and a Gateway that cannot reach its database takes no number from the SIP server.
 - Scope: `apps/gateway` (`app.ts`, `number-claims.ts`, the store, migration 033). A deployment of one organisation holds nothing back. Not done: what was decided for the numbers of a trunk that is removed stays until the platform decides again.
+
+## 2026-12-24, [Tech] With several organisations, the start does not compare their numbers
+
+- Decision: with `MULTI_TENANT=1`, the Gateway starts when two organisations declare the same number: the one it is confirmed for has it, the other one waits. Without `MULTI_TENANT=1` nothing is confirmed, and the Gateway still does not start in that case. This replaces, for `MULTI_TENANT=1` only, "It does not start either when two organisations entered the same number" of an earlier entry.
+- When the numbers in use are confirmed, a number two organisations declare goes first to the one that uses it (the number a trunk presents, or a direct number). One that only lists it in a block of a trunk waits. Between two that use it, or two that only list it, the oldest trunk has it. This replaces "A number two organisations declare goes to the one whose trunk is the oldest" of the entry above.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori or Khaled Ferjani.
+- Why: the platform's decision says who has a number, and a number that waits is not handed to the SIP server. A block carries no call by itself, so the number that rings today keeps ringing.
+- Scope: `apps/gateway` (`main.ts`, `trunks.ts`, `number-claims.ts`, the store).
