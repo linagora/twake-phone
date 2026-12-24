@@ -299,6 +299,7 @@
   "admin.err.numberOtherTenant": "Another organization of the platform already has one of these numbers. Check them with your operator.",
   "admin.err.registrationOtherTenant": "Another organization of the platform already uses this user name with this operator.",
   "admin.err.trunkLimit": "The maximum number of trunks is reached.",
+  "admin.err.trunkRate": "Too many changes in a short time: wait a minute.",
   "admin.err.didLimit": "The maximum number of direct number ranges is reached.",
   "admin.err.profileLimit": "{max} profiles at most: delete one before creating another.",
   "admin.err.stale": "Another administrator changed these settings since this page was opened: nothing was saved, and what they are now has just been read again. Check them, then try again.",

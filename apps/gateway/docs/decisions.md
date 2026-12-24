@@ -239,3 +239,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: rezk2ll (platform team), 2026-12-24, for an app that keeps its own settings where the common settings are not enabled. The rest: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: the messages name a person by email, which the Gateway knows from the member events. The settings read over HTTP are found by the id in the token, which is not the one they are stored under for a member of an organisation.
 - Scope: `apps/gateway` (`user-language.ts`, `platform-queue.ts`, `main.ts`), `docs/CONFIGURATION.md`. Known limit: the language is known after the person's first change of settings.
+
+## 2026-12-24, [Product] An organisation changes its trunks 20 times a minute at most
+
+- Decision: `PUT` and `DELETE` of `/admin/trunks/:id`, and `DELETE` of its `/operator/fallback`, are counted per organisation, 20 a minute, and those of `/admin/dids/:id` apart, 60 a minute. Past it, 429 `TRUNK_RATE`. Refused changes count, whoever asks: an administrator or the platform's service.
+- Decided by: default choice made while implementing trunks per organisation. Not yet confirmed.
+- Why: each change is written to the SIP server that every organisation shares, which reads its trunks again.
+- Scope: `apps/gateway` (`app.ts`), and the words of the admin panel. A script that enters many ranges of direct numbers has to wait when it gets a 429.

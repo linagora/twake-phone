@@ -217,6 +217,7 @@ describe('the direct numbers form (step 7)', () => {
     expect(didRefusal(refused(400, 'DID_TARGET', 'target: 555 is neither an extension nor a group'))).toEqual({ field: 'target', problem: { key: 'admin.err.targetUnknown' } })
     expect(didRefusal(refused(409, 'DID_OVERLAP', '+33199000100 to +33199000109 (staff) has some of these numbers already'))).toEqual({ field: 'first', problem: { key: 'admin.did.err.overlapServer', params: { detail: '+33199000100 to +33199000109 : staff' } } })
     expect(didRefusal(refused(409, 'NUMBER_OTHER_TENANT', '+33199000100: another organisation has some of these numbers'))).toEqual({ field: 'form', problem: { key: 'admin.err.numberOtherTenant' } })
+    expect(didRefusal(refused(429, 'TRUNK_RATE', 'Too many changes to the trunks or direct numbers: wait a minute'))).toEqual({ field: 'form', problem: { key: 'admin.err.trunkRate' } })
     expect(didRefusal(refused(400, 'DID_RESERVED', 'target: 112 is a number the platform sends to the operator'))).toEqual({ field: 'target', problem: { key: 'admin.did.err.targetReserved', params: { target: '112' } } })
     expect(didRefusal(refused(400, 'TRUNK_INVALID', 'last: a number of the same length, from first on')).problem.key).toBe('admin.did.err.lastOrder')
   })
