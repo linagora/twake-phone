@@ -108,6 +108,11 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Why: two places reading the status apart can show two answers.
 - Scope: `apps/web` (`presence.tsx`, `pages/CallRulesSettings.tsx`)
 
+## 2026-12-24, [UI] Settings are sections between thin lines
+
+- Decision: each group of settings has its title and what it is for on the left, its fields on the right, one above the other on a narrow screen. The person comes first, then what changes their calls, their devices, and the language. The address of the Gateway is a line at the bottom, for support.
+- Decided by: rezk2ll (platform team), 2026-12-24, for a lighter look. Default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Scope: `apps/web` (`ds/SettingsSection`, `pages/Settings.tsx`, `pages/CallRulesSettings.tsx`, `pages/NotificationSettings.tsx`)
 ## 2026-12-24, [UI] The status is chosen from the top bar
 
 - Decision: the state of the phone in the top bar opens a menu: available, or "do not disturb" for an hour, until tomorrow morning or without an end. The settings keep the message and any other end, and follow a change made in the bar or in another tab. The trouble of the phone shows before the status.

@@ -1,7 +1,8 @@
-import { Alert, Button, Card, CardContent, FormControl, FormLabel, Stack, TextField, Typography } from '@linagora/twake-mui'
+import { Alert, Button, FormControl, FormLabel, Stack, TextField, Typography } from '@linagora/twake-mui'
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { chosenStatus, DEFAULT_DELAY_SEC, DELAY_SEC, delayValid, formFromRules, fromLocalInput, refusalKey, rulesFromForm, statusOptions, timedStatus, toLocalInput, type ChosenStatus, type ForwardingForm } from '../callRules.js'
 import { formatNumber } from '../format.js'
+import { SettingsSection } from '../ds/SettingsSection/SettingsSection.js'
 import { useGateway } from '../gateway.js'
 import { useT } from '../i18n/useT.js'
 import { useMyPresence } from '../presence.js'
@@ -131,22 +132,17 @@ export const PresenceSettings = () => {
     </form>
   )
   return (
-    <Card component="section" variant="outlined" aria-labelledby="availability" className="u-mb-1">
-      <CardContent>
-        <Typography variant="h5" component="h2" id="availability" gutterBottom>
-          {t('settings.availability')}
-        </Typography>
-        {presence ? (
-          <>
-            <Typography component="p" data-testid="my-presence" className="u-mb-1">
-              {t('settings.presenceNow', { summary })}
-            </Typography>
-            {form}
-          </>
-        ) : null}
-        <Outcome note={reading === 'failed' ? { kind: 'error', text: t('settings.presenceLoadError') } : note} />
-      </CardContent>
-    </Card>
+    <SettingsSection id="availability" title={t('settings.availability')}>
+      {presence ? (
+        <>
+          <Typography component="p" data-testid="my-presence" className="u-mb-1">
+            {t('settings.presenceNow', { summary })}
+          </Typography>
+          {form}
+        </>
+      ) : null}
+      <Outcome note={reading === 'failed' ? { kind: 'error', text: t('settings.presenceLoadError') } : note} />
+    </SettingsSection>
   )
 }
 
@@ -217,24 +213,17 @@ export const ForwardingSettings = () => {
       disabled={busy}
       fullWidth
       className="u-mb-1"
-      slotProps={{ htmlInput: { inputMode: 'tel', autoComplete: 'off', maxLength: 64, 'aria-describedby': 'forward-hint' } }}
+      slotProps={{ htmlInput: { inputMode: 'tel', autoComplete: 'off', maxLength: 64, 'aria-describedby': 'forwarding-hint' } }}
     />
   )
   return (
-    <Card component="section" variant="outlined" aria-labelledby="forwarding" className="u-mb-1">
-      <CardContent>
-      <Typography variant="h5" component="h2" id="forwarding" gutterBottom>
-        {t('settings.forwarding')}
-      </Typography>
-      <Typography id="forward-hint" variant="body2" color="textSecondary" component="p" className="u-mb-1">
-        {t('settings.forwardingHint')}
-      </Typography>
+    <SettingsSection id="forwarding" title={t('settings.forwarding')} hint={t('settings.forwardingHint')}>
       {loaded ? (
         <form onSubmit={e => void save(e)}>
           {field('always', 'settings.forwardAlways')}
           {field('busy', 'settings.forwardBusy')}
           <FormControl component="fieldset" className="u-mb-1 u-w-100">
-            <FormLabel component="legend">{t('settings.forwardNoAnswerGroup')}</FormLabel>
+            <FormLabel component="legend" className="u-mb-1">{t('settings.forwardNoAnswerGroup')}</FormLabel>
             {field('noAnswer', 'settings.forwardNoAnswer')}
             <TextField
               id="forward-delay"
@@ -256,8 +245,7 @@ export const ForwardingSettings = () => {
         </form>
       ) : null}
       <Outcome note={note} />
-      </CardContent>
-    </Card>
+    </SettingsSection>
   )
 }
 
@@ -281,19 +269,14 @@ export const EmergencySiteSettings = () => {
   }, [client])
   if (state === null || (state !== 'error' && !state.enabled)) return null
   return (
-    <Card component="section" variant="outlined" aria-labelledby="emergency" className="u-mb-1">
-      <CardContent>
-        <Typography variant="h5" component="h2" id="emergency" gutterBottom>
-          {t('settings.emergency.title')}
-        </Typography>
-        {state === 'error' ? (
-          <Alert severity="error" role="alert">
-            {t('settings.emergency.error')}
-          </Alert>
-        ) : (
-          <Typography component="p">{state.site ? t('settings.emergency.site', { ...state.site, number: formatNumber(state.site.number) }) : t('settings.emergency.none')}</Typography>
-        )}
-      </CardContent>
-    </Card>
+    <SettingsSection id="emergency" title={t('settings.emergency.title')}>
+      {state === 'error' ? (
+        <Alert severity="error" role="alert">
+          {t('settings.emergency.error')}
+        </Alert>
+      ) : (
+        <Typography component="p">{state.site ? t('settings.emergency.site', { ...state.site, number: formatNumber(state.site.number) }) : t('settings.emergency.none')}</Typography>
+      )}
+    </SettingsSection>
   )
 }
