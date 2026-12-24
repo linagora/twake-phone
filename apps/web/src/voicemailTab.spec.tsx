@@ -51,6 +51,7 @@ describe('the tab « Messagerie vocale »', () => {
   afterEach(() => {
     act(() => root.unmount())
     host.remove()
+    vi.restoreAllMocks()
     vi.useRealTimers()
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: unknown }).IS_REACT_ACT_ENVIRONMENT = actEnvironment
   })
@@ -59,6 +60,8 @@ describe('the tab « Messagerie vocale »', () => {
     const outage = Object.assign(new Error('unavailable'), { status: 503 })
     caps = [() => Promise.reject(outage), async () => ({ voicemail: true })]
     items = [v('a'), v('b', false)]
+    // The wait before the next try is drawn at random: a draw of 0 would try again within the flush.
+    vi.spyOn(Math, 'random').mockReturnValue(0.5)
     await act(async () => root.render(<Tab />))
     await flush()
     expect(seen).toEqual({ on: false, unread: 0 })
