@@ -6,7 +6,7 @@ import { MEMBER } from '../member-events.js'
 import { workNumbersInUse } from '../work-numbers.js'
 import { EMPTY_OUTBOUND, outboundVersion, staleOutbound } from '../outbound.js'
 import { e164Of } from '../e164.js'
-import { claimsInUse, claimsOf, confirmedInUse, decided, inOrder, meets, stillDecided, type NumberDecisionRecord } from '../number-claims.js'
+import { checkRange, claimsInUse, claimsOf, confirmedInUse, decided, inOrder, meets, stillDecided, type NumberDecisionRecord } from '../number-claims.js'
 import { RECONCILE_EARLY_MS, RECONCILE_LATE_MS, remoteOf } from '../reconcile.js'
 
 const key = (...parts: string[]) => parts.join('\u0000')
@@ -752,7 +752,7 @@ export class MemoryStore implements ReplicaStore {
   }
 
   async decideNumbers(record: NumberDecisionRecord) {
-    if (record.first.length !== record.last.length || record.first > record.last) throw new Error(`${record.first} to ${record.last} is no range of numbers`)
+    checkRange(record)
     const taken = record.state === 'confirmed' ? (await this.listAllNumberDecisions()).find(d => d.tenantId !== record.tenantId && d.state === 'confirmed' && meets(d, record)) : undefined
     if (taken) return { takenBy: taken.tenantId }
     this.changeNumberDecisions(record.tenantId, mine => decided(mine, { ...record, decidedAt: new Date(record.decidedAt).toISOString() }))
