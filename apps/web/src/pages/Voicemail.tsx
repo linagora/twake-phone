@@ -1,5 +1,5 @@
-import { Trash } from '@linagora/twake-icons'
-import { Alert, Avatar, Button, IconButton, List, ListItem, ListItemAvatar, Slider, Stack, SvgIcon, Tooltip, Typography, getInitials } from '@linagora/twake-mui'
+import { Sound, Trash } from '@linagora/twake-icons'
+import { Alert, Avatar, Button, Empty, IconButton, List, ListItem, ListItemAvatar, Slider, Stack, SvgIcon, Tooltip, Typography, getInitials } from '@linagora/twake-mui'
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { formatNumber, type Voicemail } from '@twake/telephony-client'
 import type { TelephonyEvent } from '@twake/telephony-types'
@@ -330,7 +330,7 @@ export const VoicemailPage = () => {
         </Alert>
       ) : null}
       {items.length === 0 ? (
-        <Typography component="p">{t('voicemail.empty')}</Typography>
+        <Empty icon={Sound} iconLook="tile" text={t('voicemail.empty')} />
       ) : (
         <>
           <Typography variant="body2" color="textSecondary" component="p">

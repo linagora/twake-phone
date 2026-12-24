@@ -1,5 +1,5 @@
 import { Eye, Gear, History, Shield, Sound, Telephone } from '@linagora/twake-icons'
-import { Container, Content, Layout as TwakeLayout, Main, Nav, NavIcon, NavItem, NavText, Sidebar, Stack } from '@linagora/twake-mui'
+import { Container, Nav, NavIcon, NavItem, NavText, Sidebar } from '@linagora/twake-mui'
 import { useEffect, useMemo, useRef } from 'react'
 import { Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { adminSectionOf } from '../admin/sections.js'
@@ -10,6 +10,7 @@ import { useT } from '../i18n/useT.js'
 import { answerRingQueries, browserPush, calledFor, forgetPushAtSignOut, resyncPush, ringsHere, tellRinging } from '../push.js'
 import { usePhone } from '../softphone.js'
 import { useVoicemailTab } from '../voicemailTab.js'
+import { AppFrame, FillContainer, FrameContent, FrameLayout, FrameMain } from '../ds/AppFrame/AppFrame.js'
 import { NavRouteLink } from '../ds/NavRouteLink/NavRouteLink.js'
 import { SkipLink } from '../ds/SkipLink/SkipLink.js'
 import { CallPanel } from './CallPanel.js'
@@ -23,6 +24,9 @@ const LINKS: [string, Key, typeof Telephone][] = [
   ['/settings', 'nav.settings', Gear],
   ['/admin', 'nav.admin', Shield]
 ]
+
+/** The pages that are one list: they take the whole width, as in the other Twake apps. */
+const LISTS = ['/recents', '/voicemail']
 
 export const Layout = () => {
   const { t } = useT()
@@ -80,15 +84,21 @@ export const Layout = () => {
     // A contact card names itself once loaded; meanwhile (or not found) it is the directory's.
     const name = current ? t(current[1]) : pathname.startsWith('/directory/') ? t('directory.title') : null
     document.title = name ? `${section ? `${t(section)} – ` : ''}${name} – ${t('app.name')}` : t('app.name')
+    const main = document.getElementById('main')
     if (firstRender.current) firstRender.current = false
-    else document.getElementById('main')?.focus()
+    else if (main) {
+      main.scrollTop = 0
+      main.focus()
+    }
   }, [pathname, t])
+  const home = pathname === '/'
+  const PageContainer = home ? FillContainer : Container
   return (
-    <Stack className="u-h-100">
+    <AppFrame>
       <SkipLink href="#main">{t('app.skip')}</SkipLink>
       <TopBar onSignOut={() => void signOutHere()} />
       <CallPanel />
-      <TwakeLayout withTopBar={false} className="u-flex-grow-1">
+      <FrameLayout withTopBar={false}>
         <Sidebar aria-label={t('nav.label')}>
           <Nav>
             {links.map(([to, key, icon]) => (
@@ -104,14 +114,14 @@ export const Layout = () => {
             ))}
           </Nav>
         </Sidebar>
-        <Main id="main" tabIndex={-1}>
-          <Content role={undefined}>
-            <Container maxWidth={pathname === '/' ? 'lg' : 'md'} className="u-ml-0 u-pv-1-half">
+        <FrameMain>
+          <FrameContent role={undefined} id="main" tabIndex={-1}>
+            <PageContainer maxWidth={home ? 'lg' : LISTS.includes(pathname) ? false : 'md'} className="u-ml-0 u-pv-1-half">
               <Outlet />
-            </Container>
-          </Content>
-        </Main>
-      </TwakeLayout>
-    </Stack>
+            </PageContainer>
+          </FrameContent>
+        </FrameMain>
+      </FrameLayout>
+    </AppFrame>
   )
 }

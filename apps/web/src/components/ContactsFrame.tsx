@@ -2,6 +2,7 @@ import { Alert, Typography, useAlert } from '@linagora/twake-mui'
 import { helloMessage, parseAppMessage, type CallNumber } from '@linagora/twake-embed'
 import { toDialTarget } from '@twake/telephony-client'
 import { useEffect, useRef } from 'react'
+import { FillIframe } from '../ds/AppFrame/AppFrame.js'
 import { useGateway } from '../gateway.js'
 import { useT } from '../i18n/useT.js'
 import { usePhone } from '../softphone.js'
@@ -72,7 +73,7 @@ export const ContactsFrame = ({ url }: { url: string }) => {
           {t('contacts.noPhone')}
         </Alert>
       ) : (
-        <iframe ref={frame} src={url} title={t('contacts.title')} width="100%" height="640" frameBorder="0" />
+        <FillIframe ref={frame} src={url} title={t('contacts.title')} />
       )}
     </>
   )

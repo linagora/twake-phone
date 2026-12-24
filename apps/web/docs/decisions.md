@@ -45,3 +45,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: rezk2ll (platform team), request that the app look like the other Twake apps, 2026-12-24
 - Why: a person moves between the Twake apps, and finds their account at the same place in each.
 - Scope: `apps/web`
+
+## 2026-12-24, [UI] The page takes the height of the window, and its content scrolls inside
+
+- Decision: the content is a card as high as the window, under the top bar, and scrolls inside it (`ds/AppFrame`). Recents and Voicemail show twake-mui's `Empty`, with the page's icon, when there is nothing to list.
+- Decided by: rezk2ll (platform team), request that the app look like the other Twake apps, 2026-12-24
+- Why: the bar, the menu and a call in progress stay in view on a long list, as in the other Twake apps.
+- Scope: `apps/web`

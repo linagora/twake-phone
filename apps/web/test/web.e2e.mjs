@@ -222,6 +222,43 @@ try {
     expectEqual(await page.title(), 'Récents – TwakePhone', 'document title')
     expectEqual(await page.evaluate(() => document.documentElement.lang), 'fr', 'html lang')
   })
+  await step('the page takes the height of the window, above the menu of a small screen, and the window does not scroll', async () => {
+    const before = page.viewportSize()
+    const overflow = () => page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight)
+    const bottom = async locator => locator.evaluate(el => Math.round(el.getBoundingClientRect().bottom))
+    const content = page.locator('#main')
+    const scrollTop = () => content.evaluate(el => Math.round(el.scrollTop))
+    try {
+      await page.setViewportSize({ width: 1280, height: 720 })
+      expectEqual(await overflow(), 0, 'overflow, large screen')
+      expectEqual(await bottom(content), 704, 'bottom of the content, large screen')
+      await page.setViewportSize({ width: 390, height: 720 })
+      expectEqual(await overflow(), 0, 'overflow, small screen')
+      // twake-mui's menu is 52 px high at the bottom.
+      expectEqual(await bottom(content), 668, 'bottom of the content, small screen')
+      expectEqual(await bottom(page.getByTestId('twake-bar')), 48, 'height of the top bar, small screen')
+      // Too low for the content's least height, as with a tall call panel: the window scrolls, up to above the menu.
+      await page.setViewportSize({ width: 390, height: 250 })
+      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+      expectEqual(await bottom(content), 198, 'bottom of the content, window scrolled to its end')
+      // A new page starts at its top, and the keyboard scrolls it.
+      await page.setViewportSize({ width: 1280, height: 320 })
+      await page.getByRole('link', { name: 'Réglages' }).click()
+      await page.getByRole('heading', { level: 1, name: 'Réglages' }).waitFor()
+      // Pressed again until the end: the settings are still loading at first.
+      await until(async () => {
+        await page.keyboard.press('End')
+        return content.evaluate(el => el.scrollTop > 0 && el.scrollTop + el.clientHeight >= el.scrollHeight - 1)
+      }, 'End reaches the end of the page')
+      await page.getByRole('link', { name: 'Clavier' }).click()
+      await page.getByLabel('Numéro à appeler').waitFor()
+      await until(async () => (await scrollTop()) === 0, 'a new page starts at its top')
+      await page.getByRole('link', { name: 'Récents' }).click()
+      await page.getByRole('heading', { level: 1, name: 'Récents' }).waitFor()
+    } finally {
+      if (before) await page.setViewportSize(before)
+    }
+  })
   await step('the app sends the Gateway a JWT access token, with roles, and keeps it out of the browser\'s storage', async () => {
     const token = bearerOf(page)
     expectEqual(token.split('.').length, 3, 'access token segments')

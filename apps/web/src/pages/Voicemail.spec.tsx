@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { TelephonyEvent, Voicemail } from '@twake/telephony-types'
 import type { useGateway } from '../gateway.js'
 import type { usePhone } from '../softphone.js'
-import { AlertProvider } from '@linagora/twake-mui'
+import { AlertProvider, TwakeMuiThemeProvider } from '@linagora/twake-mui'
 import { MemoryRouter } from 'react-router-dom'
 import { applyVoicemailEvent, clock, VoicemailPage } from './Voicemail.js'
 
@@ -85,7 +85,7 @@ describe('the Messagerie vocale page', () => {
     await click(id, 'voicemail.confirmDelete')
   }
   const render = async () => {
-    await act(async () => root.render(<MemoryRouter><AlertProvider><VoicemailPage /></AlertProvider></MemoryRouter>))
+    await act(async () => root.render(<TwakeMuiThemeProvider><MemoryRouter><AlertProvider><VoicemailPage /></AlertProvider></MemoryRouter></TwakeMuiThemeProvider>))
     connected()
     await flush()
   }
