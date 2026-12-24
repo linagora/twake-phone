@@ -200,7 +200,7 @@ export const consumeMemberEvents = (client: MemberEventsClient, accounts: Member
       })
     } catch (err) {
       if (closed) return
-      log?.error({ err }, 'member events: not listening, trying again')
+      log?.warn({ err }, 'member events: not listening, trying again')
       timer = setTimeout(() => void connect(), retryMs)
       timer.unref()
     }

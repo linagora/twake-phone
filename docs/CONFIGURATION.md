@@ -34,8 +34,10 @@ Comptes : quand `LDAP_ATTR_EXTENSION` dit quel attribut porte le poste (`ipPhone
 
 Comptes donnés par la plateforme Twake : quand `RABBITMQ_URL` est renseigné (`amqps://` dès que le serveur n'est pas local), les postes viennent des événements `b2b.member.*` et la passerelle ne les copie plus depuis LDAP (`LDAP_ATTR_EXTENSION` et `LDAP_SYNC_INTERVAL` sont alors ignorés).
 
-- L'exchange `b2b` doit exister : la passerelle ne le crée pas, et réessaie tant qu'il manque. Elle crée la file `twake-phone.members`, l'exchange `twake-phone.dlx` et la file `twake-phone.members.dlq`.
-- Une personne est reconnue par son `uuid`, et le tenant est l'`organizationId` de l'événement : ce sont les valeurs que donne `AUTH_MODE=oidc`. En `AUTH_MODE=jwt`, `JWT_USER_CLAIM` et `JWT_TENANT_CLAIM` (ou `DEFAULT_TENANT`) doivent donner les mêmes.
+- L'exchange `b2b` doit exister : la passerelle ne le crée pas, et réessaie tant qu'il manque.
+- La file `twake-phone.members` (durable, de type quorum) est déclarée au déploiement, avant que la plateforme ne donne le premier poste : un événement publié avant elle est perdu. Démarrer la passerelle une fois suffit : elle déclare la file, sa liaison à `b2b`, l'exchange `twake-phone.dlx` et la file `twake-phone.members.dlq`. Une file déclarée autrement doit avoir les mêmes arguments, sinon RabbitMQ refuse celle de la passerelle.
+- Le compte RabbitMQ de la passerelle est en lecture seule sur `b2b` : elle croit l'`organizationId` du message, donc seule la plateforme doit pouvoir y publier.
+- Une personne est reconnue par son `uuid`, et le tenant est l'`organizationId` de l'événement : ce sont les valeurs que donne `AUTH_MODE=oidc`. En `AUTH_MODE=jwt`, `JWT_USER_CLAIM` et `JWT_TENANT_CLAIM` (ou `DEFAULT_TENANT`) doivent donner les mêmes. En `AUTH_MODE=cozy`, l'identifiant est l'`oidc_id` de l'instance : il doit être cet `uuid`, sinon la personne n'a pas de poste.
 - Un poste donné dans une organisation sans téléphonie configurée est signalé dans le journal.
 - À réserver à un déploiement neuf : ailleurs, l'historique, les présences et les messageries sont rangés sous l'ancien identifiant des personnes, et aucune reprise n'existe encore.
 
