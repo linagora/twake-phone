@@ -1,6 +1,8 @@
 import { EXTENSION_FORMAT, isReservedNumber } from '@twake/telephony-types'
+import { e164Of } from './e164.js'
 import { readPlatformQueue, type PlatformQueueClient, type PlatformQueueOptions } from './platform-queue.js'
 import type { Store, UserMapping } from './store/types.js'
+import { E164 } from './trunks.js'
 
 /** `refused`: the member keeps no extension, the one asked for cannot be theirs. */
 export type MemberOutcome = 'applied' | 'unchanged' | 'refused' | 'ignored'
@@ -133,6 +135,9 @@ export class MemberAccounts {
     const renamed = current?.source === 'event' && !!name && name !== current.displayName
     if (moved && extension && this.opts.serves?.(tenantId) === false) log?.warn({ tenantId, userId, extension }, 'member event: extension given in an organisation that no telephony provider serves')
     const numbersMoved = before.workPhone !== next.workPhone || before.disabled !== next.disabled
+    // Before the record: an event given again after a crash in between still finds the numbers to say.
+    if (numbersMoved || !current !== !extension)
+      for (const number of new Set([before.workPhone, next.workPhone].map(n => e164Of(n ?? '')))) if (E164.test(number)) await store.numberChanged(tenantId, number)
     // Before the mapping: an event given again after a crash in between still finds the mapping to move, and says so.
     await store.putOperatorState(tenantId, key, next)
     if (next.deleted) await store.deleteOperatorState(tenantId, `${LANGUAGE}${userId}`)
