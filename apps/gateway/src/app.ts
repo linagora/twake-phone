@@ -28,6 +28,7 @@ import type { MemberAccounts } from './member-events.js'
 import { MemberNames, type Colleague } from './member-names.js'
 import type { ContactSearch } from './contact-search.js'
 import type { UserLanguages } from './user-language.js'
+import { confirmedOnly, statusOf } from './number-claims.js'
 import { numberRoutes } from './number-routes.js'
 import { mergePeople } from './people-search.js'
 import type { Metrics } from './metrics.js'
@@ -248,6 +249,8 @@ export interface BuildOptions {
   admin?: AdminPolicy
   /** Refuses the addresses a trunk may not have (checkPublicAddresses, several organisations). Absent: all are taken. */
   trunkAddresses?: (trunk: TrunkAddresses) => Promise<void>
+  /** Hands a trunk to the provider only when the platform confirmed the number it presents (several organisations). */
+  confirmNumbers?: boolean
   security?: SecurityOptions
   auth?: Authenticator
   /** AUTH_MODE=oidc: serves the route where the SSO announces the sessions it ends (back-channel logout). */
@@ -1462,6 +1465,24 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
     const dids = (await store.listDids(tenantId)).map(publicDid)
     return { trunks: providerTrunks(trunks, options.secretsKey), dids, work: await readWorkNumbers(store, tenantId, { trunks, dids }), sites: (await store.listSites(tenantId)).map(publicSite) }
   }
+  /**
+   * Whether trunks are held back for their numbers (`confirmNumbers`, for several organisations). Not before the
+   * numbers in use are confirmed, once in the life of the deployment: until then every trunk is handed as it was, so
+   * that a start where this fails takes nothing away from the SIP server.
+   */
+  let numbersHeld = false
+  let numbersInUse: Promise<void> | undefined
+  const confirmNumbersInUse = () =>
+    (numbersInUse ??= (async () => {
+      const conflicts = await store.confirmNumbersInUse({ decidedAt: new Date().toISOString(), decidedBy: 'migration' })
+      for (const { tenantId, takenBy, first, last } of conflicts ?? []) {
+        app.log.error({ tenantId, takenBy, first, last }, 'numbers in use declared by two organisations: confirmed for the one whose trunk is the oldest, the other waits for the platform')
+      }
+      numbersHeld = true
+    })().catch((err: unknown) => {
+      numbersInUse = undefined
+      throw err
+    }))
   /** The tenants whose provider has their trunks: the others' are saved and carry no call (GET /admin/trunks/status). */
   const trunksHanded = new Set<string>()
   /** The trunks each tenant's provider refused as they are kept: the others are handed over without them. */
@@ -1474,7 +1495,16 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
    * trunk at fault (`trunkId`) and has written nothing then; any other failure is thrown. The work number of a member
    * that another organisation has (`numbers`) is always left out: no trunk goes for it.
    */
-  const handTrunks = async (tenantId: string, setTrunks: NonNullable<TelephonyProvider['setTrunks']>, set: Awaited<ReturnType<typeof trunksFor>>, mayBeLeftOut: (trunkId: string) => boolean) => {
+  const handTrunks = async (tenantId: string, setTrunks: NonNullable<TelephonyProvider['setTrunks']>, all: Awaited<ReturnType<typeof trunksFor>>, mayBeLeftOut: (trunkId: string) => boolean) => {
+    let set = all
+    if (numbersHeld) {
+      // A trunk whose number the platform has not confirmed stays out, with its direct numbers, its sites and the work
+      // numbers that go through it; so does a number of a trunk that goes, when it is not confirmed itself.
+      const decisions = await store.listNumberDecisions(tenantId)
+      const { left: _left, ...kept } = confirmedOnly(tenantId, all, decisions)
+      const confirmed = (w: { number: string; trunkId: string }) => kept.trunks.some(t => t.id === w.trunkId) && statusOf(tenantId, { first: w.number, last: w.number }, decisions).state === 'confirmed'
+      set = { ...kept, work: all.work.filter(confirmed) }
+    }
     const refused = new Map<string, TrunkRefusal>()
     const without = new Set<string>()
     const kept = (x: { trunkId: string }) => !refused.has(x.trunkId)
@@ -1506,6 +1536,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
     if (!provider.setTrunks) return
     for (let attempt = 0; !closing; attempt++) {
       try {
+        if (options.confirmNumbers) await confirmNumbersInUse()
         await inTurn(tenantId, async () => {
           trunksDue.delete(tenantId)
           await handTrunks(tenantId, provider.setTrunks!.bind(provider), await trunksFor(tenantId), () => true)
@@ -2415,7 +2446,11 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         const provider = providerOf(user.tenantId)
         if (!provider || !trunksHanded.has(user.tenantId)) return { available: false, active: false, items: [] }
         const status = provider.getTrunkStatus ? await trunkStatusOf(user.tenantId, provider) : { available: false, items: [] }
-        const refused = [...(trunksRefused.get(user.tenantId)?.values() ?? [])]
+        const waiting = numbersHeld ? confirmedOnly(user.tenantId, { trunks: (await store.listTrunks(user.tenantId)).map(t => ({ id: t.id, defaultNumber: t.config.defaultNumber })), dids: [], sites: [] }, await store.listNumberDecisions(user.tenantId)).left : []
+        const refused = [
+          ...(trunksRefused.get(user.tenantId)?.values() ?? []),
+          ...waiting.map(({ trunkId, code }) => ({ id: trunkId, code, message: code === 'NUMBERS_REFUSED' ? 'The platform refused the number this trunk presents' : 'The platform has not confirmed the number this trunk presents yet' }))
+        ]
         return { active: true, ...status, ...(refused.length ? { refused } : {}) }
       })
       v1.put<{ Params: { id: string } }>('/admin/trunks/:id', async (req, reply) => {
@@ -2751,7 +2786,16 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         const dids = (await store.listDids(user.tenantId)).map(publicDid)
         return freeNumbers(trunks, withWorkNumbers(dids, await readWorkNumbers(store, user.tenantId, { trunks, dids })), limit)
       })
-      numberRoutes(v1, { store, reader: trunkAdministrator, platform: req => platformOrganization(req, admin) })
+      numberRoutes(v1, {
+        store,
+        reader: trunkAdministrator,
+        platform: req => platformOrganization(req, admin),
+        // What the decision lets through, or keeps back, is handed at once.
+        decided: tenantId => {
+          const provider = providerOf(tenantId)
+          if (provider) void restoreTrunks(tenantId, provider)
+        }
+      })
       v1.put<{ Params: { id: string } }>('/admin/dids/:id', async (req, reply) => {
         const user = await trunkWriter(req, didWrites)
         const provider = providerOf(user.tenantId)
