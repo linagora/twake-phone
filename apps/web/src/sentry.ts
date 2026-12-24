@@ -33,7 +33,7 @@ export const scrubBreadcrumb = (breadcrumb: Sentry.Breadcrumb): Sentry.Breadcrum
 /** Starts Sentry, for errors only. Answers what opens the feedback form, or null when it is off. */
 export const startSentry = ({ dsn, environment, feedback }: SentryConfig): OpenFeedback | null => {
   const styleNonce = document.querySelector<HTMLMetaElement>('meta[name="csp-nonce"]')?.content
-  const integration = feedback ? makeFeedbackIntegration({ colorScheme: 'light', ...(styleNonce ? { styleNonce } : {}) }) : null
+  const integration = feedback ? makeFeedbackIntegration({ ...(styleNonce ? { styleNonce } : {}) }) : null
   Sentry.init({
     dsn,
     ...(environment ? { environment } : {}),
@@ -48,9 +48,10 @@ export const startSentry = ({ dsn, environment, feedback }: SentryConfig): OpenF
   if (!integration) return null
 
   let isOpen = false
-  return lang => {
+  return (lang, dark) => {
     if (isOpen) return
     isOpen = true
+    integration.setTheme(dark ? 'dark' : 'light')
     let form: Awaited<ReturnType<typeof integration.createForm>> | undefined
     const close = () => {
       form?.removeFromDom()

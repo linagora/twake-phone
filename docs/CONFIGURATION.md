@@ -77,13 +77,13 @@ Les postes viennent des événements `b2b.member.*` de la plateforme Twake, lus 
 - Un poste donné dans une organisation sans téléphonie configurée est signalé dans le journal.
 - À réserver à un déploiement neuf : ailleurs, l'historique, les présences et les messageries sont rangés sous l'ancien identifiant des personnes, et aucune reprise n'existe encore.
 
-## Langue de la plateforme
+## Langue et thème de la plateforme
 
-Avec `USER_SETTINGS_EXCHANGE`, l'exchange où les réglages communs de Twake publient `user.settings.updated` (`settings`), l'app s'ouvre dans la langue que la personne a choisie dans Twake, et Phone ne propose plus la sienne. Sans cette variable, ou pour une langue que l'app n'a pas, chacun garde son choix dans Phone, puis la langue du navigateur.
+Avec `USER_SETTINGS_EXCHANGE`, l'exchange où les réglages communs de Twake publient `user.settings.updated` (`settings`), l'app s'ouvre dans la langue que la personne a choisie dans Twake, et Phone ne propose plus la sienne. Sans cette variable, ou pour une langue que l'app n'a pas, chacun garde son choix dans Phone, puis la langue du navigateur. Le thème choisi dans Twake (clair, sombre, ou celui du système) suit la même règle : quand Twake n'en donne pas, Phone est clair et chacun le change dans ses réglages.
 
 - Il faut aussi `RABBITMQ_URL`. L'exchange doit exister, et le compte RabbitMQ de la passerelle le lit seulement : elle croit l'e-mail du message.
 - La file `twake-phone.user-settings` est déclarée au premier démarrage, avec les mêmes arguments que `twake-phone.members`.
-- Le message porte tous les réglages de la personne. La passerelle ne garde que la langue, et seulement pour un membre d'une organisation qui a la téléphonie, reconnu à son e-mail. Elle ne la connaît qu'après un premier changement dans Twake.
+- Le message porte tous les réglages de la personne. La passerelle ne garde que la langue et le thème, et seulement pour un membre d'une organisation qui a la téléphonie, reconnu à son e-mail. Elle ne les connaît qu'après un premier changement dans Twake.
 
 Avec `MULTI_TENANT=1`, les événements `b2b.organization.*` disent quelles organisations ont la téléphonie, lus sur la file `twake-phone.organizations` (mêmes arguments que `twake-phone.members`).
 

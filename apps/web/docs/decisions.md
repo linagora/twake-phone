@@ -245,3 +245,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: with the controls and the form one above the other, the window covered most of the page, and the form needed a button of its own to close.
 - Scope: `apps/web` (`components/CallPanel.tsx`, `ds/CallButton`, `ds/CallWindow`).
+
+## 2026-12-24, [UI] The app has a dark theme
+
+- Decision: the app takes the theme of the platform when the Gateway gives one, and the settings then offer none. Otherwise the person chooses light, dark or the theme of the system in the settings, kept in the browser. The first opening is light, as in Twake Contacts. The call window is dark in both themes.
+- Decided by: rezk2ll (platform team) for a dark theme. The default and the place of the setting: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: the other Twake apps have a dark theme, and one choice on the platform applies to all of them.
+- Scope: `apps/web` (`theme.ts`, `ds/NativeColors`, `pages/Settings.tsx`, `feedback.tsx`, `sentry.ts`). Replaces the choice to always open in light.

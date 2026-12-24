@@ -10,6 +10,7 @@ import { useGateway } from '../gateway.js'
 import { LANGS, langOf, type Lang } from '../i18n/index.js'
 import { useT } from '../i18n/useT.js'
 import { usePhone } from '../softphone.js'
+import { THEMES, useTheme, type Theme } from '../theme.js'
 import { useColleague } from '../useColleague.js'
 import { EmergencySiteSettings, ForwardingSettings, PresenceSettings } from './CallRulesSettings.js'
 import { NotificationSettings } from './NotificationSettings.js'
@@ -151,6 +152,7 @@ const AudioSettings = () => {
 
 export const Settings = ({ config }: { config: AppConfig }) => {
   const { t, lang, setLang } = useT()
+  const { theme, setTheme } = useTheme()
   const { state } = useAuth()
   const { me, meError } = useGateway()
   const user = state.status === 'signed-in' ? state.user : null
@@ -213,6 +215,25 @@ export const Settings = ({ config }: { config: AppConfig }) => {
             {LANGS.map(l => (
               <option key={l} value={l}>
                 {l === 'fr' ? 'Français' : 'English'}
+              </option>
+            ))}
+          </TextField>
+        </SettingsSection>
+      )}
+      {me?.theme ? null : (
+        <SettingsSection id="appearance" title={t('settings.appearance')}>
+          <TextField
+            select
+            id="theme"
+            label={t('settings.theme')}
+            value={theme}
+            onChange={e => setTheme(e.target.value as Theme)}
+            fullWidth
+            slotProps={{ select: { native: true }, inputLabel: { shrink: true } }}
+          >
+            {THEMES.map(v => (
+              <option key={v} value={v}>
+                {t(`settings.theme.${v}`)}
               </option>
             ))}
           </TextField>

@@ -396,3 +396,9 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: the events said later about the organisation are still followed.
 - Scope: `apps/gateway` (`organisation-phones.ts`).
+## 2026-12-24, [Architecture] The Gateway keeps the theme of a member beside their language
+
+- Decision: the theme of the common settings (`light`, `dark` or `auto`) is read from the same message as the language, kept in the same record, and given in `/me`. It goes when the person has none any more, or one Phone does not know.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: the person chooses it once, for all the Twake apps.
+- Scope: `apps/gateway` (`user-language.ts`, `GET /me`), `packages/telephony-client`. Known limit: as for the language, it is known after the next change of the person's settings.
