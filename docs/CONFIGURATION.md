@@ -14,8 +14,11 @@ Plusieurs réplicas : plusieurs passerelles peuvent tourner derrière un même S
 - Il peut utiliser le schéma des tables, sinon la passerelle ne démarre pas. Elle lui donne ses droits sur les tables à chaque démarrage.
 - Il n'a aucun droit sur les tables du serveur SIP : la passerelle les atteint par `OPENSIPS_DB_URL`. Elle ne démarre pas si un provider enregistré garde `env:DATABASE_URL`.
 - La passerelle ouvre jusqu'à 10 connexions de plus.
+- PostgreSQL ne lui montre que les lignes de l'organisation en cours.
 
-Sans `SYSTEM_DATABASE_URL`, le rôle de `DATABASE_URL` fait tout.
+Sans `SYSTEM_DATABASE_URL`, le rôle de `DATABASE_URL` fait tout, et PostgreSQL n'isole pas les organisations.
+
+Une sauvegarde (`pg_dump`) se fait avec le rôle propriétaire des tables, un superutilisateur ou un rôle `BYPASSRLS`. Avec un autre rôle, elle échoue.
 
 ### Passer à deux rôles
 
