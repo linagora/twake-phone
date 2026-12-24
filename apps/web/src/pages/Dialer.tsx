@@ -67,6 +67,7 @@ export const Dialer = () => {
   const canCall = (phone.state === 'registered' && !phone.calls.length) || (phone.state !== 'registered' && gatewayCallsNow && !ringing)
   // Said as soon as the number is there: the Call button is off, and nothing else would answer the person.
   const emergencyElsewhere = isEmergencyNumber(number.trim()) && !canCall && phone.state !== 'connecting' && phone.state !== 'registered' && !ringing
+  const noCalls = gatewayCalls === false && phone.state === 'off'
   const [status, setStatus] = useState<{ kind: 'info' | 'error'; text: string } | null>(null)
   const callButton = useRef<HTMLButtonElement>(null)
   useEffect(() => {
@@ -180,10 +181,15 @@ export const Dialer = () => {
       <Typography variant="h5" component="h2" id="dialer-title" className="u-mb-1">
         {t('dialer.title')}
       </Typography>
-      {emergencyElsewhere ? <Alert severity="error" role="alert" className="u-mb-1">{t('call.endedRefusedEmergency', { who: number.trim() })}</Alert> : null}
-      {gatewayCalls === false && phone.state === 'off' ? <Alert severity="info" role="status" className="u-mb-1">{t(me && !me.extension ? 'dialer.noExtension' : 'dialer.unavailable')}</Alert> : null}
-      {dialed === null ? <Alert severity="error" role="alert" className="u-mb-1">{t('dialer.invalidDial')}</Alert> : null}
-      {phone.state === 'failed' || phone.state === 'unregistered' ? <Alert severity="info" role="status" className="u-mb-1">{t('dialer.notRegistered')}</Alert> : null}
+      {emergencyElsewhere ? (
+        <Alert severity="error" role="alert" className="u-mb-1">{t('call.endedRefusedEmergency', { who: number.trim() })}</Alert>
+      ) : dialed === null ? (
+        <Alert severity="error" role="alert" className="u-mb-1">{t('dialer.invalidDial')}</Alert>
+      ) : noCalls ? (
+        <Alert severity="info" role="status" className="u-mb-1">{t(me && !me.extension ? 'dialer.noExtension' : 'dialer.unavailable')}</Alert>
+      ) : !status && (phone.state === 'failed' || phone.state === 'unregistered') ? (
+        <Alert severity="info" role="status" className="u-mb-1">{t('dialer.notRegistered')}</Alert>
+      ) : null}
       <form
         ref={form}
         tabIndex={-1}
@@ -245,7 +251,7 @@ export const Dialer = () => {
           </>
         )}
       </form>
-      {status ? (
+      {status && !emergencyElsewhere && dialed !== null && !noCalls ? (
         <Alert severity={status.kind} className="u-mt-1" role={status.kind === 'error' ? 'alert' : 'status'}>
           {status.text}
         </Alert>
