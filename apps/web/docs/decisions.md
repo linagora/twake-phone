@@ -94,6 +94,13 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: rezk2ll (platform team), 2026-12-24, for the look of Twake Chat, Tasks and Space. The details: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: the same look as the other Twake apps.
 - Scope: `apps/web` (`ds/Keypad`, `ds/Panel`, `ds/CallButton`, `pages/Dialer.tsx`, `pages/Phone.tsx`)
+
+## 2026-12-24, [UI] The calls are in a window over the page
+
+- Decision: the calls show in one dark window, which the person drags by its header or moves with the arrow keys, and opens over the whole page. The browser keeps its place. A ringing call comes first, and with several calls each one takes a line instead of a picture. Escape reduces the window and never hangs up.
+- Decided by: rezk2ll (platform team), 2026-12-24, for a floating call that can be dragged and the look of the calls of Twake Chat. The details: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: the page stays usable during a call.
+- Scope: `apps/web` (`ds/CallWindow`, `components/CallPanel.tsx`)
 ## 2026-12-24, [App] One status for the whole app
 
 - Decision: the person's own status is read once and shared by every place that shows it. It follows a change made in another tab, a reconnection, and its own end. The app keeps its own status: where the deployment has no shared settings, nothing changes for the person.

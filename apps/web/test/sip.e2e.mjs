@@ -2513,6 +2513,7 @@ try {
     await alice.page.getByRole('button', { name: 'Clavier' }).click()
     await alice.page.getByRole('button', { name: 'Envoyer la touche 1' }).click()
     await until('DTMF events at the operator', () => (call.media.stats.events > 0 ? true : null))
+    await alice.page.getByRole('button', { name: 'Clavier' }).click()
   })
   await step('Alice puts the call on hold and resumes it: the operator gets both re-INVITEs in plain RTP through rtpengine; then the operator refreshes the session with a re-INVITE without SDP: the offer of Alice\'s browser reaches it as plain RTP, its answer goes back in the ACK, and both still hear each other', async () => {
     const call = mobileCall
