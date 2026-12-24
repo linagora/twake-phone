@@ -384,6 +384,27 @@ try {
     page.off('request', onRequest)
     expectEqual(calls.length, 0, 'calls placed by the links')
   })
+  await step('the dialer shows the longest international number whole, on every width; a longer text ends in view', async () => {
+    const before = page.viewportSize()
+    const field = page.getByLabel('Numéro à appeler')
+    const hidden = () => field.evaluate(el => el.scrollWidth - el.clientWidth)
+    try {
+      for (const width of [320, 390, 820, 1024, 1920]) {
+        await page.setViewportSize({ width, height: 720 })
+        for (const number of ['+33199001235', '+999 999 999 999 999']) {
+          await field.fill(number)
+          expectEqual(await hidden(), 0, `hidden part of ${number} in ${width} px`)
+        }
+      }
+      await page.setViewportSize({ width: 1024, height: 720 })
+      await field.fill('')
+      await field.pressSequentially('+999 999 999 999 999 999 999 999 999 999')
+      expectEqual(await field.evaluate(el => el.scrollLeft > 0 && el.scrollLeft + el.clientWidth >= el.scrollWidth - 1), true, 'end of a longer text in view')
+    } finally {
+      await field.fill('')
+      if (before) await page.setViewportSize(before)
+    }
+  })
   await step('switching the language to English changes the UI, the title and the document language', async () => {
     await page.getByRole('link', { name: 'Réglages' }).click()
     // The audio devices live here too; without a phone on this platform the ringtone cannot be tested.

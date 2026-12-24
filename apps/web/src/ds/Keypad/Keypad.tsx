@@ -1,5 +1,6 @@
 // Upstream candidate: the round keys of a phone, for the keypad of the home page and the tones of a call.
-import { Button, styled, SvgIcon, TextField, type SvgIconProps } from '@linagora/twake-mui'
+import type { CSSProperties } from 'react'
+import { Button, styled, SvgIcon, TextField, type SvgIconProps, type TextFieldProps } from '@linagora/twake-mui'
 
 export const Keypad = styled('div')({
   display: 'grid',
@@ -31,8 +32,24 @@ export const Key = styled(Button)(({ theme }) => ({
   }
 }))
 
-/** The number typed, as large as on a phone. */
-export const NumberField = styled(TextField)({ '& input': { fontSize: 22, textAlign: 'center' } })
+const FittedField = styled(TextField)(({ theme }) => ({
+  '& .MuiInputBase-root': { containerType: 'inline-size' },
+  '& .MuiInputBase-input': {
+    paddingInline: 8,
+    letterSpacing: 0,
+    textAlign: 'center',
+    fontSize: 'clamp(14px, calc((100cqi - 16px) / var(--ems)), 22px)',
+    // On a small screen the height follows the font size: the keys would move as the person types.
+    [theme.breakpoints.down('md')]: { height: 32 }
+  }
+}))
+
+/** The number typed, as large as on a phone, smaller when it is too long for the field. Under 14px, the field scrolls. */
+export const NumberField = ({ value, ...props }: Omit<TextFieldProps, 'value'> & { value: string }) => {
+  // The widest digits of the font take 0.65em, a space 0.28em.
+  const ems = [...value].reduce((sum, c) => sum + (c === ' ' ? 0.3 : 0.66), 0)
+  return <FittedField {...props} value={value} style={{ '--ems': Math.max(1, ems) } as CSSProperties} />
+}
 
 /** The call button in the middle column, what is beside it in the last one. */
 export const CallRow = styled(Keypad)({ alignItems: 'center', justifyItems: 'center', marginTop: 20, '& > :first-of-type': { gridColumn: 2 } })
