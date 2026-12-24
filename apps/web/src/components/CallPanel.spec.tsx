@@ -44,7 +44,7 @@ const reads = (...answers: (ConferenceParticipant[] | Error | Promise<Conference
   })
   const muteParticipant = vi.fn(async () => undefined)
   const getCapabilities = vi.fn(async () => ({ conference: { dialIn: true, dialOut: true } }))
-  const client: Partial<Gateway['client']> = { getCallConference, muteParticipant, getCapabilities: getCapabilities as unknown as Gateway['client']['getCapabilities'], getVisio: async () => null }
+  const client: Partial<Gateway['client']> = { getCallConference, muteParticipant, getCapabilities: getCapabilities as unknown as Gateway['client']['getCapabilities'], getVisio: async () => null, findColleague: async () => undefined }
   gateway = { client: client as Gateway['client'], me: { extension: '101' } as Gateway['me'] }
   return { getCallConference, muteParticipant }
 }
