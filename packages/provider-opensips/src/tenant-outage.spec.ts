@@ -499,10 +499,23 @@ describe('the organisation of a call from an operator is the one that owns the n
     expect(incoming(['spec-A'], '+33200000101')).toMatchObject({ replies: [404], tenant: null })
   })
 
-  it('reads the number of the To when that of the Request-URI is no direct number, or not one of this operator', () => {
+  it('reads the number of the To when that of the Request-URI is no direct number', () => {
     expect(incoming(['spec-B'], '', '+33200000101').tenant).toBe('spec-B')
     expect(incoming(['spec-B'], '+33300000000', '+33200000101').tenant).toBe('spec-B')
-    expect(incoming(['spec-B'], '+33100000101', '+33200000101').tenant).toBe('spec-B')
+  })
+
+  it('refuses a call whose first number is of an organisation that does not declare the address, whoever has the other', () => {
+    expect(incoming(['spec-B'], '+33100000101', '+33200000101')).toMatchObject({ replies: [404], tenant: null })
+    // The To's is the first when the Request-URI is the user a trunk registers.
+    expect(incoming(['spec-B'], '+33200000101', '+33100000101', undefined, '0033200000101')).toMatchObject({ replies: [404], tenant: null })
+  })
+
+  it('answers 503, never 404, when the organisation that has the number could not be read', () => {
+    const { world, state } = operator()
+    incoming([], '+33100000101', '', world)
+    state.up = false
+    world.now = 5
+    expect(incoming(['spec-A'], '+33100000101', '', world)).toMatchObject({ replies: [503], tenant: null })
   })
 
   it('reads the To first when the Request-URI is the user a trunk registers, even one that reads as the number of another organisation', () => {

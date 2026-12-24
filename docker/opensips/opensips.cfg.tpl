@@ -2385,8 +2385,15 @@ route[trunk_in] {
 			}
 			$var(tt_id) = $(var(tt_org){s.select,0,|});
 			$var(tt_dom) = $(var(tt_org){s.select,1,|});
-			if ($var(tt_id) =~ "^[A-Za-z0-9._:-]{1,128}$" && ds_is_in_list("$si", 0, -1, "default", 0, "tenant=$var(tt_id)") && route(tenant, $var(tt_dom)))
-				$var(tt_found) = 1;
+			if ($var(tt_id) =~ "^[A-Za-z0-9._:-]{1,128}$") {
+				$var(tt_i) = 2;
+				if (ds_is_in_list("$si", 0, -1, "default", 0, "tenant=$var(tt_id)")) {
+					if (route(tenant, $var(tt_dom)))
+						$var(tt_found) = 1;
+					else
+						$var(tt_unread) = 1;
+				}
+			}
 		}
 	}
 	# Not a 404, which tells the operator that the number does not exist.
