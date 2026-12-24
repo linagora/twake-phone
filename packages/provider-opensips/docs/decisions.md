@@ -73,3 +73,9 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice, not yet confirmed.
 - Why: a proxy that ends TLS reaches WS from another machine, and only the user agents of the tests use UDP. The SIP domain of an organisation can be a name without a DNS record.
 - Scope: the sockets of the script, entrypoint.sh; docs/CONFIGURATION.md.
+## 2026-12-24, [Architecture] A media session carries a TURN credential made for it
+
+- Decision: a provider given a relay (`turn`: its URLs, the shared secret, a life in seconds) adds it to the ICE servers of each session. The user name is `<end, seconds since 1970>:<extension>` and the password its HMAC-SHA1 with the secret, in base64: what coturn checks with `use-auth-secret`.
+- Decided by: the brief of the calls POC on dev (main session, 2026-12-24, asked by Khaled Ferjani). The extension in the user name: default choice made while implementing, not yet confirmed by Khaled Ferjani.
+- Why: the relay then needs no list of users, and its log names the extension of an allocation.
+- Scope: `index.ts` (`turnCredential`, `getSession`). The secret never leaves the Gateway.

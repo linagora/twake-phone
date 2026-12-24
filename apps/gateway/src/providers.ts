@@ -1,4 +1,4 @@
-import { DEFAULT_TRUNK_SOCKET, OpensipsProvider, SubscriberProvisioner, type EventsLogger, type SubscriberProvisionerOptions } from '@twake/provider-opensips'
+import { DEFAULT_TRUNK_SOCKET, OpensipsProvider, SubscriberProvisioner, type EventsLogger, type SubscriberProvisionerOptions, type TurnRelay } from '@twake/provider-opensips'
 import type { ProviderContext, ProviderFactory } from '@twake/telephony-provider-sdk'
 import { SipSecrets } from './sip-secrets.js'
 import type { ProviderRecord, Store } from './store/types.js'
@@ -49,6 +49,27 @@ export interface OpensipsFactoryDeps {
   provisionerFor?: (opts: SubscriberProvisionerOptions) => SubscriberProvisioner
   /** Where the provider logs what OpenSIPS tells it; the console by default. */
   logger?: EventsLogger
+  /** The platform's TURN relay, given to every tenant's browsers with a credential per person. */
+  turn?: TurnRelay
+}
+
+const TURN_SECRET_MIN = 32
+const TURN_TTL_DEFAULT = 3600
+
+/**
+ * TURN_URLS (comma-separated `turn:` or `turns:` URLs) and TURN_SECRET (the relay's shared secret, coturn's
+ * `static-auth-secret`), one with the other; TURN_TTL_SEC, how long a credential opens new calls (an hour by default).
+ */
+export const turnFromEnv = (env: NodeJS.ProcessEnv): TurnRelay | undefined => {
+  const urls = (env.TURN_URLS ?? '').split(',').map(u => u.trim()).filter(Boolean)
+  const secret = env.TURN_SECRET ?? ''
+  if (!urls.length && !secret) return undefined
+  if (!urls.length || !secret) throw new Error('TURN_URLS and TURN_SECRET go together: the relay and the secret it shares with the Gateway')
+  if (!urls.every(u => /^turns?:[^\s,]+$/.test(u))) throw new Error('TURN_URLS: turn: or turns: URLs, comma-separated')
+  if (secret.length < TURN_SECRET_MIN) throw new Error(`TURN_SECRET: ${TURN_SECRET_MIN} characters at least`)
+  const ttlSec = env.TURN_TTL_SEC ? Number(env.TURN_TTL_SEC) : TURN_TTL_DEFAULT
+  if (!Number.isInteger(ttlSec) || ttlSec < 300 || ttlSec > 86_400) throw new Error('TURN_TTL_SEC: seconds, from 300 to 86400')
+  return { urls, secret, ttlSec }
 }
 
 /** For a Gateway with two roles: the one of DATABASE_URL has no right on the SIP server's tables. */
@@ -75,7 +96,7 @@ const databaseOf = (url: string) => {
  * and its database (ADR 0036), each on its SIP domain: the provider writes its tenant's domain in `sip_domains`, what
  * OpenSIPS reads the tenant of a request from, and a tenant never takes the domain another has on that database.
  */
-export const storedOpensipsFactory = ({ store, key, env = process.env, provisionerFor = opts => new SubscriberProvisioner(opts), logger }: OpensipsFactoryDeps): ProviderFactory<StoredOpensipsConfig> => {
+export const storedOpensipsFactory = ({ store, key, env = process.env, provisionerFor = opts => new SubscriberProvisioner(opts), logger, turn }: OpensipsFactoryDeps): ProviderFactory<StoredOpensipsConfig> => {
   // The tenant of each SIP domain of each database ("<database> <domain>"): two tenants on one domain would share
   // their accounts and calls.
   const tenantOf = new Map<string, string>()
@@ -125,6 +146,7 @@ export const storedOpensipsFactory = ({ store, key, env = process.env, provision
         domain: config.domain,
         tenantId,
         ...(config.iceServers ? { iceServers: config.iceServers } : {}),
+        ...(turn ? { turn } : {}),
         sipSecretFor: async extension => {
           const mapping = await store.getMappingByExtension(tenantId, extension)
           if (!mapping) throw Object.assign(new Error('Extension is not mapped to a user'), { statusCode: 404 })

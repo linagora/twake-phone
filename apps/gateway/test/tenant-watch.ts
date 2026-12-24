@@ -6,12 +6,13 @@ type Query = (this: pg.Client, ...args: unknown[]) => unknown
 /**
  * Names the methods of a store that reach a table holding `tenant_id` outside a transaction whose `app.org_id` is a
  * tenant they were given. The tables are read from the database: one added by a migration is watched too. With `role`,
- * the queries of that role only.
+ * the queries of that role only. `reached` names all the methods that reach such a table.
  */
 export const watchTenants = (role?: string) => {
   const running = new AsyncLocalStorage<{ name: string; args: string }>()
   const tenantOf = new WeakMap<pg.Client, string>()
   const outside = new Set<string>()
+  const reached = new Set<string>()
   let tables: RegExp | undefined
   const prototype = pg.Client.prototype as unknown as { query: Query }
   const query = prototype.query
@@ -22,6 +23,7 @@ export const watchTenants = (role?: string) => {
     else if (/^(COMMIT|ROLLBACK)$/.test(text)) tenantOf.delete(this)
     const method = running.getStore()
     if (method && (role === undefined || this.user === role) && tables?.test(text)) {
+      reached.add(method.name)
       const tenant = tenantOf.get(this)
       if (tenant === undefined || !method.args.includes(JSON.stringify(tenant))) outside.add(method.name)
     }
@@ -29,6 +31,7 @@ export const watchTenants = (role?: string) => {
   }
   return {
     outside,
+    reached,
     stop: () => void (prototype.query = query),
     async watch<S extends object>(store: S): Promise<S> {
       const { rows } = await (store as unknown as { systemPool: pg.Pool }).systemPool.query<{ table_name: string }>("SELECT table_name FROM information_schema.columns WHERE table_schema = 'public' AND column_name = 'tenant_id'")
