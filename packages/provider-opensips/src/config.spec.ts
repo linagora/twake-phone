@@ -568,10 +568,15 @@ describe.skipIf(!hasEnvsubst)('docker/opensips', () => {
     // Read once LiveKit SIP authenticated, never passed on.
     expect(cfg).toContain('$avp(meet_grant) = $hdr(X-Twake-Grant);')
     expect(cfg).toContain('remove_hf("X-Twake-Grant");')
-    // Its Request-URI has the address of our socket: in the organisation's domain before any phone is looked up.
-    const inDomain = cfg.indexOf('if ($var(meet) == 1 || $var(ctc_call) == 1)\n\t\t$rd = $avp(domain);')
-    expect(inDomain).toBeGreaterThan(cfg.indexOf('route(tenant, "sip.example.test");'))
-    expect(inDomain).toBeLessThan(cfg.indexOf('route(meet_source);'))
+    // Its Request-URI has the address of our socket: in the domain of its grant's organisation (ADR 0036), never
+    // SIP_DOMAIN's by default, before any phone is looked up. Only the characters of a grant get into that query.
+    const main = section('route', 'route[outbound_policy]')
+    const read = main.indexOf(`if ($avp(meet_grant) =~ "^[0-9a-f]{32}$") {\n\t\t\t$var(grant_dom) = "";\n\t\t\tsql_query_one("SELECT d.domain FROM dial_out_grants g JOIN sip_domains d ON d.tenant_id = g.tenant_id WHERE g.token = '$avp(meet_grant)' ORDER BY d.updated_at DESC LIMIT 1", "$var(grant_dom)");`)
+    expect(read).toBeGreaterThan(main.indexOf('consume_credentials();'))
+    const inDomain = main.indexOf('$rd = $avp(domain);\n\t} else if ($avp(tenant) == NULL || $(fd{s.tolower}) != $avp(domain)) {')
+    expect(inDomain).toBeGreaterThan(main.indexOf('route(tenant, $var(grant_dom));'))
+    expect(inDomain).toBeLessThan(main.indexOf('route(meet_source);'))
+    expect(main).not.toContain('route(tenant, "sip.example.test");')
     const source = section('route[meet_source]', 'route[meet_source_loaded]')
     // Only the characters of a grant, of a number, of a tag and of a Call-ID get into the query; anything else is
     // refused before it.
@@ -1027,8 +1032,9 @@ describe.skipIf(!hasEnvsubst)('docker/opensips', () => {
     // direct number's and the trunk's reads again, synchronously, when OpenSIPS dropped them (route[read_again]).
     // One more withdraws what twake_outbound() reserved for a call it refuses after all (review 8b, n°5). ADR 0036: the
     // organisation of a request's domain, that of a direct number called and whether the Request-URI is the user a trunk
-    // registers, each read through the cache (only when it has not got it).
-    expect(cfg.match(/sql_query/g)).toHaveLength(22)
+    // registers, each read through the cache (only when it has not got it); and that of the grant of a room's call or of a
+    // click-to-call, by its key, once LiveKit SIP or Wazo is known to call: before the transaction, where async cannot be.
+    expect(cfg.match(/sql_query/g)).toHaveLength(23)
     const tenant = section('route[tenant]', 'route[trunk_in]')
     expect(tenant.indexOf('if (!cache_fetch("local", "$var(t_key)", $var(t_id))) {')).toBeLessThan(tenant.indexOf('sql_query_one('))
     const trunkIn = section('route[trunk_in]', 'route[trunk_in_loaded]')
