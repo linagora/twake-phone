@@ -800,7 +800,13 @@ const recents = async (page, atLeast) => {
   await page.getByRole('link', { name: 'Récents' }).click()
   await page.getByRole('heading', { level: 1, name: 'Récents' }).waitFor()
   return until(`${atLeast} recent calls`, async () => {
-    const lines = await page.locator('[data-testid=recents] > li').evaluateAll(items => items.map(li => `${li.querySelector('[data-testid=recent-number]')?.textContent}: ${li.querySelector('[data-testid=recent-label]')?.textContent}`))
+    const lines = await page.locator('[data-testid=recents] > li').evaluateAll(items =>
+      items.map(li => {
+        const text = id => li.querySelector(`[data-testid=${id}]`)?.textContent
+        const extension = text('recent-extension')
+        return `${text('recent-number')}${extension ? ` (${extension})` : ''}: ${text('recent-label')}`
+      })
+    )
     return lines.length >= atLeast ? lines : null
   })
 }
@@ -813,7 +819,7 @@ const setForwarding = async (who, { always = '', busy = '', noAnswer = '', delay
   await who.page.getByLabel('Renvoyer tous les appels vers le poste').fill(always)
   await who.page.getByLabel("Si vous êtes en ligne ou refusez l'appel, renvoyer vers le poste").fill(busy)
   await who.page.getByLabel('Si vous ne répondez pas, renvoyer vers le poste').fill(noAnswer)
-  await who.page.getByLabel('Délai avant le renvoi (environ, en secondes de sonnerie)').fill(delay)
+  await who.page.getByLabel('Secondes de sonnerie avant le renvoi').fill(delay)
   await who.page.getByRole('button', { name: 'Enregistrer les renvois' }).click()
   await who.page.getByRole('status').filter({ hasText: 'Renvois enregistrés.' }).waitFor()
 }

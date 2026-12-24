@@ -26,9 +26,6 @@ const LINKS: [string, Key, typeof Telephone][] = [
   ['/admin', 'nav.admin', Shield]
 ]
 
-/** The pages that are one list: they take the whole width, as in the other Twake apps. */
-const LISTS = ['/recents', '/voicemail']
-
 export const Layout = () => {
   const { t } = useT()
   const { signOut } = useAuth()
@@ -117,7 +114,7 @@ export const Layout = () => {
         </Sidebar>
         <FrameMain>
           <FrameContent role={undefined} id="main" tabIndex={-1}>
-            <PageContainer maxWidth={home || LISTS.includes(pathname) ? false : 'md'} className="u-ml-0 u-pv-1-half">
+            <PageContainer maxWidth={home ? false : 'md'} className="u-pv-1-half">
               <Outlet />
             </PageContainer>
           </FrameContent>

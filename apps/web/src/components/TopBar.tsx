@@ -19,9 +19,10 @@ export const TopBar = ({ onSignOut }: { onSignOut: () => void }) => {
   const platform = state.status === 'signed-in' ? state.platform : null
   const name = displayNameFor(me, user)
   const status = (
-    <Stack direction="row" spacing={1.5} className="u-flex-items-center u-mh-1">
-      <Typography variant="body2" color="textSecondary" noWrap data-testid="who">
-        <span className="u-dn-s">
+    <Stack direction="row" spacing={1.5} className="u-flex-items-center u-mh-1 u-mh-0-s">
+      {/* A small screen has room for the status only: the settings say the rest. */}
+      <Typography variant="body2" color="textSecondary" noWrap data-testid="who" className="u-dn-s">
+        <span>
           <strong>{name}</strong>
           {me ? ' · ' : null}
         </span>

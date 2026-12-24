@@ -177,7 +177,7 @@ export const Dialer = () => {
 
   return (
     <>
-      <Typography variant="h5" component="h2" id="dialer-title" gutterBottom>
+      <Typography variant="h5" component="h2" id="dialer-title" className="u-mb-1">
         {t('dialer.title')}
       </Typography>
       {emergencyElsewhere ? <Alert severity="error" role="alert" className="u-mb-1">{t('call.endedRefusedEmergency', { who: number.trim() })}</Alert> : null}

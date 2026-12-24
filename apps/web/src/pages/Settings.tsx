@@ -158,7 +158,7 @@ export const Settings = ({ config }: { config: AppConfig }) => {
   const avatarUrl = useColleague(me?.extension)?.avatarUrl
   return (
     <>
-      <Typography variant="h4" component="h1" gutterBottom>
+      <Typography variant="h4" component="h1" className="u-mb-1">
         {t('settings.title')}
       </Typography>
       <SettingsSection id="account" title={t('settings.account')}>

@@ -41,7 +41,8 @@ export const StatusMenu = () => {
     </MenuItem>
   )
   const morning = new Date(2000, 0, 1, DAY_STARTS_AT).toLocaleTimeString(lang === 'fr' ? 'fr-FR' : 'en-GB', { timeStyle: 'short' })
-  const chip = { size: 'small', variant: 'outlined', color, title, label } as const
+  // The rest of the bar takes 200px of a small screen: a long state is cut there, not the account menu.
+  const chip = { size: 'small', variant: 'outlined', color, title: title ?? label, label, style: { maxWidth: 'calc(100vw - 200px)' } } as const
   return (
     <>
       <span role="status" data-testid="phone-state">

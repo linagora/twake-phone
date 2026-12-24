@@ -20,12 +20,16 @@ const cache = createCache({ key: 'twake', ...(nonce ? { nonce } : {}) })
 forgetStoredMode()
 
 // Motion follows the system setting (prefers-reduced-motion): MUI's transitions take no time when it asks for less.
-const MOTION = { motion: { reducedMotion: 'system' as const } }
+const THEME = {
+  motion: { reducedMotion: 'system' as const },
+  // The fields of the Twake apps are the small ones of the design system.
+  components: { MuiTextField: { defaultProps: { size: 'small' as const } } }
+}
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <CacheProvider value={cache}>
-      <TwakeMuiThemeProvider mode="light" themeOptions={MOTION}>
+      <TwakeMuiThemeProvider mode="light" themeOptions={THEME}>
         <FocusRing />
         <App />
       </TwakeMuiThemeProvider>

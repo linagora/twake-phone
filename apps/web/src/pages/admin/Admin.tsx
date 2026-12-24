@@ -15,7 +15,7 @@ const SectionLink = ({ to, children }: { to: string; children: string }) => (
 )
 
 const Title = ({ children }: { children: string }) => (
-  <Typography variant="h4" component="h1" gutterBottom>
+  <Typography variant="h4" component="h1" className="u-mb-1">
     {children}
   </Typography>
 )

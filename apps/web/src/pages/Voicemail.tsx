@@ -308,7 +308,7 @@ export const VoicemailPage = () => {
       say(t('voicemail.deleted', { who: whoOf(v) }))
     }, t('voicemail.actionFailed'))
   const heading = (
-    <Typography variant="h4" component="h1" gutterBottom ref={title} tabIndex={-1}>
+    <Typography variant="h4" component="h1" className="u-mb-1" ref={title} tabIndex={-1}>
       {t('voicemail.title')}
     </Typography>
   )
@@ -361,7 +361,7 @@ export const VoicemailPage = () => {
                         {sounding ? <PauseIcon /> : <PlayIcon />}
                       </IconButton>
                       <span>
-                        <strong>{who}</strong>
+                        {v.unread ? <strong>{who}</strong> : who}
                         {v.unread ? (
                           <Typography component="span" color="error" className="u-fw-bold">
                             {' '}

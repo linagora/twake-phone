@@ -65,7 +65,7 @@ export const ContactsFrame = ({ url }: { url: string }) => {
 
   return (
     <>
-      <Typography variant="h5" component="h2" id="contacts-title" gutterBottom>
+      <Typography variant="h5" component="h2" id="contacts-title" className="u-mb-1">
         {t('contacts.title')}
       </Typography>
       {me && !me.extension ? (

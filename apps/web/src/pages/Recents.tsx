@@ -1,5 +1,5 @@
 import { History } from '@linagora/twake-icons'
-import { Alert, Empty, List, ListItem, ListItemButton, ListItemText, ToggleButton, ToggleButtonGroup, Typography, useAlert } from '@linagora/twake-mui'
+import { Alert, Empty, List, ListItem, ListItemButton, ListItemText, Tab, Tabs, Typography, useAlert } from '@linagora/twake-mui'
 import { useEffect, useState } from 'react'
 import { formatNumber, type HistoryItem } from '@twake/telephony-client'
 import { useGateway } from '../gateway.js'
@@ -91,7 +91,7 @@ export const Recents = () => {
   }, [client, onEvent, onConnected])
 
   const heading = (
-    <Typography variant="h4" component="h1" gutterBottom>
+    <Typography variant="h4" component="h1" className="u-mb-1">
       {t('recents.title')}
     </Typography>
   )
@@ -109,15 +109,8 @@ export const Recents = () => {
   const hour = new Intl.DateTimeFormat(lang, { timeStyle: 'short' })
   const now = new Date()
   const shown = filter === 'missed' ? items.filter(it => it.missed) : items
-  return (
+  const calls = (
     <>
-      {heading}
-      {items.length ? (
-        <ToggleButtonGroup exclusive size="small" value={filter} onChange={(_, v: 'all' | 'missed' | null) => v && setFilter(v)} aria-label={t('recents.filter')} className="u-mb-1">
-          <ToggleButton value="all">{t('recents.all')}</ToggleButton>
-          <ToggleButton value="missed">{t('recents.missedFilter')}</ToggleButton>
-        </ToggleButtonGroup>
-      ) : null}
       {shown.length === 0 ? (
         <Empty icon={History} iconLook="tile" text={t(items.length ? 'recents.noMissed' : 'recents.empty')} />
       ) : (
@@ -146,13 +139,20 @@ export const Recents = () => {
                       <PersonAvatar {...person} />
                     </RowAvatar>
                     <ListItemText
-                      primary={<strong data-testid="recent-number">{who}</strong>}
+                      primary={<span data-testid="recent-number">{person.name ?? number}</span>}
+                      slotProps={{ primary: { noWrap: true } }}
                       secondary={
                         <>
                           <Direction aria-hidden="true" color={it.missed ? 'error' : 'action'} className="u-mr-half" style={{ fontSize: 16, verticalAlign: 'text-bottom' }} />
                           <Typography data-testid="recent-label" variant="body2" component="span" color={it.missed ? 'error' : 'textSecondary'} className={it.missed ? 'u-fw-bold' : undefined}>
                             {label}
                           </Typography>
+                          {person.name ? (
+                            <>
+                              {' · '}
+                              <span data-testid="recent-extension">{number}</span>
+                            </>
+                          ) : null}
                           {/* Forwarded there to the fallback number (second review 10b, n°4): missed here, taken there perhaps. */}
                           {extras.map(e => ` · ${e}`).join('')}
                         </>
@@ -168,10 +168,10 @@ export const Recents = () => {
                   callable ? <CallAction key="call" number={it.remoteNumber} label={t('actions.callNumberWhen', { number, when: when.format(new Date(it.startedAt)) })} /> : null].filter(Boolean)
                 return (
                   // The actions follow the row in the flow (not over it): the time stays readable.
-                  <ListItem key={it.id} divider disablePadding={callable}>
+                  <ListItem key={it.id} divider disablePadding={callable} className="u-ph-0-s">
                     {callable ? (
                       // The row calls back, as on a phone; its name says who, what and when (the visible text says it in parts).
-                      <ListItemButton onClick={() => void call(it.remoteNumber)} aria-label={t('recents.callBack', { who, what: [label, ...extras].join(', '), when: when.format(new Date(it.startedAt)) })}>
+                      <ListItemButton className="u-ph-0-s" onClick={() => void call(it.remoteNumber)} aria-label={t('recents.callBack', { who, what: [label, ...extras].join(', '), when: when.format(new Date(it.startedAt)) })}>
                         {content}
                       </ListItemButton>
                     ) : (
@@ -184,6 +184,24 @@ export const Recents = () => {
             </List>
           </section>
         ))
+      )}
+    </>
+  )
+  return (
+    <>
+      {heading}
+      {items.length ? (
+        <>
+          <Tabs segmented value={filter} onChange={(_, v: 'all' | 'missed') => setFilter(v)} aria-label={t('recents.filter')} className="u-mb-1" style={{ width: 'fit-content' }}>
+            <Tab value="all" label={t('recents.all')} id="recents-tab-all" aria-controls="recents-list" />
+            <Tab value="missed" label={t('recents.missedFilter')} id="recents-tab-missed" aria-controls="recents-list" />
+          </Tabs>
+          <div id="recents-list" role="tabpanel" aria-labelledby={`recents-tab-${filter}`}>
+            {calls}
+          </div>
+        </>
+      ) : (
+        calls
       )}
     </>
   )
