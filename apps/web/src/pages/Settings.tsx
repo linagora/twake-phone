@@ -1,9 +1,11 @@
 import { RING_TEST_MS } from '@twake/softphone'
 import { Alert, Button, Card, CardContent, Stack, TextField, Typography } from '@linagora/twake-mui'
 import { useEffect, useState } from 'react'
+import { useOutletContext } from 'react-router-dom'
 import { useAuth } from '../auth/AuthProvider.js'
 import { displayNameFor } from '../auth/oidc.js'
 import type { AppConfig } from '../config.js'
+import { isFramed } from '../embedded.js'
 import { useGateway } from '../gateway.js'
 import { LANGS, type Lang } from '../i18n/index.js'
 import { useT } from '../i18n/useT.js'
@@ -155,6 +157,7 @@ export const Settings = ({ config }: { config: AppConfig }) => {
   const { t, lang, setLang } = useT()
   const { state } = useAuth()
   const { me, meError } = useGateway()
+  const signOut = useOutletContext<() => Promise<void>>()
   const user = state.status === 'signed-in' ? state.user : null
   return (
     <>
@@ -177,6 +180,12 @@ export const Settings = ({ config }: { config: AppConfig }) => {
             <Alert severity="error" role="alert" className="u-mt-1">
               {meError}
             </Alert>
+          ) : null}
+          {isFramed() ? (
+            // The account menu is the one of the page around: it does not end the session of this app.
+            <Button variant="outlined" className="u-mt-1" onClick={() => void signOut()}>
+              {t('auth.signout')}
+            </Button>
           ) : null}
         </CardContent>
       </Card>

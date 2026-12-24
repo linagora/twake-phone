@@ -1,6 +1,5 @@
 import { SdkProvider, TwakeBar } from '@linagora/twake-bar'
-import { Logout } from '@linagora/twake-icons'
-import { Button, Chip, IconButton, Stack, SvgIcon, Toolbar, Tooltip, Typography, type ChipProps } from '@linagora/twake-mui'
+import { Button, Chip, Stack, Typography, type ChipProps } from '@linagora/twake-mui'
 import { useAuth } from '../auth/AuthProvider.js'
 import { displayNameFor } from '../auth/oidc.js'
 import { isFramed } from '../embedded.js'
@@ -11,7 +10,7 @@ import { usePhone } from '../softphone.js'
 /** The softphone's registration, coloured by what it means for calls. */
 const PHONE_STATE_COLOR: Record<string, ChipProps['color']> = { registered: 'success', failed: 'error', unregistered: 'error' }
 
-/** The top bar of the Twake apps. Framed, the page around has it already: only the person and their phone show. */
+/** The top bar of the Twake apps. Framed, the page around has it already: only a phone that does not work shows. */
 export const TopBar = ({ onSignOut }: { onSignOut: () => void }) => {
   const { t } = useT()
   const { state } = useAuth()
@@ -20,6 +19,18 @@ export const TopBar = ({ onSignOut }: { onSignOut: () => void }) => {
   const user = state.status === 'signed-in' ? state.user : null
   const platform = state.status === 'signed-in' ? state.platform : null
   const name = displayNameFor(me, user)
+  const phoneState =
+    phone.state !== 'off' ? (
+      <Chip
+        size="small"
+        variant="outlined"
+        color={PHONE_STATE_COLOR[phone.state]}
+        role="status"
+        data-testid="phone-state"
+        title={phone.detail ?? undefined}
+        label={t(`phone.${phone.state}`)}
+      />
+    ) : null
   const status = (
     <Stack direction="row" spacing={1.5} className="u-flex-items-center u-mh-1">
       <Typography variant="body2" color="textSecondary" noWrap data-testid="who">
@@ -29,17 +40,7 @@ export const TopBar = ({ onSignOut }: { onSignOut: () => void }) => {
         </span>
         {me ? <span>{me.extension ? t('auth.extension', { extension: me.extension }) : t('auth.noExtension')}</span> : null}
       </Typography>
-      {phone.state !== 'off' ? (
-        <Chip
-          size="small"
-          variant="outlined"
-          color={PHONE_STATE_COLOR[phone.state]}
-          role="status"
-          data-testid="phone-state"
-          title={phone.detail ?? undefined}
-          label={t(`phone.${phone.state}`)}
-        />
-      ) : null}
+      {phoneState}
     </Stack>
   )
   const bar = (
@@ -53,14 +54,11 @@ export const TopBar = ({ onSignOut }: { onSignOut: () => void }) => {
   return (
     <>
       {isFramed() ? (
-        <Toolbar variant="dense" className="u-flex-justify-end">
-          {status}
-          <Tooltip title={t('auth.signout')}>
-            <IconButton onClick={onSignOut} aria-label={t('auth.signout')}>
-              <SvgIcon component={Logout} inheritViewBox />
-            </IconButton>
-          </Tooltip>
-        </Toolbar>
+        phone.state === 'failed' || phone.state === 'unregistered' ? (
+          <Stack direction="row" className="u-flex-justify-center u-pv-half">
+            {phoneState}
+          </Stack>
+        ) : null
       ) : platform ? (
         <SdkProvider client={platform}>{bar}</SdkProvider>
       ) : (

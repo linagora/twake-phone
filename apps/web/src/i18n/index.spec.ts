@@ -19,4 +19,10 @@ describe('i18n', () => {
     expect(detectLang('de-DE', null)).toBe('fr')
     expect(detectLang('de-DE', 'xx')).toBe('fr')
   })
+
+  it('follows the page that frames the app over the browser, not over the choice of the person', () => {
+    expect(detectLang('en-US', null, 'fr')).toBe('fr')
+    expect(detectLang('en-US', 'en', 'fr')).toBe('en')
+    expect(detectLang('en-US', null, 'ru')).toBe('en')
+  })
 })
