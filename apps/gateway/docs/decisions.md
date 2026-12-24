@@ -136,3 +136,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Khaled Ferjani.
 - Why: a sign-out ends access to the API at once, and the calls and presences of the event stream follow the same rule. A check on each replica needs no message between them.
 - Scope: `apps/gateway` (`app.ts`, `auth.ts`, `store/`, migration 030). An open stream may last 30 s after the sign-out. The SIP secret of the extension still does not change.
+
+## 2026-12-24, [Architecture] The store names the organisation in each transaction
+
+- Decision: a method of `PgStore` that works for one organisation runs in a transaction that starts with `set_config('app.org_id', <tenant>, true)`. The column stays `tenant_id`. This differs from ADR 067 of twake-adr, which opens one transaction for each request: here it is one for each call to the store. The methods that work across organisations (periodic jobs, the webhook queue, lookups by a key unique in the deployment) are listed in `store.spec.ts`, whose test fails when the list and the store differ.
+- Decided by: default choice made while implementing, not yet confirmed by Khaled Ferjani.
+- Why: ADR 067 asks for row level security, and its policies read this setting. A transaction open for a whole request would hold a database connection while the Gateway waits for the SIP server.
+- Scope: `apps/gateway` (`store/pg.ts`). The schema does not change. A read of one statement makes three round trips to the database instead of one, and holds its connection for the three: accepted because the database is next to the Gateway, not yet confirmed. Measured on four common reads (median): 0.1 to 0.4 ms before and after with the database on the same machine; with 1 ms added each way, about 3 ms before and 7 ms after, and with 50 callers at once 1900 to 3900 reads per second before, 1000 to 1400 after.
