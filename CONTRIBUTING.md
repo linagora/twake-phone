@@ -3,14 +3,14 @@
 ## Le cycle
 
 1. Une fonctionnalité ou un correctif = une branche depuis `main` = une PR. Rien n'est poussé sur `main` directement.
-2. La PR suit le gabarit (`.github/pull_request_template.md`) : avant, après, comment, étape du plan, preuves.
+2. La PR suit le gabarit (`.github/pull_request_template.md`), celui de [twake-guidelines](https://github.com/linagora/twake-guidelines/blob/7adc58e/skills/twake-git-conventions/SKILL.md) : une ligne `**TLDR:**`, puis Context, Approach et Technical points.
 3. La CI (`.github/workflows/ci.yml`) joue build, typecheck (specs comprises), lint (ESLint, `eslint.config.mjs`), tests unitaires et contrat de stockage sur PostgreSQL, puis les e2e de l'app web et de la stack SIP.
 4. Une revue indépendante « roast » est menée par un relecteur sans le contexte de l'auteur, avec consigne de chercher ce qui casse. Chaque constat est corrigé ou reçoit une réponse argumentée dans la PR.
 5. À la fin d'une étape du plan (README), les e2e de la stack Docker sont joués et le scénario de démo est rejoué avant fusion.
 
 Une décision d'architecture prise ou changée dans une PR donne un ADR dans `docs/adr/`.
 
-Ce que le dépôt n'enforce pas encore et qui est à régler par un administrateur : protection de la branche `main` (PR obligatoire, CI verte, une approbation) et scan de secrets en CI. Jusque-là, les cases « revue faite » et « aucun secret » du gabarit sont déclaratives.
+Ce que le dépôt n'enforce pas encore et qui est à régler par un administrateur : protection de la branche `main` (PR obligatoire, CI verte, une approbation) et scan de secrets en CI. Le gabarit n'a plus de cases à cocher : la revue et l'absence de secret restent des règles de ce document.
 
 ## Avant d'ouvrir une PR
 
