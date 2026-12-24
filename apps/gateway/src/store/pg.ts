@@ -836,6 +836,15 @@ export class PgStore implements ReplicaStore {
     return rows
   }
 
+  async operatorStateWithEmail(tenantId: string, email: string) {
+    const { rows } = await this.queryAs<{ key: string }>(
+      tenantId,
+      "SELECT key FROM operator_state WHERE tenant_id = $1 AND lower(value->>'email') = lower($2) ORDER BY key COLLATE \"C\"",
+      [tenantId, email]
+    )
+    return rows.map(r => r.key)
+  }
+
   async putOperatorState(tenantId: string, key: string, value: unknown) {
     await this.queryAs(
       tenantId,

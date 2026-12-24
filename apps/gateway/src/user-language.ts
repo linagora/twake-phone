@@ -1,11 +1,11 @@
-import { LANGUAGE, MEMBER, type MemberRecord } from './member-events.js'
+import { LANGUAGE, MEMBER } from './member-events.js'
 import { readPlatformQueue, type PlatformQueueClient, type PlatformQueueOptions } from './platform-queue.js'
 import type { Store } from './store/types.js'
 
 interface LanguageRecord {
   language: string
-  /** When the platform said it (ms). */
-  at: number
+  /** Of the settings it was read in: the common settings raise it at each change. None in what was kept before. */
+  version?: number
 }
 
 const LANGUAGE_TAG = /^[a-z]{2,3}([-_][a-z0-9]{2,8})*$/i
@@ -20,16 +20,17 @@ export class UserLanguages {
 
   /** A message holds all the settings of someone on the platform, with or without a phone: only a member's is kept. */
   async apply(message: unknown): Promise<void> {
-    const { timestamp, payload } = (message ?? {}) as { timestamp?: unknown; payload?: { email?: unknown; language?: unknown } | null }
+    const { version: said, payload } = (message ?? {}) as { version?: unknown; payload?: { email?: unknown; language?: unknown } | null }
     const { email, language } = payload ?? {}
     if (typeof email !== 'string' || !email || typeof language !== 'string' || !LANGUAGE_TAG.test(language)) return
-    const at = typeof timestamp === 'number' ? timestamp : 0
+    // Not the timestamp: settings sent again carry the time they are sent, not the one they were changed at.
+    const version = typeof said === 'number' ? said : 0
     for (const tenantId of this.tenants())
-      for (const { key, value } of await this.store.listOperatorState(tenantId, MEMBER)) {
-        if ((value as MemberRecord).email?.toLowerCase() !== email.toLowerCase()) continue
+      for (const key of await this.store.operatorStateWithEmail(tenantId, email)) {
+        if (!key.startsWith(MEMBER)) continue
         const own = `${LANGUAGE}${key.slice(MEMBER.length)}`
         const known = (await this.store.getOperatorState(tenantId, own)) as LanguageRecord | undefined
-        if (at >= (known?.at ?? 0)) await this.store.putOperatorState(tenantId, own, { language, at } satisfies LanguageRecord)
+        if (version >= (known?.version ?? 0)) await this.store.putOperatorState(tenantId, own, { language, version } satisfies LanguageRecord)
       }
   }
 
