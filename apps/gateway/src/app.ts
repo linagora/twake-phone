@@ -2501,6 +2501,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         const { record, created, before } = await inTurn(user.tenantId, async () => {
           const records = await store.listTrunks(user.tenantId)
           const current = records.find(t => t.id === id)
+          if (current && req.headers['if-none-match'] === '*') throw Object.assign(new Error(`Trunk ${id} exists already`), { statusCode: 412, code: 'TRUNK_EXISTS' })
           if (!current && records.length >= MAX_TRUNKS) throw Object.assign(new Error(`At most ${MAX_TRUNKS} trunks`), { statusCode: 409, code: 'TRUNK_LIMIT' })
           const parsed = parseTrunk(req.body, current)
           // The default trunk stays so unless another one is made the default: a change that does not say `default`

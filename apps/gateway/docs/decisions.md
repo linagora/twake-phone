@@ -333,3 +333,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: a work number carries the calls of a member, as a direct number does.
 - Scope: `apps/gateway` (`work-numbers.ts`, `number-claims.ts`, the store).
+
+## 2026-12-24, [Tech] A trunk can be saved only if it is new
+
+- Decision: `PUT /admin/trunks/:id` with the header `If-None-Match: *` creates a trunk and never replaces one. An existing trunk answers 412 `TRUNK_EXISTS`, and nothing is written. Without the header, a save still replaces the trunk.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: a client that reads the trunks before it adds one cannot see another save made at the same moment. The check is made in the organisation's turn, where the trunks are written.
+- Scope: `apps/gateway` (`app.ts`). Known limit: the turns are kept in each Gateway, so two Gateways can still each create the trunk at the same moment.
