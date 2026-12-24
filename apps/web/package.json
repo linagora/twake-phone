@@ -1,6 +1,6 @@
 {
   "name": "@twake/phone-web",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "TwakePhone web application: standalone React app, OIDC sign-in, Telephony Gateway client.",
   "license": "AGPL-3.0",
