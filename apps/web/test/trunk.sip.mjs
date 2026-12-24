@@ -1012,6 +1012,44 @@ try {
     }
   })
 
+  await step('twelve windows of one person: the newest registers and rings, the ones refreshed the longest ago leave the list, and the call one of them is in goes on', async () => {
+    secrets['380'] = secret('380')
+    await prov.setSipSecret('380', secrets['380'], 'u-380')
+    const listed = async () => ((await mi('ul_show_contact', { table_name: 'location', aor: `380@${SIP_DOMAIN}` })).result?.Contacts ?? []).map(c => c.Contact)
+    const windows = []
+    const open = async options => {
+      const w = await phone('380', options)
+      windows.push(w)
+      return w
+    }
+    try {
+      const busy = await open({ ws: true })
+      expect('registration of 301 again', (await p301.register()) === 200)
+      const call = await busy.dial('301')
+      expect('the call of the first window', call.final.status === 200, call.final.first)
+      const atPeer = await p301.until('the call at 301', () => [...p301.calls.values()].find(c => c.callId === call.callId && c.state === 'answered'), 5_000)
+      while (windows.length < 10) await open()
+      expect('ten windows', (await listed()).length === 10, (await listed()).join(', '))
+      expect('the second one refreshed', (await windows[1].register()) === 200)
+      await open()
+      const newest = await open()
+      const left = await listed()
+      const gone = windows.filter(w => !left.includes(w.contactUri))
+      expect('ten windows still', left.length === 10, left.join(', '))
+      expect('the first and the third left', gone.length === 2 && gone[0] === busy && gone[1] === windows[2], gone.map(w => windows.indexOf(w) + 1).join(', '))
+      expect('the hangup of 301 at the window that left the list', (await p301.hangup(atPeer)).status === 200)
+      await busy.callState(call, 'ended', 5_000)
+      for (const w of windows) w.st.answerDelayMs = 60_000
+      newest.st.answerDelayMs = 200
+      const rung = await p301.dial('380')
+      expect('a call to the person', rung.final.status === 200, rung.final.first)
+      expect('answered by the newest window', [...newest.calls.values()].some(c => c.callId === rung.callId && c.state === 'answered'))
+      await p301.hangup(rung)
+    } finally {
+      for (const w of windows) await w.close()
+    }
+  })
+
   await step('the CANCEL a ringing window gets says why: no Reason when another window declined, 200 when one answered, 487 when the caller gave up, 480 when nobody answered (the web app reads it)', async () => {
     const other = await phone('303')
     for (const p of [p301, p303]) expect(`registration of ${p.user} again`, (await p.register()) === 200)

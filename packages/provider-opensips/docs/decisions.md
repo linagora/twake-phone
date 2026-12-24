@@ -114,3 +114,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: acc attaches the CDR to the dialog just after the 200 leaves, and another process may handle the BYE meanwhile. The wait holds one SIP process, which is why older calls do not wait. The trunk's socket has two processes for the calls of every organisation.
 - Scope: the main route (`docker/opensips/opensips.cfg.tpl`).
+
+## 2026-12-24, [Tech] An eleventh window takes the place of the one refreshed the longest ago
+
+- Decision: OpenSIPS keeps ten windows per person. A new one is always taken: the one whose last registration is the oldest leaves the list. A call it is in goes on, and it is back at its next registration.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: a window that closes cannot unregister (its credentials take a second request), so the list fills with closed windows. The modules' own flag, `force-registration`, removes the last of the list in `registrar` and the first in `mid_registrar`: the script removes it for both.
+- Scope: the main route (`docker/opensips/opensips.cfg.tpl`).

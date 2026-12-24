@@ -149,10 +149,15 @@ modparam("usrloc", "nat_bflag", "NAT")
 modparam("usrloc", "working_mode_preset", "single-instance-no-db")
 # And two locations: an address of record is the extension at its domain (ADR 0036).
 modparam("usrloc", "use_domain", 1)
+# The contacts of a person in the order of their last REGISTER, the newest first: the main route removes the last one.
+modparam("usrloc", "desc_time_order", 1)
+# The contact list read from the script (the same route).
+loadmodule "mi_script.so"
 loadmodule "registrar.so"
 modparam("registrar", "received_avp", "$avp(received)")
 modparam("registrar", "tcp_persistent_flag", "TCP_PERSISTENT")
-modparam("registrar", "max_contacts", 10)
+# Above the 10 the main route keeps: windows registering at the same instant may pass it by a few.
+modparam("registrar", "max_contacts", 20)
 modparam("registrar", "default_expires", 300)
 modparam("registrar", "max_expires", 3600)
 loadmodule "nathelper.so"
@@ -164,7 +169,7 @@ loadmodule "mid_registrar.so"
 modparam("mid_registrar", "mode", 2)
 modparam("mid_registrar", "received_avp", "$avp(received)")
 modparam("mid_registrar", "tcp_persistent_flag", "TCP_PERSISTENT")
-modparam("mid_registrar", "max_contacts", 10)
+modparam("mid_registrar", "max_contacts", 20)
 modparam("mid_registrar", "default_expires", 300)
 modparam("mid_registrar", "max_expires", 3600)
 modparam("mid_registrar", "outgoing_expires", 600)
@@ -969,6 +974,21 @@ route {
 		fix_nated_register();
 		setbflag("NAT");
 		setflag("TCP_PERSISTENT");
+		# An unregistration: a Contact with expires=0, Expires: 0, Contact: *.
+		$var(leaves) = 0;
+		if ($hdr(Contact) == "*" || $hdr(Contact) =~ ";expires=0($|[;,])" || ($hdr(Expires) == "0" && !($hdr(Contact) =~ ";expires=[1-9]")))
+			$var(leaves) = 1;
+		# A full list (10 contacts) makes room for a new window: the contact refreshed the longest ago goes, the last one
+		# of the list (desc_time_order). Not by the saves' own flag, force-registration: registrar removes the last of the
+		# list, mid_registrar the first.
+		if ($var(leaves) == 0 && $ct.fields(uri) != NULL && mi("ul_show_contact location $tU@$td", $var(contacts))) {
+			$var(known) = "\"Contact\":\"" + $ct.fields(uri) + "\"";
+			if ($var(contacts) =~ "(\"ContactID\":.*){10}" && $(var(contacts){s.index,$var(known)}) == NULL) {
+				$var(oldest) = $(var(contacts){re.subst,/^.*"Contact":"([^"]*)".*$/\1/});
+				if (!remove("location", "$tu", "$var(oldest)"))
+					xlog("L_WARN", "registration of $tU: no room made for a new window\n");
+			}
+		}
 		# wazo-lines: begin
 		# The extension has a line at Wazo (step 11c-1, ADR 0027): `wazo_lines`, which the Gateway writes once Wazo has the
 		# line, read through the cache (60 s for a line, never for an absence: a REGISTER is made to be read often). A database that cannot say (the table
@@ -994,13 +1014,13 @@ route {
 				}
 			}
 		}
-		# An unregistration (a Contact with expires=0, Expires: 0, Contact: *) is made here at once, never waiting for Wazo
+		# An unregistration is made here at once, never waiting for Wazo
 		# (step 11c-2): the window that leaves closes its connection a moment after (1.5 s in the softphone), and a last
 		# window whose registration waited for Wazo's answer (REGISTER, challenge, REGISTER, 200: slow when Asterisk is busy)
 		# stayed in `location` when the answer came too late, a window gone that calls kept ringing (477) until its
 		# registration expired. Wazo keeps its contact for the extension until it expires (outgoing_expires): a call it
 		# places there finds no window and fails at once, and the next window's registration is absorbed as a refresh.
-		if ($var(wl_line) == 1 && ($hdr(Contact) == "*" || $hdr(Contact) =~ ";expires=0($|[;,])" || ($hdr(Expires) == "0" && !($hdr(Contact) =~ ";expires=[1-9]"))))
+		if ($var(leaves) == 1)
 			$var(wl_line) = 0;
 		if ($var(wl_line) == 1) {
 			consume_credentials();
@@ -1020,12 +1040,14 @@ route {
 			} else {
 				xlog("L_WARN", "wazo: the registration of $tU was not taken ($var(mid_rc))\n");
 			}
-			sl_reply_error();
+			# mid_registrar answers what it refuses, before any transaction; the rest is answered here.
+			if ($T_id != NULL)
+				t_reply(503, "Service Unavailable");
 			exit;
 		}
 		# wazo-lines: end
-		if (!save("location"))
-			sl_reply_error();
+		# save() answers in every case, its failures too.
+		save("location");
 		exit;
 	}
 
