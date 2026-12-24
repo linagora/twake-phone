@@ -386,6 +386,32 @@ describe('the administration screens (step 7)', () => {
     expect(text()).not.toContain('État inconnu')
   })
 
+  it.each([
+    ['in our words when its code is known', { code: 'NUMBER_OTHER_TENANT', message: '+33199000100: another organisation has some of these numbers' }, "Une autre organisation de la plateforme a déjà l'un de ces numéros. Vérifiez-les auprès de votre opérateur."],
+    ['its number refused by the platform', { code: 'NUMBERS_REFUSED', message: 'The platform refused the number this trunk presents' }, "L'équipe de la plateforme a refusé son numéro présenté par défaut. Mettez-en un autre, ou contactez cette équipe."],
+    ["in the platform's words otherwise", { message: 'Trunk backup: domain is not a host name' }, 'Réponse de la plateforme : Trunk backup: domain is not a host name']
+  ])('says that a trunk is refused and why, %s, and leaves the others their state', async (_how, refusal, reason) => {
+    admin({
+      listTrunks: vi.fn(async () => ({ items: [trunk, { ...trunk, id: 'backup', name: 'Secours' }] })),
+      getTrunkStatus: vi.fn(async () => ({ available: true, active: true, items: [{ id: 'operator', servers: [{ address: 'sip.operator.example', state: 'up' }] }], refused: [{ id: 'backup', ...refusal }] }))
+    })
+    await render('/admin/trunks', <Trunks />)
+    const [operator, backup] = [...document.querySelectorAll('h3')].map(h => h.closest('li')!.textContent)
+    expect(backup).toContain("Refusé par la plateforme : aucun appel n'y passe, ni par ses numéros directs, tant qu'il n'est pas corrigé.")
+    expect(backup).toContain(reason)
+    expect(operator).toContain('Joignable')
+    expect(operator).not.toContain('Refusé par la plateforme')
+    expect(text()).not.toContain('État inconnu')
+  })
+
+  it('says that a trunk waits for the platform to confirm its number, with nothing to do, and not that it is refused', async () => {
+    admin({ getTrunkStatus: vi.fn(async () => ({ available: true, active: true, items: [], refused: [{ id: 'operator', code: 'NUMBERS_WAITING', message: 'The platform has not confirmed the number this trunk presents yet' }] })) })
+    await render('/admin/trunks', <Trunks />)
+    expect(text()).toContain("En attente : l'équipe de la plateforme n'a pas encore confirmé son numéro présenté par défaut. Aucun appel n'y passe d'ici là, et vous n'avez rien à faire.")
+    expect(text()).not.toContain('Refusé')
+    expect(text()).not.toContain('État inconnu')
+  })
+
   it('reads the state of the trunks again after each answer, never in a hidden tab, and no more once gone (review 7 n°5)', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
     let hidden = false

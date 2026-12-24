@@ -181,3 +181,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: the member can act on the first message, not on the second. Nobody reaches the page itself with the keyboard, so a ring there shows nothing useful.
 - Scope: `apps/web` (`pages/Dialer.tsx`, `ds/AppFrame/AppFrame.tsx`).
+
+## 2026-12-24, [UX] The list of trunks says which one is refused, and why
+
+- Decision: a trunk the platform refuses says so in the list, in place of its state, with the reason under it: the app's words for that code, else the platform's own message, in English. A trunk whose number the platform has not confirmed yet (`NUMBERS_WAITING`) is waiting, not refused: it says so in plain grey, and that its administrator has nothing to do.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: such a trunk is saved and carries no call. Its administrator can correct a refusal, and can only wait for a confirmation.
+- Scope: `apps/web` (`pages/admin/Trunks.tsx`). `GET /admin/trunks/status` gives the list (`refused`).

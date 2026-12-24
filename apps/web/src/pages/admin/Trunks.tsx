@@ -14,12 +14,13 @@ import {
   type OperatorStatus,
   type Trunk,
   type TrunkNumberFormat,
+  type TrunkRefusal,
   type TrunkStatus
 } from '@twake/telephony-client'
 import { TargetList } from '../../admin/TargetList.js'
 import { targetLabel, useTargets } from '../../admin/targets.js'
 import { CheckBox, CheckGroup, ConfirmDelete, NoteLine, ProblemSummary, Section, SelectField, TextField, useFocusLater, useProblem, useRefresh, type Note } from '../../admin/ui.js'
-import { TRUNK_FIELDS, checkTrunk, droppedOperatorLines, emptyTrunk, newOperatorLines, passwordNeededAgain, refusalStatus, trunkForm, trunkRefusal, type Problems, type TrunkField, type TrunkForm } from '../../admin/validate.js'
+import { TRUNK_FIELDS, checkTrunk, droppedOperatorLines, emptyTrunk, newOperatorLines, passwordNeededAgain, refusalStatus, refusalWords, trunkForm, trunkRefusal, type Problems, type TrunkField, type TrunkForm } from '../../admin/validate.js'
 import { useGateway } from '../../gateway.js'
 import type { Key } from '../../i18n/index.js'
 import { useT } from '../../i18n/useT.js'
@@ -75,15 +76,35 @@ interface TrunksStatus {
   available: boolean
   active?: boolean
   items: TrunkStatus[]
+  refused?: TrunkRefusal[]
 }
 
 const TrunkState = ({ id, of }: { id: string; of: TrunksStatus }) => {
   const { t } = useT()
+  const refusal = of.refused?.find(r => r.id === id)
+  const waiting = refusal?.code === 'NUMBERS_WAITING'
+  if (refusal && !waiting) {
+    const words = refusalWords(refusal.code)
+    return (
+      <Lines label={t('admin.trunk.status')}>
+        <Line error>{t('admin.trunk.refused')}</Line>
+        <Line>
+          {words ? (
+            t(words)
+          ) : (
+            <>
+              {t('admin.trunk.refusedAnswer')} <span lang="en">{refusal.message}</span>
+            </>
+          )}
+        </Line>
+      </Lines>
+    )
+  }
   const status = of.items.find(s => s.id === id)
-  if (!of.available || !status)
+  if (waiting || !of.available || !status)
     return (
       <Typography component="p" variant="body2" color="textSecondary">
-        {t(of.active === false ? 'admin.trunk.notActive' : 'admin.trunk.statusUnknown')}
+        {t(waiting ? 'admin.trunk.numberWaiting' : of.active === false ? 'admin.trunk.notActive' : 'admin.trunk.statusUnknown')}
       </Typography>
     )
   return (
@@ -653,7 +674,7 @@ export const Trunks = () => {
           <List disablePadding data-testid="admin-list" aria-label={t('admin.trunk.list')}>
             {trunks.map(trunk => (
               <ListItem key={trunk.id} divider disableGutters className="u-flex-wrap">
-                <div className="u-flex-grow-1">
+                <div className="u-flex-grow-1" style={{ flexBasis: '16rem' }}>
                   <Typography variant="h6" component="h3" gutterBottom>
                     {trunk.name ? `${trunk.name} (${trunk.id})` : trunk.id}
                     {def?.id === trunk.id ? (
