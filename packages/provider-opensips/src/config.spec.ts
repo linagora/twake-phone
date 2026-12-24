@@ -1922,7 +1922,7 @@ describe.skipIf(!hasEnvsubst)('docker/opensips', () => {
     const count = main.indexOf('cache_add("local", "trunk_rate:$var(source)", 1, 2, $var(rate));')
     expect(count).toBeGreaterThan(0)
     expect(main.slice(0, count)).toMatch(
-      /if \(\$socket_in\(ip\) == "127\.0\.0\.1" && \$socket_in\(port\) == 5070\) \{\n\t\t\$var\(source\) = \$si;\n\t\tif \(!ds_is_in_list\("\$si", 0\)\)\n\t\t\t\$var\(source\) = "\$\(si\{s\.select,0,\.\}\)\.\$\(si\{s\.select,1,\.\}\)";\s*$/
+      /if \(\$socket_in\(ip\) == "127\.0\.0\.1" && \$socket_in\(port\) == 5070\) \{\n\t\t\$var\(source\) = \$si;\n\t\tif \(!ds_is_in_list\("\$si", 0\)\)\n\t\t\t\$var\(source\) = \$\(si\{s\.select,0,\.\}\) \+ "\." \+ \$\(si\{s\.select,1,\.\}\);\s*$/
     )
     expect(main.slice(count)).toMatch(/^[^\n]+\n\t\tif \(\$var\(rate\) > 400\) \{[^}]*exit;\n\t\t\}/)
     expect(count).toBeLessThan(main.indexOf('mf_process_maxfwd_header('))

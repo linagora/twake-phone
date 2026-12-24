@@ -508,7 +508,7 @@ route {
 	if ($socket_in(ip) == "${TRUNK_LISTEN_IP}" && $socket_in(port) == ${TRUNK_PORT}) {
 		$var(source) = $si;
 		if (!ds_is_in_list("$si", 0))
-			$var(source) = "$(si{s.select,0,.}).$(si{s.select,1,.})";
+			$var(source) = $(si{s.select,0,.}) + "." + $(si{s.select,1,.});
 		cache_add("local", "trunk_rate:$var(source)", 1, 2, $var(rate));
 		if ($var(rate) > ${TRUNK_DENSITY}) {
 			$var(rate) = $var(rate) - ${TRUNK_DENSITY};

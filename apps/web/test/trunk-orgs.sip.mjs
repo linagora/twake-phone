@@ -148,7 +148,7 @@ try {
 
   await step(`a server past ${TRUNK_DENSITY} requests in 2 s gets no answer until it slows down, and the operator still reaches the other organisation`, async () => {
     let answers = 0
-    const sources = await Promise.all(['127.0.0.4', '127.0.0.5', '127.0.0.6'].map(async address => {
+    const sources = await Promise.all(['127.0.0.4', '127.0.0.5', '127.0.0.6', '127.1.0.5'].map(async address => {
       const source = createSocket('udp4')
       source.on('message', () => answers++)
       await new Promise(resolve => source.bind(0, address, resolve))
@@ -169,12 +169,15 @@ try {
       return answers
     }
     try {
+      // cachedb_local creates a counter outside its lock: the first requests, read at once by several processes, can count as one.
+      const most = TRUNK_DENSITY + 10
       const first = await options(TRUNK_DENSITY + 200)
-      expect('the answers to the burst', first > 0 && first <= TRUNK_DENSITY, `${first}`)
+      expect('the answers to the burst', first > 0 && first <= most, `${first}`)
       expect('the answers just after', (await options(20)) === 0, `${answers}`)
-      // No trunk declares these two: one count for both.
-      const undeclared = await options(TRUNK_DENSITY + 200, sources.slice(1), 0)
-      expect('the answers to two addresses no trunk declares', undeclared > 0 && undeclared <= TRUNK_DENSITY, `${undeclared}`)
+      // No trunk declares the others: one count for the two of a network (/16), another for the third.
+      const undeclared = await options(TRUNK_DENSITY + 200, sources.slice(1, 3), 0)
+      expect('the answers to two addresses no trunk declares', undeclared > 0 && undeclared <= most, `${undeclared}`)
+      expect('the answers to an address of another network', (await options(20, sources.slice(3), 0)) === 20, `${answers}`)
       await comesIn(acme.operator, acme.did.first, acme, beta)
       await sleep(2_500)
       expect('the answers once slowed down', (await options(20)) === 20, `${answers}`)
