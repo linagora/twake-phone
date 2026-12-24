@@ -33,11 +33,11 @@ describe('the search of the dialer', () => {
   const person = () => host.querySelector<HTMLElement>('li [role="button"]')
   const keys = () => host.querySelector('[role="group"]')
 
-  const render = () =>
+  const render = (path = '/') =>
     act(async () =>
       root.render(
         <TwakeMuiThemeProvider>
-          <MemoryRouter>
+          <MemoryRouter initialEntries={[path]}>
             <Dialer />
           </MemoryRouter>
         </TwakeMuiThemeProvider>
@@ -119,6 +119,31 @@ describe('the search of the dialer', () => {
     await render()
     await type('112')
     expect(host.querySelector('[role="alert"]')).toBeNull()
+  })
+
+  it('says one thing at a time, the most serious', async () => {
+    const alerts = () => [...host.querySelectorAll('.MuiAlert-message')].map(a => a.textContent)
+    phone.state = 'unregistered'
+    await render('/?dial=nobody')
+    expect(alerts()).toEqual(['dialer.invalidDial'])
+    await type('112')
+    expect(alerts()).toEqual(['call.endedRefusedEmergency 112'])
+    await type('201')
+    expect(alerts()).toEqual(['dialer.notRegistered'])
+    await submit()
+    expect(alerts()).toEqual(['dialer.notRegistered'])
+  })
+
+  it('keeps telling to ask for an extension after a try to call', async () => {
+    const alerts = () => [...host.querySelectorAll('.MuiAlert-message')].map(a => a.textContent)
+    phone.state = 'off'
+    vi.spyOn(gateway.client, 'getCapabilities').mockRejectedValue(new Error('Gateway 404 no provider'))
+    vi.spyOn(gateway, 'me', 'get').mockReturnValue({ ...gateway.me, extension: '' })
+    await render()
+    await type('201')
+    await submit()
+    expect(alerts()).toEqual(['dialer.noExtension'])
+    vi.restoreAllMocks()
   })
 
   it('shows the people found in place of the keys', async () => {

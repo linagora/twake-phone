@@ -252,3 +252,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: rezk2ll (platform team) for a dark theme. The default and the place of the setting: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: the other Twake apps have a dark theme, and one choice on the platform applies to all of them.
 - Scope: `apps/web` (`theme.ts`, `ds/NativeColors`, `pages/Settings.tsx`, `feedback.tsx`, `sentry.ts`). Replaces the choice to always open in light.
+
+## 2026-12-24, [UI] The dialer shows one alert at a time
+
+- Decision: the dialer shows only the first of these that applies: the emergency number to call from another phone, a link without a valid number, no calling on the platform (or no extension), the progress or the failure of a call, the phone not connected.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: two alerts one above the other push the keypad down, and the emergency one has to be read first.
+- Scope: `apps/web` (`pages/Dialer.tsx`).
