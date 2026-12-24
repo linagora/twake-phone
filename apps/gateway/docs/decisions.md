@@ -326,3 +326,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: the SIP server is never handed a number that waits, and a confirmed number rings after a restart without anyone changing its trunk. An administrator reads why a saved direct number does not ring.
 - Scope: `apps/gateway` (`app.ts`, `number-claims.ts`), `apps/web` (`Numbers.tsx`), `packages/telephony-client`, `packages/telephony-types`.
+
+## 2026-12-24, [Product] A work number that rings a member is a number in use
+
+- Decision: when the numbers in use are confirmed, the work number that rings a member counts as used, like the number a trunk presents or a direct number, even when only a block of a trunk has it. Between two organisations that use a number, the oldest trunk still has it, whichever way each uses it: the store does not know which one the SIP server has. A work number that rings nobody (its member has no extension, or several members have it) does not count.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: a work number carries the calls of a member, as a direct number does.
+- Scope: `apps/gateway` (`work-numbers.ts`, `number-claims.ts`, the store).

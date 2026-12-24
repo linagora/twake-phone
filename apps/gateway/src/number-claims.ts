@@ -126,7 +126,8 @@ export interface NumbersConflict extends NumberBlock {
 
 /**
  * What `confirmedInUse` takes, of trunks given the oldest first: the numbers that carry calls (presented by a trunk, or
- * direct) come before those only listed in a block, so that a block never takes a number another organisation uses.
+ * direct, work numbers included) come before those only listed in a block, so that a block never takes a number another
+ * organisation uses.
  */
 export const claimsInUse = (
   trunks: readonly (Pick<Trunk, 'id' | 'defaultNumber' | 'numbers'> & { tenantId: string })[],

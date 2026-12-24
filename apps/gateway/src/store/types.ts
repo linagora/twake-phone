@@ -975,7 +975,7 @@ export interface Store {
   /**
    * Once in the life of a deployment, confirms for each tenant the numbers its trunks declare then (the number they
    * present, their blocks, their direct numbers), all or nothing. A number two tenants declare goes to the one that
-   * uses it (presented or direct, not only in a block), then to the one whose trunk is the oldest, and comes back
+   * uses it (presented, direct, or the work number that rings a member, not only in a block), then to the one whose trunk is the oldest, and comes back
    * among the conflicts. Undefined: it was done before, and nothing changes.
    */
   confirmNumbersInUse(by: Pick<NumberDecisionRecord, 'decidedAt' | 'decidedBy'>): Promise<NumbersConflict[] | undefined>
