@@ -279,6 +279,50 @@ describe('Softphone', () => {
       expect(ringing.answer).toHaveBeenCalledWith(relay('first'))
       expect(getSession).toHaveBeenCalledTimes(1)
     })
+
+    it('answers with the ones in hand when the Gateway says nothing for three seconds', async () => {
+      vi.useFakeTimers()
+      try {
+        const getSession = vi.fn().mockResolvedValueOnce(session('first')).mockReturnValue(new Promise(() => undefined))
+        const { phone, ua, incoming } = await setup({ getSession })
+        vi.setSystemTime(Date.now() + 601_000)
+        const ringing = new FakeSession('incoming')
+        ua().emit('newRTCSession', { originator: 'remote', session: ringing })
+        const answered = incoming[0]!.answer()
+        await vi.advanceTimersByTimeAsync(2_999)
+        expect(ringing.answer).not.toHaveBeenCalled()
+        await vi.advanceTimersByTimeAsync(1)
+        await answered
+        expect(ringing.answer).toHaveBeenCalledWith(relay('first'))
+        // The question still open is not asked twice, and a call placed afterwards waits no longer than the answer did.
+        ringing.emit('ended', { originator: 'remote', cause: 'Terminated' })
+        const placed = phone.call('102')
+        await vi.advanceTimersByTimeAsync(3_000)
+        await placed
+        expect(ua().call).toHaveBeenCalledWith(expect.anything(), relay('first'))
+        expect(getSession).toHaveBeenCalledTimes(2)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('asks before following a transfer that comes after their end', async () => {
+      vi.useFakeTimers()
+      try {
+        const getSession = vi.fn().mockResolvedValueOnce(session('first')).mockResolvedValue(session('second'))
+        const { phone, ua } = await setup({ getSession })
+        await phone.call('102')
+        const talking = ua().lastCall!
+        talking.emit('accepted', { originator: 'remote' })
+        vi.setSystemTime(Date.now() + 601_000)
+        const accept = vi.fn()
+        talking.emit('refer', { request: { refer_to: { uri: { user: '103', host: 'sip.test' } } }, accept, reject: vi.fn() })
+        await vi.advanceTimersByTimeAsync(0)
+        expect(accept).toHaveBeenCalledWith(expect.anything(), relay('second'))
+      } finally {
+        vi.useRealTimers()
+      }
+    })
   })
 
   it('places a call to the SIP domain and follows it from dialing to connected to ended', async () => {

@@ -777,6 +777,9 @@ const MAX_CALLS = 2
 /** How long the window waits for the room of the conference it asked for (the Gateway places that call at once). */
 const JOIN_WAIT_MS = 60_000
 
+/** How long a call waits for new ICE servers before it goes on with the ones in hand: the person has clicked. */
+const ICE_RENEW_WAIT_MS = 3_000
+
 /** What links a call to another one of ours. */
 interface CallLinks {
   replacedCallId?: string
@@ -834,6 +837,8 @@ export class Softphone {
   private iceTimer?: ReturnType<typeof setTimeout>
   /** When the credentials of the session's ICE servers stop opening new calls (ms since 1970). */
   private iceDeadline?: number
+  /** The renewal a call is waiting for, so that two calls ask once. */
+  private iceRenewal?: Promise<void>
   /** An INVITE with Replaces accepted for one of our calls: the session JsSIP is building for it, answered at once. */
   private replacing?: { session: RTCSession; replaces: WebCall }
   /** The call `call()` is placing a consultation during: picked up by the session JsSIP announces for it. */
@@ -1219,10 +1224,17 @@ export class Softphone {
 
   /**
    * The ICE servers to start or answer a call with. When the timer did not run in time (a page asleep), the
-   * credentials in hand are past their end and the relay refuses them: new ones are asked first.
+   * credentials in hand are past their end and the relay refuses them: new ones are asked first. A Gateway that
+   * neither answers nor refuses must not hold the call: past ICE_RENEW_WAIT_MS it goes on with the ones in hand,
+   * which still work when the relay is not needed.
    */
   private async freshIceServers() {
-    if (this.iceDeadline !== undefined && Date.now() >= this.iceDeadline) await this.renewIceServers()
+    if (this.iceDeadline !== undefined && Date.now() >= this.iceDeadline) {
+      this.iceRenewal ??= this.renewIceServers().finally(() => (this.iceRenewal = undefined))
+      let timer: ReturnType<typeof setTimeout> | undefined
+      await Promise.race([this.iceRenewal, new Promise<void>(resolve => (timer = setTimeout(resolve, ICE_RENEW_WAIT_MS)))])
+      clearTimeout(timer)
+    }
     return this.session?.iceServers ?? []
   }
 
