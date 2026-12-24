@@ -1,5 +1,6 @@
+import { DeadLetterError } from '@linagora/rabbitmq-client'
 import { describe, expect, it, vi } from 'vitest'
-import { MemberAccounts } from './member-events.js'
+import { MemberAccounts, consumeMemberEvents, type MemberEventsClient } from './member-events.js'
 import { MemoryStore } from './store/memory.js'
 
 const setup = (groups: string[] = []) => {
@@ -281,5 +282,64 @@ describe('MemberAccounts', () => {
     })
     expect(await send('created', 'alice', { extension: '201' })).toBe('refused')
     expect(await extensionOf('alice')).toBeUndefined()
+  })
+})
+
+describe('consumeMemberEvents', () => {
+  const settled = () => new Promise(resolve => setTimeout(resolve, 10))
+  const fakeClient = (failures: number) => {
+    const subscriptions: Parameters<MemberEventsClient['subscribe']>[] = []
+    let attempts = 0
+    const client: MemberEventsClient = {
+      init: async () => {
+        if (attempts++ < failures) throw new Error('unreachable')
+      },
+      subscribe: async (...args) => void subscriptions.push(args),
+      close: async () => undefined
+    }
+    return { client, subscriptions, attempts: () => attempts }
+  }
+
+  it('applies each message by its routing key, one at a time, and never gives one up', async () => {
+    const { accounts, extensionOf } = setup()
+    const { client, subscriptions } = fakeClient(0)
+    consumeMemberEvents(client, accounts)
+    await settled()
+    const [exchange, routingKey, , handler, options] = subscriptions[0]!
+    expect([exchange, routingKey]).toEqual(['b2b', 'b2b.member.*'])
+    expect(options).toMatchObject({ concurrency: 1, maxRetries: Infinity, queueArguments: { 'x-single-active-consumer': true } })
+    await handler({ organizationId: 'acme', username: 'alice', uuid: 'uuid-alice', extension: '201' }, { exchange, routingKey: 'b2b.member.created', headers: {} })
+    expect(await extensionOf('alice')).toBe('201')
+  })
+
+  it('sets aside a message whose values the database refuses, and only that one', async () => {
+    const { store, accounts } = setup()
+    const { client, subscriptions } = fakeClient(0)
+    consumeMemberEvents(client, accounts)
+    await settled()
+    const [exchange, , , handler] = subscriptions[0]!
+    const give = () => handler({ organizationId: 'acme', uuid: 'uuid-alice', extension: '201' }, { exchange, routingKey: 'b2b.member.created', headers: {} })
+    vi.spyOn(store, 'putOperatorState')
+      .mockRejectedValueOnce(Object.assign(new Error('unsupported Unicode escape sequence'), { code: '22P05' }))
+      .mockRejectedValueOnce(Object.assign(new Error('terminating connection'), { code: '57P01' }))
+    await expect(give()).rejects.toBeInstanceOf(DeadLetterError)
+    await expect(give()).rejects.not.toBeInstanceOf(DeadLetterError)
+  })
+
+  it('tries again when RabbitMQ is not there at the start', async () => {
+    const { client, subscriptions } = fakeClient(2)
+    consumeMemberEvents(client, setup().accounts, { retryMs: 1 })
+    await settled()
+    expect(subscriptions).toHaveLength(1)
+  })
+
+  it('stops trying once closed', async () => {
+    const { client, subscriptions, attempts } = fakeClient(Infinity)
+    const consumer = consumeMemberEvents(client, setup().accounts, { retryMs: 5 })
+    await consumer.close()
+    const made = attempts()
+    await settled()
+    expect(attempts()).toBe(made)
+    expect(subscriptions).toHaveLength(0)
   })
 })

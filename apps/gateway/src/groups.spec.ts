@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { ProviderFactory, TelephonyProvider } from '@twake/telephony-provider-sdk'
 import type { Contact, RingGroup } from '@twake/telephony-types'
 import { buildApp, parseGroup } from './app.js'
@@ -7,6 +7,7 @@ import { MemoryContactDirectory } from './contacts.js'
 import { StoreDirectory } from './directory.js'
 import { DirectorySync } from './directory-sync.js'
 import { EventBus } from './events.js'
+import { MemberAccounts } from './member-events.js'
 import { ProviderRegistry } from './registry.js'
 import { MemoryStore } from './store/memory.js'
 
@@ -90,8 +91,10 @@ describe('ring group routes', () => {
     const registry = new ProviderRegistry([{ tenantId: 'A', type: 'recording', config: {} }], [factory])
     const directory = people ? new MemoryContactDirectory(people) : undefined
     const directorySync = directory ? new DirectorySync({ store, directory, tenantId: 'A', reserved: async () => [...groups.keys()], exclusiveWaitMs: 1_000 }) : undefined
+    const memberAccounts = new MemberAccounts({ store, reserved: async () => [...groups.keys()] })
     const app = await buildApp(registry, {
       store,
+      memberAccounts,
       bus: new EventBus(),
       directory: new StoreDirectory(store),
       tickets: new TicketStore(),
@@ -100,7 +103,7 @@ describe('ring group routes', () => {
     })
     registry.startAll()
     const as = (user: string, roles?: string) => ({ 'x-dev-user': user, 'x-dev-tenant': 'A', ...(roles ? { 'x-dev-roles': roles } : {}) })
-    return { app, as, groups, holders, store, directory, directorySync, writes }
+    return { app, as, groups, holders, store, directory, directorySync, memberAccounts, writes }
   }
 
   it('lets an administrator create, list, change and delete the groups of the organisation', async () => {
@@ -181,6 +184,24 @@ describe('ring group routes', () => {
     await app.inject({ method: 'POST', url: '/api/v1/admin/groups', headers: admin, payload: { number: '201', name: 'Support', members: ['101'] } })
     directory!.listAll = async () => [...people, { id: 'erin', displayName: 'Erin', numbers: [{ type: 'extension', number: '201' }] }]
     expect((await directorySync!.run()).conflicts).toEqual([{ userId: 'erin', extension: '201', heldBy: '', group: true }])
+    await app.close()
+  })
+
+  it('writes a group and applies a member event one after the other, so neither gives the other its number', async () => {
+    const { app, as, groups, memberAccounts } = await setup()
+    const admin = as('root', 'twakephone-admin')
+    const [created, outcome] = await Promise.all([
+      app.inject({ method: 'POST', url: '/api/v1/admin/groups', headers: admin, payload: { number: '200', name: 'Accueil', members: ['101'] } }),
+      memberAccounts.apply('b2b.member.created', { organizationId: 'A', username: 'dave', uuid: 'dave', extension: '200' })
+    ])
+    expect([created.statusCode, outcome, groups.has('200')]).toEqual(outcome === 'applied' ? [409, 'applied', false] : [201, 'refused', true])
+    await app.close()
+  })
+
+  it('tells the provider at once who holds the extension a member event gives', async () => {
+    const { app, holders, memberAccounts } = await setup()
+    await memberAccounts.apply('b2b.member.created', { organizationId: 'A', username: 'dave', uuid: 'dave', extension: '104' })
+    await vi.waitFor(() => expect(JSON.stringify(holders.at(-1))).toContain('104'))
     await app.close()
   })
 
