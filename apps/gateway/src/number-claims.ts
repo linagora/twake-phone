@@ -59,9 +59,14 @@ export const within = <T extends NumberBlock>(ranges: readonly T[], kept: readon
   return ranges.flatMap(r => keep.filter(k => meets(r, k)).map(k => ({ ...r, first: r.first > k.first ? r.first : k.first, last: r.last < k.last ? r.last : k.last })))
 }
 
+/** Refuses what is no range: a decision on it would mean nothing. */
+export const checkRange = (range: NumberBlock) => {
+  if (!isNumberBlock(range)) throw new RangeError('a decision takes a range of numbers in E.164, in order')
+}
+
 /** The decisions once `decision` is taken: it replaces what was decided for its numbers. A decision on what is no range is refused. */
 export const decided = <T extends NumberBlock>(decisions: readonly T[], decision: T): T[] => {
-  if (!isNumberBlock(decision)) throw new RangeError('a decision takes a range of numbers in E.164, in order')
+  checkRange(decision)
   return [...without(decisions, decision), decision].sort(inOrder)
 }
 

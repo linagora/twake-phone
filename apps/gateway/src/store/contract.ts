@@ -981,8 +981,13 @@ export const storeContract = (name: string, make: () => Promise<Store>, replica:
       expect(await s.decideNumbers({ tenantId: 'C', first: '+33199000150', last: '+33199000151', state: 'confirmed', ...by })).toEqual({ takenBy: 'B' })
       expect(await s.listNumberDecisions('a')).toEqual([{ tenantId: 'a', first: '+33199000151', last: '+33199000151', state: 'confirmed', decidedAt: '2026-12-24T11:00:00.000Z', decidedBy: 'platform' }])
       expect((await s.listAllNumberDecisions()).map(d => d.tenantId).filter((t, i, all) => all.indexOf(t) === i)).toEqual(['A', 'B', 'a'])
-      await expect(s.decideNumbers({ tenantId: 'C', first: '+33199000199', last: '+33199000190', state: 'confirmed', ...by })).rejects.toThrow()
+      await expect(s.decideNumbers({ tenantId: 'C', first: '+33199000199', last: '+33199000190', state: 'confirmed', ...by })).rejects.toThrow(RangeError)
+      // Not even said to be taken, among numbers of B.
+      await expect(s.decideNumbers({ tenantId: 'C', first: '+33199000118', last: '+33199000112', state: 'confirmed', ...by })).rejects.toThrow(RangeError)
       expect(await s.listNumberDecisions('C')).toEqual([])
+      // Confirmed again for the tenant that has them: they are its own, not taken.
+      expect(await s.decideNumbers({ tenantId: 'B', first: '+33199000110', last: '+33199000119', state: 'confirmed', decidedAt: later, decidedBy: 'someone' })).toEqual({})
+      expect((await s.listNumberDecisions('B')).find(d => d.first === '+33199000110')).toMatchObject({ last: '+33199000119', decidedBy: 'someone' })
       await s.close()
     })
 
