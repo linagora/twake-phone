@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { buildApp, type BuildOptions } from './app.js'
 import { DevAuthenticator, type Authenticator } from './auth.js'
 import type { ContactSearch } from './contact-search.js'
-import { MemberAccounts } from './member-events.js'
+import { MEMBER, MemberAccounts, type MemberRecord } from './member-events.js'
 import { ProviderRegistry } from './registry.js'
 import { MemoryStore } from './store/memory.js'
 
@@ -43,8 +43,71 @@ describe('POST /people/search', () => {
       const member = (organizationId: string, username: string, fields: object) => accounts.apply('b2b.member.created', { organizationId, username, uuid: `uuid-${username}`, ...fields })
       await member('acme', 'paul', { displayName: 'Paul Dupont', extension: '201', email: 'paul@example.com', workspaceUrl: 'paul.workplace.test' })
       await member('other', 'carol', { displayName: 'Carol Petit', extension: '301', email: 'carol@example.com' })
-      return { store, ...(await setup({ store, contactSearch })) }
+      return { store, member, ...(await setup({ store, contactSearch })) }
     }
+    const names = async (res: Promise<{ json: () => { items: { name?: string; email?: string }[] } }>) => (await res).json().items.map(p => p.name ?? p.email)
+
+    it.each(['élo', 'ELO', 'garcia elo', 'e.garcia', 'e.garcia@example.com'])('finds a colleague who is not a contact with %j', async q => {
+      const { search, member } = await setupMembers(async () => [])
+      await member('acme', 'elodie', { displayName: 'Élodie García', extension: '202', email: 'E.Garcia@example.com' })
+      expect((await search({ q })).json()).toEqual({ items: [{ name: 'Élodie García', email: 'e.garcia@example.com', extension: '202' }] })
+    })
+
+    it.each([
+      ['Łukasz Sørensen', 'lukasz sorensen'],
+      ["Sean O'Brien", 'O’Brien'],
+      ["Sean O'Brien", 'obrien'],
+      ['Jean-Pierre Groß', 'jean pierre gross'],
+      ['Jean Pierre', 'jean-pierre']
+    ])('finds %s with %s', async (displayName, q) => {
+      const { search, member } = await setupMembers(async () => [])
+      await member('acme', 'x', { displayName, email: 'x@example.com' })
+      expect(await names(search({ q }))).toEqual([displayName])
+    })
+
+    it.each(['carol', 'example', 'example.com', '201', '--'])('finds no colleague with %j', async q => {
+      const { search } = await setupMembers(async () => [])
+      expect(await names(search({ q }))).toEqual([])
+    })
+
+    it('no longer finds a colleague who left or whose account is off', async () => {
+      const { store } = await setupMembers(async () => [])
+      const [paul] = await store.listOperatorState('acme', MEMBER)
+      for (const gone of [{ deleted: true }, { disabled: true }]) {
+        store.listOperatorState = async () => [{ ...paul!, value: { ...(paul!.value as MemberRecord), ...gone } }]
+        const app = await setup({ store, contactSearch: async () => [] })
+        expect(await names(app.search({ q: 'paul' }))).toEqual([])
+      }
+    })
+
+    it('gives the colleagues first, one row for each email, 20 at most', async () => {
+      const others = Array.from({ length: 19 }, (_, i) => ({ name: `Pat ${i}`, emails: [`pat${i}@example.org`] }))
+      const { search, member } = await setupMembers(async () => [others[0]!, ...others, { name: 'Dupont P.', emails: ['paul@example.com'] }])
+      await member('acme', 'pam', { displayName: 'Pam Adam', extension: '203', email: 'pam@example.com' })
+      const found = await names(search({ q: 'pa' }))
+      expect(found.slice(0, 4)).toEqual(['Pam Adam', 'Paul Dupont', 'Pat 0', 'Pat 1'])
+      expect([found.length, new Set(found).size]).toEqual([20, 20])
+    })
+
+    it('keeps those who can be called when more than 20 colleagues match', async () => {
+      const { search, member } = await setupMembers(async () => [])
+      for (let i = 0; i < 25; i++) await member('acme', `mar${i}`, { displayName: `Marc ${i}`, email: `mar${i}@example.com` })
+      await member('acme', 'marie', { displayName: 'Marie Zimmer', extension: '204', email: 'marie@example.com' })
+      const found = await names(search({ q: 'mar' }))
+      expect([found.length, found[0]]).toEqual([20, 'Marie Zimmer'])
+    })
+
+    it('still gives the colleagues when the contacts do not answer', async () => {
+      const { search } = await setupMembers(async () => Promise.reject(new Error('down')))
+      expect(await names(search({ q: 'paul' }))).toEqual(['Paul Dupont'])
+      expect((await search({ q: 'nobody' })).statusCode).toBe(503)
+    })
+
+    it('does not say that nobody matches when the members cannot be read', async () => {
+      const { search, store } = await setupMembers(async () => [])
+      store.listOperatorState = async () => Promise.reject(new Error('down'))
+      expect((await search({ q: 'paul' })).statusCode).toBe(503)
+    })
 
     it('gives a colleague their extension and their picture, by any of their emails, and nothing of another organisation', async () => {
       const { search } = await setupMembers(async () => [{ name: 'Dupont P.', emails: ['home@example.com', 'paul@example.com'] }, { name: 'Carol', emails: ['carol@example.com'] }])

@@ -7,7 +7,7 @@ export interface Contact {
 /** The contacts of `user` (their email) that match. Rejects when Common Contacts does not answer. */
 export type ContactSearch = (user: string, q: string) => Promise<Contact[]>
 
-const LIMIT = 20
+export const LIMIT = 20
 /** The person waits for it as they type. */
 const TIMEOUT_MS = 2_000
 

@@ -27,6 +27,7 @@ import { ENDED_TTL_SEC, MISSED_TTL_SEC, type PushMessage, type WebPush } from '.
 import type { MemberAccounts } from './member-events.js'
 import { MemberNames, type Colleague } from './member-names.js'
 import type { ContactSearch } from './contact-search.js'
+import { mergePeople } from './people-search.js'
 import type { Metrics } from './metrics.js'
 import type { ProviderRegistry } from './registry.js'
 import { securityHeadersFor, type SecurityOptions } from './security.js'
@@ -1908,17 +1909,18 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         const q = typeof req.body?.q === 'string' ? req.body.q.trim() : ''
         if (q.length < 2 || q.length > 100) throw Object.assign(new Error('q: 2 to 100 characters'), { statusCode: 400, code: 'PEOPLE_QUERY' })
         if (!(await peopleSearches.allow(ownerKey(tenantId, userId)))) throw Object.assign(new Error('Too many searches, slow down'), { statusCode: 429, code: 'PEOPLE_RATE' })
+        const orUnread = <T>(read: Promise<T>, what: string) =>
+          read.catch((err: unknown) => {
+            req.log.warn({ err }, `${what} not searched`)
+            return undefined
+          })
         const [contacts, members] = await Promise.all([
-          options.contactSearch(email, q).catch((err: unknown) => {
-            req.log.warn({ err }, 'contacts not searched')
-            throw Object.assign(new Error('The contacts do not answer, try again later'), { statusCode: 503, code: 'PEOPLE_UNAVAILABLE' })
-          }),
-          orNobody(tenantId, memberNames.byEmail(tenantId))
+          orUnread(options.contactSearch(email, q), 'contacts'),
+          orUnread(within(memberNames.byEmail(tenantId), Math.min(NAMES_MS, historyWriteMs), 'names'), 'members')
         ])
-        const items = contacts.map(({ name, emails }) => {
-          const member = emails.map(e => members.get(e)).find(m => m)
-          return { ...(name ? { name } : {}), ...(emails[0] ? { email: emails[0] } : {}), ...member }
-        })
+        const items = mergePeople(q, contacts, members)
+        // Nobody found is only true when both were read.
+        if (!items.length && !(contacts && members)) throw Object.assign(new Error('The search does not answer, try again later'), { statusCode: 503, code: 'PEOPLE_UNAVAILABLE' })
         return { items }
       })
 

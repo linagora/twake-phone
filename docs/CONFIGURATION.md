@@ -70,13 +70,13 @@ Les postes viennent des événements `b2b.member.*` de la plateforme Twake, lus 
 
 ## Recherche de contacts
 
-La passerelle cherche dans les contacts de la personne (Common Contacts, l'API `POST /api/people/search` du side service du calendrier) avec deux variables, à renseigner ensemble. Sans elles, l'app n'a pas de recherche.
+La passerelle cherche parmi les membres de l'organisation et dans les contacts de la personne (Common Contacts, l'API `POST /api/people/search` du side service du calendrier) avec deux variables, à renseigner ensemble. Sans elles, l'app n'a pas de recherche.
 
 - `CONTACTS_SEARCH_URL` : l'adresse du side service, sans chemin, jointe par le réseau interne (`http://tcalendar-side-service:81`).
 - `CONTACTS_SEARCH_SECRET` : le secret partagé que le side service attend. Il ouvre les contacts de tout le monde : le garder dans un secret de la plateforme.
 - `AUTH_MODE=oidc` est requis, sinon la passerelle ne démarre pas : elle cherche avec l'e-mail de la personne, que les autres modes ne garantissent pas.
 
-Un collègue est reconnu à son e-mail, que donnent les événements `b2b.member.*`. Un membre reçu par une passerelle plus ancienne n'a ni e-mail ni photo jusqu'à son prochain événement : d'ici là, la recherche le montre comme un contact sans poste.
+Un collègue est reconnu à son e-mail, que donnent les événements `b2b.member.*`. Un membre reçu par une passerelle plus ancienne n'a ni e-mail ni photo jusqu'à son prochain événement : d'ici là, la recherche ne le trouve que s'il est aussi un contact, et le montre sans poste.
 
 ## App web en production
 
