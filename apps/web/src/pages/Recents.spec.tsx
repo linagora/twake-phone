@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { AlertProvider } from '@linagora/twake-mui'
+import { AlertProvider, TwakeMuiThemeProvider } from '@linagora/twake-mui'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter } from 'react-router-dom'
@@ -66,11 +66,13 @@ describe('the Récents page', () => {
     }
     await act(async () =>
       root.render(
-        <MemoryRouter>
-          <AlertProvider>
-            <Recents />
-          </AlertProvider>
-        </MemoryRouter>
+        <TwakeMuiThemeProvider>
+          <MemoryRouter>
+            <AlertProvider>
+              <Recents />
+            </AlertProvider>
+          </MemoryRouter>
+        </TwakeMuiThemeProvider>
       )
     )
     await act(() => vi.advanceTimersByTimeAsync(0))

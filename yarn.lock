@@ -762,10 +762,10 @@
   dependencies:
     amqplib "^0.10.7"
 
-"@linagora/twake-css@^1.0.0":
-  version "1.0.0"
-  resolved "https://registry.yarnpkg.com/@linagora/twake-css/-/twake-css-1.0.0.tgz#d1a23ab3853b6df88a6b9345463bc91428c365b8"
-  integrity sha512-bhGX6UX/3djdnzbvhSVrl8Lu7GkXGleXuuRHNUozFFpnLNyZUTkS51RkjLJ+g0fD3lrvfx61xcy1N4GG2v35ag==
+"@linagora/twake-css@^1.4.0":
+  version "1.4.0"
+  resolved "https://registry.yarnpkg.com/@linagora/twake-css/-/twake-css-1.4.0.tgz#5a760392b4db48a3b9124c104db54d31f30081d1"
+  integrity sha512-YHMPjQwkLOl2DMww5PYKUre8EhfqznmPR3PwVNHiYO+ViQ8m2uYlllRCzfjtiT0SNlA46a3tWDPPV6VdJwD+gA==
 
 "@linagora/twake-embed@^3.9.0":
   version "3.9.0"
@@ -779,18 +779,19 @@
   dependencies:
     mime "4.1.0"
 
-"@linagora/twake-mui@^18.4.1":
-  version "18.4.1"
-  resolved "https://registry.yarnpkg.com/@linagora/twake-mui/-/twake-mui-18.4.1.tgz#f803ea26e51947715ca9dc436680952e84802253"
-  integrity sha512-ujo2PjgiOj4utG89V06y0D9iaIpteoCCKEOWmWhkpC3It/ebwyB8PvjMoRRzaKvfj5u42SeKGQl3zKZ0CvM39w==
+"@linagora/twake-mui@^23.5.1":
+  version "23.5.1"
+  resolved "https://registry.yarnpkg.com/@linagora/twake-mui/-/twake-mui-23.5.1.tgz#0b87f6fb4f0edbeb178cc1daf0a22b1b3d8a11ec"
+  integrity sha512-fTlZbkq7AJVJiMjWFPQzDEMBIwC1GoR9Jc8/+QTvP7aKAWC71Ka95iZvDTrrnKT/qgIvGQNTRzjhkG6GOE/qDw==
   dependencies:
-    "@mui/utils" "^9.2.0"
+    "@mui/utils" "9.6.0"
     "@react-spring/web" "10.1.2"
     "@use-gesture/react" "10.3.1"
-    classnames "^2.5.1"
+    classnames "2.5.1"
     cozy-minilog "^3.10.1"
-    pdf-lib "^1.17.1"
-    react-markdown "^10.1.0"
+    pdf-lib "1.17.1"
+    react-colorful "5.8.1"
+    react-markdown "10.1.0"
     react-use-measure "2.1.7"
     react-virtuoso "4.13.0"
     remark-gfm "4.0.1"
@@ -901,7 +902,26 @@
   dependencies:
     "@babel/runtime" "^7.29.7 || ^8.0.5"
 
-"@mui/utils@^9.2.0", "@mui/utils@^9.5.0":
+"@mui/types@^9.6.0":
+  version "9.6.0"
+  resolved "https://registry.yarnpkg.com/@mui/types/-/types-9.6.0.tgz#1c64e63c569df09e5d9d807ba6b2c0e0a49f2bcb"
+  integrity sha512-51w7j6oeH1SC8VosQM/lI0lXxWPiVEMIdYM0TNzpDL8gbBwKMC91nNLgh+1qJxV3cwXchLPllSYMl+NdVe5+hA==
+  dependencies:
+    "@babel/runtime" "^7.29.7 || ^8.0.5"
+
+"@mui/utils@9.6.0":
+  version "9.6.0"
+  resolved "https://registry.yarnpkg.com/@mui/utils/-/utils-9.6.0.tgz#5b94515452077237f8713685416bacc5c2535917"
+  integrity sha512-npPzDfUoo6f5BweKMmyXgMHJs1JZKn+GhUSJhpolMAlQpjRc8yk+eJbHW2ZRfWEml1kt2ZjDJSoC0TGU3l12yw==
+  dependencies:
+    "@babel/runtime" "^7.29.7 || ^8.0.5"
+    "@mui/types" "^9.6.0"
+    "@types/prop-types" "^15.7.15"
+    clsx "^2.1.1"
+    prop-types "^15.8.1"
+    react-is "^19.3.0"
+
+"@mui/utils@^9.5.0":
   version "9.5.0"
   resolved "https://registry.yarnpkg.com/@mui/utils/-/utils-9.5.0.tgz#984e40fbbf2f17ba98a4d9268c5e855330e7041f"
   integrity sha512-8m0LfSgE2pj58znY3kZ+anwRKbnBkcu/7AJPA8L/77wEjN0QnpX4/zRAccyplp1VEUnMsUBADeTRin5Mkf7epA==
@@ -2020,7 +2040,7 @@ check-error@^2.1.1:
   resolved "https://registry.yarnpkg.com/check-error/-/check-error-2.1.3.tgz#2427361117b70cca8dc89680ead32b157019caf5"
   integrity sha512-PAJdDJusoxnwm1VwW07VWwUN1sl7smmC3OKggvndJFadxxDRyFJBX/ggnu/KE4kQAB7a3Dp8f/YXC1FlUprWmA==
 
-classnames@^2.5.1:
+classnames@2.5.1:
   version "2.5.1"
   resolved "https://registry.yarnpkg.com/classnames/-/classnames-2.5.1.tgz#ba774c614be0f016da105c858e7159eae8e7687b"
   integrity sha512-saHYOzhIQs6wy2sVxTM6bUDsQO4F50V9RQ22qBpEdCW+I+/Wmke2HOl6lS6dTpdxVhb88/I6+Hs+438c3lfUow==
@@ -4027,7 +4047,7 @@ pathval@^2.0.0:
   resolved "https://registry.yarnpkg.com/pathval/-/pathval-2.0.1.tgz#8855c5a2899af072d6ac05d11e46045ad0dc605d"
   integrity sha512-//nshmD55c46FuFw26xV/xFAaB5HF9Xdap7HJBBnrKdAd6/GxDBaNA1870O79+9ueg61cZLSVc+OaFlfmObYVQ==
 
-pdf-lib@^1.17.1:
+pdf-lib@1.17.1:
   version "1.17.1"
   resolved "https://registry.yarnpkg.com/pdf-lib/-/pdf-lib-1.17.1.tgz#9e7dd21261a0c1fb17992580885b39e7d08f451f"
   integrity sha512-V/mpyJAoTsN4cnP31vc0wfNA1+p20evqqnap0KLoRUN0Yk/p3wN52DOEsL4oBFcLdb76hlpKPtzJIgo67j/XLw==
@@ -4254,6 +4274,11 @@ raf@^3.4.1:
   dependencies:
     performance-now "^2.1.0"
 
+react-colorful@5.8.1:
+  version "5.8.1"
+  resolved "https://registry.yarnpkg.com/react-colorful/-/react-colorful-5.8.1.tgz#a6ef2a3946e6903883b142720dda80c72f24267f"
+  integrity sha512-oz68bhsnFWnpDf1ZR8daiQbYpXUnM2h2J6hl9Zg2rTpM/DU6vCqe1E+CpqmqLnJucMZetHZeifSAfJ+geN9lcA==
+
 react-dom@18.3.1:
   version "18.3.1"
   resolved "https://registry.yarnpkg.com/react-dom/-/react-dom-18.3.1.tgz#c2265d79511b57d479b3dd3fdfa51536494c5cb4"
@@ -4272,7 +4297,7 @@ react-is@^19.3.0:
   resolved "https://registry.yarnpkg.com/react-is/-/react-is-19.3.1.tgz#81f7f7e431fc9b5bd9781b0a9f19997f08dee51b"
   integrity sha512-RRieF6IyxQBkcK6pP8xOHprLTPW6QjRkbGdImtqNme+/hYVwCZkLQLdlZGOhUqXwkS9IEynaGvPJtv6XB/cz0Q==
 
-react-markdown@^10.1.0:
+react-markdown@10.1.0:
   version "10.1.0"
   resolved "https://registry.yarnpkg.com/react-markdown/-/react-markdown-10.1.0.tgz#e22bc20faddbc07605c15284255653c0f3bad5ca"
   integrity sha512-qKxVopLT/TyA6BX3Ue5NwabOsAzm0Q7kAPwq6L+wWDwisYs7R8vZ0nRXqq6rkueboxpkjvLGU9fWifiX/ZZFxQ==
