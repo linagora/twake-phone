@@ -508,6 +508,7 @@ const GENERAL: Record<string, Key> = {
   TRUNK_DEFAULT: 'admin.err.trunkDefault',
   NUMBER_OTHER_TENANT: 'admin.err.numberOtherTenant',
   REGISTRATION_OTHER_TENANT: 'admin.err.registrationOtherTenant',
+  NUMBERS_REFUSED: 'admin.trunk.numberRefused',
   TRUNK_RELOAD_FAILED: 'admin.err.reloadFailed',
   OUTBOUND_RELOAD_FAILED: 'admin.err.reloadFailed',
   TRUNK_LIMIT: 'admin.err.trunkLimit',
@@ -548,6 +549,9 @@ const canonical = (v: unknown): string =>
       : String(JSON.stringify(v))
 /** Whether two values say the same, whatever the order of their keys. */
 export const sameValue = (a: unknown, b: unknown) => canonical(a) === canonical(b)
+
+/** The words for the code of a refusal the Gateway keeps with what was refused (a trunk), if we have some. */
+export const refusalWords = (code?: string): Key | undefined => (code ? GENERAL[code] : undefined)
 
 /** The code of a refusal of the Gateway (`OUTBOUND_STALE`, `ALERT_CHANGED`…), or its status (404) when it has none. */
 export const refusalCode = (err: unknown) => refusalParts(err).code
