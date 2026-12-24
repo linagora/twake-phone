@@ -2,40 +2,37 @@ import '../../test/own-database.mjs'
 import pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { watchTenants } from '../../test/tenant-watch.js'
+import { twoRoles } from '../../test/two-roles.js'
 import { storeContract } from './contract.js'
 import { PgStore, TENANT_TABLES } from './pg.js'
 
-const system = process.env.TEST_DATABASE_URL
+const serverUrl = process.env.TEST_DATABASE_URL
 
-describe.skipIf(!system)('a PgStore with a role for the tenants and one for the system', () => {
-  const role = `tenant_${process.pid}`
-  const owner = new pg.Client({ connectionString: system })
-  const url = new URL(system ?? 'postgres://localhost')
-  url.username = role
-  url.password = 'tenant'
+describe.skipIf(!serverUrl)('a PgStore with a role for the tenants and one for the system', () => {
+  const roles = twoRoles(serverUrl)
+  const server = new pg.Client({ connectionString: serverUrl })
   const open = async () => {
-    const store = new PgStore(url.toString(), undefined, system)
+    const store = new PgStore(roles.tenant.url, undefined, roles.owner.url)
     await store.migrate()
     return store
   }
-  const tenants = watchTenants(role)
+  const tenants = watchTenants(roles.tenant.name)
 
   beforeAll(async () => {
-    await owner.connect()
-    await owner.query(`CREATE ROLE ${role} LOGIN PASSWORD 'tenant'`)
+    await server.connect()
+    await roles.create(server)
   })
   afterAll(async () => {
     tenants.stop()
-    await owner.query(`DROP OWNED BY ${role}`)
-    await owner.query(`DROP ROLE ${role}`)
-    await owner.end()
+    await roles.drop(server)
+    await server.end()
   })
 
   storeContract('postgres, two roles', async () => {
     const store = await open()
-    const { rows } = await owner.query<{ name: string }>("SELECT tablename AS name FROM pg_tables WHERE schemaname = 'public' AND tablename <> 'schema_migrations'")
+    const { rows } = await server.query<{ name: string }>("SELECT tablename AS name FROM pg_tables WHERE schemaname = 'public' AND tablename <> 'schema_migrations'")
     // Not TRUNCATE: it gives each table new files, thousands over the contract, which the next CREATE or DROP DATABASE of the server flushes to the disk.
-    await owner.query(rows.map(r => `DELETE FROM ${r.name}`).join(';'))
+    await server.query(rows.map(r => `DELETE FROM ${r.name}`).join(';'))
     return tenants.watch(store)
   }, async () => tenants.watch(await open()))
 
@@ -45,22 +42,22 @@ describe.skipIf(!system)('a PgStore with a role for the tenants and one for the 
   })
 
   it('gives the role of the tenants the tables that hold rows of a tenant, and no other', async () => {
-    const { rows } = await owner.query<{ name: string; given: string[] }>(
+    const { rows } = await server.query<{ name: string; given: string[] }>(
       `SELECT t.tablename AS name, array(SELECT p FROM unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER']) p WHERE has_table_privilege($1, t.tablename, p)) AS given
        FROM pg_tables t WHERE schemaname = 'public' ORDER BY 1`,
-      [role]
+      [roles.tenant.name]
     )
     const given = Object.fromEntries(rows.filter(r => r.given.length).map(r => [r.name, r.given]))
     expect(given).toEqual({ webhook_leases: ['SELECT'], ...Object.fromEntries(TENANT_TABLES.map(t => [t, ['SELECT', 'INSERT', 'UPDATE', 'DELETE']])) })
   })
 
   it('does not start when the role of the tenants cannot reach the tables', async () => {
-    const store = new PgStore(url.toString(), undefined, system)
-    await owner.query('REVOKE USAGE ON SCHEMA public FROM PUBLIC')
+    const store = new PgStore(roles.tenant.url, undefined, roles.owner.url)
+    await server.query('REVOKE USAGE ON SCHEMA public FROM PUBLIC')
     try {
       await expect(store.migrate()).rejects.toThrow()
     } finally {
-      await owner.query('GRANT USAGE ON SCHEMA public TO PUBLIC')
+      await server.query('GRANT USAGE ON SCHEMA public TO PUBLIC')
       await store.close()
     }
   })
@@ -100,8 +97,8 @@ describe.skipIf(!system)('a PgStore with a role for the tenants and one for the 
   })
 
   it('knows each table a migration gives a tenant', async () => {
-    const { rows } = await owner.query<{ name: string }>("SELECT table_name AS name FROM information_schema.columns WHERE table_schema = 'public' AND column_name = 'tenant_id'")
-    // The tickets are found by their key alone; the people of a visio have the tenant of their visio.
-    expect([...TENANT_TABLES, 'ws_tickets'].sort()).toEqual([...rows.map(r => r.name), 'visio_people'].sort())
+    const { rows } = await server.query<{ name: string }>("SELECT table_name AS name FROM information_schema.columns WHERE table_schema = 'public' AND column_name = 'tenant_id'")
+    // The people of a visio have the tenant of their visio.
+    expect([...TENANT_TABLES].sort()).toEqual([...rows.map(r => r.name), 'visio_people'].sort())
   })
 })

@@ -5,7 +5,7 @@ import { SupervisionError, WazoSupervision } from '@twake/provider-wazo'
 import type { SupervisionProvider } from '@twake/telephony-provider-sdk'
 import type { Recording, SupervisedCall, SupervisionLogEntry, User } from '@twake/telephony-types'
 import type { Identity } from './auth.js'
-import { RecordingUnderWay, type RecordingRecord, type Store } from './store/types.js'
+import { EVERY_TENANT, RecordingUnderWay, type RecordingRecord, type Store, type TenantOrEvery } from './store/types.js'
 
 // Recording and supervision of the calls that have a channel at Wazo (step 11d, ADR 0029): who may (a supervisor), what
 // is kept (the record, never the voice, in the store; the audio on the recordings server), for how long, and the journal.
@@ -217,7 +217,7 @@ export class Supervision {
    * Closes the recordings under way whose call is no longer there. The calls are read now, never from what a screen was
    * given a moment ago (another Gateway may have started a recording of a call that list did not have yet).
    */
-  private async settle(tenantId: string | undefined, p: SupervisionProvider) {
+  private async settle(tenantId: string, p: SupervisionProvider) {
     const underWay = await this.deps.store.listRecordingsUnderWay(tenantId)
     if (!underWay.length) return
     const alive = new Set((await p.listCalls()).map(c => c.id))
@@ -230,13 +230,13 @@ export class Supervision {
     this.sweeping = (async () => {
       const store = this.deps.store
       // Under way, their call gone (nobody stopped them): closed first, per tenant, so that retention reaches them.
-      const underWay = await store.listRecordingsUnderWay()
+      const underWay = await store.listRecordingsUnderWay(EVERY_TENANT)
       for (const tenantId of new Set(underWay.map(r => r.tenantId))) {
         const p = this.deps.provider(tenantId)
         if (p) await this.settle(tenantId, p).catch((err: unknown) => this.deps.log.warn({ err, tenantId }, 'recordings under way not closed'))
       }
       const before = this.deps.retentionDays > 0 ? new Date(Date.now() - this.deps.retentionDays * 86_400_000).toISOString() : null
-      await this.eraseDue(before)
+      await this.eraseDue(before, EVERY_TENANT)
       // The journal and the records of what is erased go together, a year and a month on.
       const kept = new Date(Date.now() - LOG_KEPT_MS).toISOString()
       await store.purgeSupervisionLog(kept).catch((err: unknown) => this.deps.log.error({ err }, 'supervision journal not purged'))
@@ -250,9 +250,9 @@ export class Supervision {
   /**
    * Erases the audio of the recordings that are due (marked `erasing`, or past `before`), page after page: a record whose
    * server does not answer, or that has no supervision server, is left (tried again at the next sweep) and does not hold the
-   * ones behind it back. Of one tenant when `tenantId` is given.
+   * ones behind it back.
    */
-  private async eraseDue(before: string | null, tenantId?: string) {
+  private async eraseDue(before: string | null, tenantId: TenantOrEvery) {
     const store = this.deps.store
     const left = new Set<string>()
     for (;;) {

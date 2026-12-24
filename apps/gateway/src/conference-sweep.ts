@@ -31,7 +31,7 @@ export interface SweptBridge {
 
 /** What the sweep needs of the store: the room's record, read again before a rule is deleted. */
 export interface SweptStore {
-  getConference(meetingId: string): Promise<{ pin?: string } | null>
+  findConference(meetingId: string): Promise<{ pin?: string } | null>
 }
 
 /**
@@ -50,7 +50,7 @@ export async function sweepDialIns(bridge: SweptBridge, store: SweptStore): Prom
     const key = `${meetingId} ${pin}`
     if (seen.has(key)) continue
     seen.add(key)
-    const record = await store.getConference(meetingId)
+    const record = await store.findConference(meetingId)
     if (record && GATEWAY_ROOM.test(meetingId) && pin.length >= PIN_DIGITS && record.pin === pin) continue
     await bridge.dropDialIn(meetingId, pin)
     dropped.push(`${meetingId} ${pin.length}`)

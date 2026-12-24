@@ -3155,9 +3155,9 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       const owned = async (req: FastifyRequest, meetingId: string, { closing = false, reading = false } = {}) => {
         if (!MEETING_ID.test(meetingId)) throw bad('invalid meeting id')
         const ctx = await bridgeFor(req)
-        const record = await store.getConference(meetingId)
         // Another tenant's room looks exactly like a missing one.
-        if (!record || record.tenantId !== ctx.user.tenantId) throw Object.assign(new Error('Meeting not found'), { statusCode: 404 })
+        const record = await store.getConference(meetingId, ctx.user.tenantId)
+        if (!record) throw Object.assign(new Error('Meeting not found'), { statusCode: 404 })
         // The room of a call become a conference (step 8b) is the Gateway's, with or without Meet: never Meet's.
         const callRoom = CALL_ROOM.test(record.meetingId)
         if (!options.conference?.meet && !closing && !GATEWAY_ROOM.test(record.meetingId) && !callRoom) throw Object.assign(new Error('Meeting not found: without Meet, the Gateway names the rooms (POST /conferences with create)'), { statusCode: 404 })
@@ -3213,7 +3213,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
               return dialIn.pin
             }
             await viaLiveKit(() => bridge.dropDialIn(record.meetingId, dialIn.pin!))
-            const now = (await store.getConference(record.meetingId))?.pin
+            const now = (await store.getConference(record.meetingId, record.tenantId))?.pin
             if (now) await viaLiveKit(() => bridge.ensureDialIn(record.meetingId, now))
             return now
           })().finally(() => drawing.delete(record.meetingId))
@@ -3265,9 +3265,9 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
           meetingId = room.id
         } else if (req.body?.meetingId !== undefined) {
           if (!MEETING_ID.test(meetingId)) throw bad('invalid meeting id')
-          const mine = await store.getConference(meetingId)
+          const mine = await store.getConference(meetingId, user.tenantId)
           // Another tenant's room, or a name the Gateway never gave, looks exactly like a missing one.
-          if (!mine || mine.tenantId !== user.tenantId || !GATEWAY_ROOM.test(meetingId)) throw Object.assign(new Error('Meeting not found: without Meet, the Gateway names the rooms (POST /conferences with create)'), { statusCode: 404 })
+          if (!mine || !GATEWAY_ROOM.test(meetingId)) throw Object.assign(new Error('Meeting not found: without Meet, the Gateway names the rooms (POST /conferences with create)'), { statusCode: 404 })
         } else if (req.body?.create === true) {
           if (!(await mayOpen(user.tenantId, user.id))) return reply.code(429).send(tooManyRooms)
           meetingId = `twake-${randomBytes(8).toString('hex')}`
@@ -3406,7 +3406,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       v1.post<{ Params: { id: string }; Body: { number?: string } }>('/conferences/:id/participants', async (req, reply) => {
         const { bridge, record, user } = await owned(req, req.params.id)
         // Nobody is added to a room that is going to Meet: they would be left behind (step 8d).
-        if (CALL_ROOM.test(record.meetingId) && (await store.getVisio(record.meetingId))?.state !== undefined && (await store.getVisio(record.meetingId))!.state !== 'left') return reply.code(409).send({ statusCode: 409, code: 'VISIO_IN_PROGRESS', error: 'Conflict', message: 'The conference is going to video: nobody is added to the old room' })
+        if (CALL_ROOM.test(record.meetingId) && ((await store.getVisio(record.meetingId, user.tenantId))?.state ?? 'left') !== 'left') return reply.code(409).send({ statusCode: 409, code: 'VISIO_IN_PROGRESS', error: 'Conflict', message: 'The conference is going to video: nobody is added to the old room' })
         if (!user.extension) throw Object.assign(new Error('You hold no extension: a room calls at the name of whoever asks'), { statusCode: 403, code: 'NO_EXTENSION' })
         const number = (req.body?.number ?? '').trim()
         if (!/^\+?[0-9*#]{2,20}$/.test(number)) throw bad('Invalid phone number')
@@ -3465,7 +3465,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         for (const v of passages) {
           if (open.has(v.meetRoom)) continue
           await store.deleteConference(v.meetRoom)
-          if (!(await store.getConference(v.oldRoom))) await store.deleteVisio(v.oldRoom)
+          if (!(await store.getConference(v.oldRoom, tenantId))) await store.deleteVisio(v.oldRoom)
           else await store.setVisioState(v.oldRoom, 'left')
         }
       }
@@ -3641,13 +3641,13 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         await store.setVisioState(v.oldRoom, 'left')
         return true
       }
-      const watchMeet = (bridge: LiveKitConferenceBridge, oldRoom: string) => {
+      const watchMeet = (bridge: LiveKitConferenceBridge, oldRoom: string, tenantId: string) => {
         let busy = false
         const timer = setInterval(() => {
           if (busy) return
           busy = true
           void (async () => {
-            const v = await store.getVisio(oldRoom)
+            const v = await store.getVisio(oldRoom, tenantId)
             if (closing || !v || v.state === 'left' || !(await viaLiveKit(() => bridge.openRooms([v.meetRoom]))).has(v.meetRoom)) return clearInterval(timer)
             if (await endMeetIfAbandoned(bridge, v)) clearInterval(timer)
           })()
@@ -3660,13 +3660,13 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         visioRuns.add(oldRoom)
         const { tenantId, me } = ctx
         const run = async () => {
-          const first = await store.getVisio(oldRoom)
+          const first = await store.getVisio(oldRoom, tenantId)
           if (!first) return
           // A call a process that ended left half made: not made again (it may have gone through).
           for (const p of first.people) if (p.status === 'calling') await store.moveVisioPerson(oldRoom, p.key, 'calling', 'failed', { reason: 'interrupted' })
           const halt = async () => {
             await store.setVisioState(oldRoom, 'halted')
-            const v = await store.getVisio(oldRoom)
+            const v = await store.getVisio(oldRoom, tenantId)
             for (const p of v?.people ?? []) {
               if (p.status === 'pending') await store.moveVisioPerson(oldRoom, p.key, 'pending', 'failed', { reason: 'halted' })
               // The ones called again by a new call go back to the old room: their Meet call ends, their old one never did.
@@ -3677,7 +3677,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
             }
           }
           for (const person of first.people) {
-            const v = await store.getVisio(oldRoom)
+            const v = await store.getVisio(oldRoom, tenantId)
             if (!v || v.state !== 'running') return
             if (!(await store.moveVisioPerson(oldRoom, person.key, 'pending', 'calling'))) continue
             const fail = (reason: string) => store.moveVisioPerson(oldRoom, person.key, 'calling', 'failed', { reason })
@@ -3733,13 +3733,13 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
           }
           // Everyone still there was called in the place of their call: nothing waits, the person's own call goes too (their
           // voice passes by the video). Otherwise it waits for their word (visio/leave).
-          const done = await store.getVisio(oldRoom)
+          const done = await store.getVisio(oldRoom, tenantId)
           if (!done || done.state !== 'running') return
           await store.setVisioState(oldRoom, 'done')
-          const fresh = (await store.getVisio(oldRoom))!
+          const fresh = (await store.getVisio(oldRoom, tenantId))!
           if (fresh.people.every(p => p.status === 'swapped' || p.status === 'gone'))
             for (const p of await viaLiveKit(() => bridge.participantCalls(oldRoom)).catch(() => [])) if (p.number === me) await viaLiveKit(() => bridge.disconnectParticipant(p.id)).catch(() => undefined)
-          watchMeet(bridge, oldRoom)
+          watchMeet(bridge, oldRoom, tenantId)
         }
         void run()
           .catch(async (err: unknown) => {
@@ -3762,7 +3762,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         if (goingVisio.has(record.meetingId)) return reply.code(409).send({ statusCode: 409, code: 'VISIO_IN_PROGRESS', error: 'Conflict', message: 'The conference is already going to video' })
         goingVisio.add(record.meetingId)
         try {
-          let visio = await store.getVisio(record.meetingId)
+          let visio = await store.getVisio(record.meetingId, user.tenantId)
           if (!visio) {
             const inside = await viaLiveKit(() => bridge.participantCalls(record.meetingId))
             const people: Omit<VisioPerson, 'status'>[] = []
@@ -3794,7 +3794,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       })
       v1.get<{ Params: { id: string } }>('/conferences/:id/visio', async (req, reply) => {
         const { record } = await owned(req, req.params.id)
-        const visio = await store.getVisio(record.meetingId)
+        const visio = await store.getVisio(record.meetingId, record.tenantId)
         if (!visio) return reply.code(404).send({ statusCode: 404, code: 'VISIO_NONE', error: 'Not Found', message: 'This conference is not going to video' })
         return visioView(visio)
       })
@@ -3804,10 +3804,9 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       // called again, or who was added meanwhile, is never left alone): otherwise it says who stays. Replayable.
       v1.post<{ Params: { id: string } }>('/conferences/:id/visio/leave', async (req, reply) => {
         const asker = await whoIs(req)
-        const old = await store.getConference(req.params.id)
-        if (!old || old.tenantId !== asker.tenantId) return reply.code(204).send()
+        if (!(await store.getConference(req.params.id, asker.tenantId))) return reply.code(204).send()
         const { user, bridge, record } = await owned(req, req.params.id)
-        const visio = await store.getVisio(record.meetingId)
+        const visio = await store.getVisio(record.meetingId, record.tenantId)
         if (!visio) return reply.code(404).send({ statusCode: 404, code: 'VISIO_NONE', error: 'Not Found', message: 'This conference is not going to video' })
         if (visio.state === 'running') return reply.code(409).send({ statusCode: 409, code: 'VISIO_IN_PROGRESS', error: 'Conflict', message: 'The calls are still being made' })
         const there = new Set((await viaLiveKit(() => bridge.participantCalls(visio.meetRoom))).map(p => p.id))
@@ -3864,7 +3863,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
           if (busy) return
           busy = true
           void (async () => {
-            if (closing || !(await store.getConference(record.meetingId))) return clearInterval(timer)
+            if (closing || !(await store.getConference(record.meetingId, record.tenantId))) return clearInterval(timer)
             if (!(await viaLiveKit(() => bridge.openRooms([record.meetingId]))).has(record.meetingId)) return clearInterval(timer)
             if (await endIfOwnerGone(bridge, record)) clearInterval(timer)
           })()
@@ -3881,7 +3880,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         const raw = (req as FastifyRequest & { rawBody?: string }).rawBody ?? ''
         if (!verifyWebhook(cfg.webhookKey, cfg.webhookSecret, req.headers.authorization, raw)) return reply.code(401).send()
         const body = req.body as { event?: string; room?: { name?: string } }
-        const record = body.room?.name ? await store.getConference(body.room.name) : null
+        const record = body.room?.name ? await store.findConference(body.room.name) : null
         // The room of a call (step 8b) lives as long as LiveKit has it: everyone gone, its record goes too.
         if (record && body.event === 'room_finished' && CALL_ROOM.test(record.meetingId)) await store.deleteConference(record.meetingId)
         const bridge = record && cfg.bridge(record.tenantId)
@@ -3893,7 +3892,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         }
         // The room of Meet of a passage (step 8d): its record goes with it, and it ends when nobody of the organisation is in it.
         if (record && !CALL_ROOM.test(record.meetingId)) {
-          const visio = await store.getVisioByMeetRoom(record.meetingId)
+          const visio = await store.getVisioByMeetRoom(record.meetingId, record.tenantId)
           if (visio && body.event === 'room_finished') {
             await store.deleteConference(record.meetingId)
             await store.setVisioState(visio.oldRoom, 'left')

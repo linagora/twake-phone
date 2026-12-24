@@ -3136,7 +3136,7 @@ try {
     for (const who of [alice, jean, bob]) await until(`the end of the conference on ${who.name}'s page`, async () => ((await calls(who.page)).length === 0 ? true : null), { timeout: 20_000 })
     for (const who of [alice, jean]) await who.page.getByText('La conférence est terminée pour vous.').waitFor()
     expectEqual((await (await asPerson(alice))('GET', `/conferences/${CONFERENCE}`)).statusCode, 404, 'GET /conferences/:id once ended')
-    expectEqual(await store.getConference(CONFERENCE), null, 'the record of the conference')
+    expectEqual(await store.findConference(CONFERENCE), null, 'the record of the conference')
     const [aliceIn] = await conferenceCalls('amartin', conferenceFrom, 1)
     // The room called her at her own name: a call of hers, to herself (Récents reads « Votre conférence »).
     expectEqual(`${aliceIn.remoteNumber} ${aliceIn.direction}`, '101 outbound', 'Alice\'s history: the room called her at her name')
@@ -3399,7 +3399,7 @@ try {
       const made = asked.filter(a => a.startsWith('POST /external-api/v1.0/rooms/'))
       expectEqual(made.length, 1, 'the rooms Meet was asked for')
       expectEqual(JSON.parse(made[0].replace(/^POST \S+ /, '')).access_level, 'restricted', 'the access of the room of Meet')
-      expectEqual((await store.getConference(meetRoom.id))?.ownerUserId, 'amartin', 'the owner of the room of Meet')
+      expectEqual((await store.findConference(meetRoom.id))?.ownerUserId, 'amartin', 'the owner of the room of Meet')
       expectEqual((await api('POST', `/conferences/${room}/visio`)).json().meetingId, meetRoom.id, 'a second ask gives the same passage')
       const done = await until('the passage done', async () => {
         const res = await api('GET', `/conferences/${room}/visio`)
@@ -3431,7 +3431,7 @@ try {
       // Alice says: the old room is not ended, someone stays in it (the number that refused), and Alice is not left with them alone.
       await alice.page.getByRole('button', { name: "Terminer l'ancienne salle" }).click()
       await alice.page.getByText(/Restent dans l'ancienne salle/).waitFor({ timeout: 20_000 })
-      expectEqual((await store.getConference(room)) !== null, true, 'the old room while someone stays in it')
+      expectEqual((await store.findConference(room)) !== null, true, 'the old room while someone stays in it')
       expectEqual((await calls(alice.page)).some(c => c.id === aliceOwn.id), true, 'Alice\'s own call while someone stays in the old room')
       // Nobody is added to a room that is going to Meet.
       expectEqual(await alice.page.getByRole('button', { name: 'Ajouter un participant' }).isDisabled(), true, 'the add button during the passage')
@@ -3442,7 +3442,7 @@ try {
       await alice.page.getByRole('button', { name: "Terminer l'ancienne salle" }).click()
       await firsts[calledNumber].at.callState(firsts[calledNumber].call, 'ended', 20_000)
       await until('the end of Alice\'s own call', async () => ((await calls(alice.page)).length === 0 ? true : null), { timeout: 20_000 })
-      await until('the old room gone', async () => ((await store.getConference(room)) === null ? true : null), { timeout: 20_000 })
+      await until('the old room gone', async () => ((await store.findConference(room)) === null ? true : null), { timeout: 20_000 })
       // They go on, in Meet's room, and hear each other and the number.
       expectEqual(`${(await calls(jean.page)).length} ${(await calls(bob.page)).length} ${second.state}`, '1 1 answered', 'the calls after the old room ended')
       await bothHearEachOther(jean, bob)
@@ -3452,7 +3452,7 @@ try {
       for (const who of [jean, bob]) await who.page.getByRole('button', { name: 'Quitter la conférence' }).click()
       for (const who of [jean, bob]) await until(`the end of ${who.name}'s call`, async () => ((await calls(who.page)).length === 0 ? true : null), { timeout: 20_000 })
       await at2.callState(second, 'ended', 40_000)
-      await until('the record of the room of Meet gone', async () => ((await store.getConference(meetRoom.id)) === null ? true : null), { timeout: 20_000 })
+      await until('the record of the room of Meet gone', async () => ((await store.findConference(meetRoom.id)) === null ? true : null), { timeout: 20_000 })
     } finally {
       delete conference.meet
       await new Promise(resolve => meet.close(resolve))
