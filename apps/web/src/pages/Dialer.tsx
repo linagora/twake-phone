@@ -8,7 +8,7 @@ import { useT } from '../i18n/useT.js'
 import { describeCallError } from '../components/callErrors.js'
 import { tellIfWaiting } from '../microphoneWait.js'
 import { usePhone } from '../softphone.js'
-import { usePeopleSearch } from '../usePeopleSearch.js'
+import { usePeopleField } from '../usePeopleField.js'
 import { PeopleResults } from '../components/PeopleResults.js'
 import { CallButton } from '../ds/CallButton/CallButton.js'
 import { BackspaceIcon, CallRow, Key, Keypad, NumberField } from '../ds/Keypad/Keypad.js'
@@ -46,11 +46,12 @@ export const Dialer = () => {
     } else return
     setParams({}, { replace: true })
   }, [params, setParams])
-  const search = usePeopleSearch(/\p{L}/u.test(number) ? number : '')
-  const searchable = search.status !== 'off'
-  const searching = searchable && search.status !== 'idle'
-  const field = useRef<HTMLInputElement>(null)
-  const form = useRef<HTMLFormElement>(null)
+  // Typing takes away the refusal of a link (dialed null): the field is the person's again.
+  const typed = (value: string) => {
+    setDialed(undefined)
+    setNumber(value)
+  }
+  const { form, field, search, searchable, searching, toFirstFound, onEscape } = usePeopleField(number, () => typed(''))
   // One call at a time: the browser may be asking for the microphone.
   const [placing, setPlacing] = useState(false)
   // The Gateway can place the call for us (click-to-call) or the browser does it itself (softphone registered).
@@ -96,11 +97,6 @@ export const Dialer = () => {
     }
   }, [client, t])
 
-  // Typing takes away the refusal of a link (dialed null): the field is the person's again.
-  const typed = (value: string) => {
-    setDialed(undefined)
-    setNumber(value)
-  }
   const press = (k: string) => {
     setDialed(undefined)
     setNumber(n => (n.length < 32 ? n + k : n))
@@ -167,9 +163,8 @@ export const Dialer = () => {
   }
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
-    // The results may change under the key: Enter goes to the first person who can be called, and calls nobody.
-    if (!searching) void place(number)
-    else if (search.status === 'done') e.currentTarget.querySelector<HTMLElement>('li [role="button"]')?.focus()
+    if (searching) toFirstFound()
+    else void place(number)
   }
   const callPerson = (extension: string) => {
     typed(extension)
@@ -196,11 +191,7 @@ export const Dialer = () => {
           e.preventDefault()
           e.stopPropagation()
         }}
-        onKeyDown={e => {
-          if (e.key !== 'Escape' || !searching) return
-          typed('')
-          field.current?.focus()
-        }}
+        onKeyDown={onEscape}
       >
         <NumberField
           id="number"

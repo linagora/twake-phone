@@ -26,7 +26,9 @@ describe('CallPanel, a transfer', () => {
   const form = () => host.querySelector('form')!
   const field = () => host.querySelector<HTMLInputElement>('#transfer-call')!
   const found = () => host.querySelector<HTMLElement>('li [role="button"]')!
+  const said = () => form().querySelector('[role="status"]')?.textContent
   const click = (el: HTMLElement) => act(async () => el.click())
+  const escape = () => act(async () => field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
   // As a browser does: no submission from a form whose submit button is disabled.
   const enter = () =>
     act(async () => {
@@ -39,17 +41,19 @@ describe('CallPanel, a transfer', () => {
       field().dispatchEvent(new Event('input', { bubbles: true }))
       await vi.advanceTimersByTimeAsync(300)
     })
-  const open = async (peopleSearch = true) => {
-    const call: Partial<SoftCall> = { id: 'call', direction: 'outbound', state: 'connected', remoteNumber: '201', remoteName: 'Alice Martin', muted: false, transfer }
-    gateway = { client: { findColleague: async () => undefined, searchPeople }, me: { extension: '101', features: { peopleSearch } } }
-    phone = { calls: [call], lastEnded: null, tones: {}, rooms: {}, parties: {}, inviting: {}, awaiting: {}, call: consult }
-    await act(async () =>
+  const render = () =>
+    act(async () =>
       root.render(
         <TwakeMuiThemeProvider mode="light">
           <CallPanel />
         </TwakeMuiThemeProvider>
       )
     )
+  const open = async (peopleSearch = true) => {
+    const call: Partial<SoftCall> = { id: 'call', direction: 'outbound', state: 'connected', remoteNumber: '201', remoteName: 'Alice Martin', muted: false, transfer }
+    gateway = { client: { findColleague: async () => undefined, searchPeople }, me: { extension: '101', features: { peopleSearch } } }
+    phone = { calls: [call], lastEnded: null, tones: {}, rooms: {}, parties: {}, inviting: {}, awaiting: {}, call: consult }
+    await render()
     await click(button('call.transfer'))
   }
 
@@ -90,6 +94,52 @@ describe('CallPanel, a transfer', () => {
     await type('paul')
     await enter()
     expect(document.activeElement).toBe(found())
+    expect(transfer).not.toHaveBeenCalled()
+  })
+
+  it('says that someone found is chosen, not called', async () => {
+    await open()
+    await type('paul')
+    expect(found().getAttribute('aria-label')).toBe('people.choose Paul Dupont')
+    expect(scrolled.mock.contexts).toEqual([form()])
+  })
+
+  it('waits for the answer before Enter goes to someone, and transfers to nobody when no one is found', async () => {
+    let answer = (_: Person[]) => {}
+    await open()
+    await type('paul')
+    searchPeople.mockReturnValue(new Promise(resolve => (answer = resolve)))
+    await type('paul d')
+    expect(said()).toBe('people.searching')
+    await enter()
+    expect(document.activeElement).not.toBe(found())
+    await act(async () => answer([]))
+    expect(said()).toBe('people.none')
+    await enter()
+    expect(button('call.transferBlind').disabled).toBe(true)
+    expect(transfer).not.toHaveBeenCalled()
+  })
+
+  it('empties the field on Escape, and keeps the call screen as it is', async () => {
+    await open()
+    await click(button('call.windowExpand'))
+    await type('paul')
+    await escape()
+    expect([field().value, document.activeElement === field(), found()]).toEqual(['', true, null])
+    expect(button('call.windowReduce')).toBeDefined()
+    await escape()
+    expect(button('call.windowExpand')).toBeDefined()
+  })
+
+  it('goes away with a call that ends during the search', async () => {
+    let answer = (_: Person[]) => {}
+    searchPeople.mockReturnValue(new Promise(resolve => (answer = resolve)))
+    await open()
+    await type('paul')
+    phone = { ...phone, calls: [] }
+    await render()
+    await act(async () => answer([PAUL]))
+    expect(host.querySelector('form')).toBeNull()
     expect(transfer).not.toHaveBeenCalled()
   })
 

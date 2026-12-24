@@ -59,7 +59,7 @@ export const PeopleResults = ({ status, people, disabled, action = 'call', onPic
         {said()}
       </Typography>
       {people.length ? (
-        <ResultList aria-label={t('people.results')}>
+        <ResultList short={action === 'choose'} aria-label={t('people.results')}>
           {people.map(row)}
         </ResultList>
       ) : null}
