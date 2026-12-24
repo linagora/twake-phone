@@ -422,3 +422,11 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: these counts cover the callers of all the organisations. The people who run the platform can act on them.
 - Scope: `apps/gateway` (`app.ts`, `metrics.ts`, `main.ts`). Without `METRICS_PORT`, only the log has them. With several Gateways, each one logs them, and the one that holds the lease of the provider counts them.
+
+## 2026-12-25, [Architecture] With several organisations, the alerts about all the mailboxes go to the platform
+
+- Decision: the alerts `calls-all` (the calls of all callers to the mailboxes) and `hidden-all` (those of the callers with no number) follow the rule of the access number's: with `MULTI_TENANT=1`, the Gateway's log and metrics only. The alerts about one mailbox (`hidden-calls`, `hidden-hour`) stay with its organisation.
+- One counter has the four: `twakephone_platform_alerts_total`, by `param`. It replaces `twakephone_access_number_alerts_total` of the entry above.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: these counts too cover the callers of all the organisations.
+- Scope: `apps/gateway` (`app.ts`, `metrics.ts`, `main.ts`).

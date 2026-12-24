@@ -252,7 +252,7 @@ const app = await buildApp(registry, {
   ...(hstsMaxAge !== undefined ? { security: { hstsMaxAge, hstsIncludeSubDomains: env.HSTS_INCLUDE_SUBDOMAINS === '1' } } : {}),
   auth: authenticatorFromEnv(env, oidc),
   ...(oidc ? { oidc } : {}),
-  ...(env.MULTI_TENANT === '1' ? { trunkAddresses: (trunk: TrunkAddresses) => checkPublicAddresses(trunk, webhookDeny), confirmNumbers: true, sharedAccessNumber: true } : {}),
+  ...(env.MULTI_TENANT === '1' ? { trunkAddresses: (trunk: TrunkAddresses) => checkPublicAddresses(trunk, webhookDeny), confirmNumbers: true, sharedPlatform: true } : {}),
   ...(push ? { push } : {}),
   ...(key ? { secretsKey: key } : {}),
   webhooks: { policy: { allowHttp: webhookHttp, ...(webhookPorts ? { ports: webhookPorts } : {}) }, open: webhookOpen, deny: webhookDeny },

@@ -31,7 +31,7 @@ import type { UserLanguages } from './user-language.js'
 import { confirmedOnly, statusOf, type NumberBlock } from './number-claims.js'
 import { numberRoutes } from './number-routes.js'
 import { mergePeople } from './people-search.js'
-import type { Metrics } from './metrics.js'
+import { PLATFORM_ALERTS, type Metrics } from './metrics.js'
 import type { ProviderRegistry } from './registry.js'
 import { securityHeadersFor, type SecurityOptions } from './security.js'
 import { SERVICE } from './service.js'
@@ -253,8 +253,8 @@ export interface BuildOptions {
   trunkAddressesMs?: number
   /** Hands a trunk to the provider only when the platform confirmed the number it presents (several organisations). */
   confirmNumbers?: boolean
-  /** Several organisations share the access number of the rooms: its alerts go to the log and the metrics only. */
-  sharedAccessNumber?: boolean
+  /** Several organisations share the platform: PLATFORM_ALERTS go to the log and the metrics only. */
+  sharedPlatform?: boolean
   security?: SecurityOptions
   auth?: Authenticator
   /** AUTH_MODE=oidc: serves the route where the SSO announces the sessions it ends (back-channel logout). */
@@ -772,10 +772,10 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
     if (event.type === 'alert.raised') {
       const raised = event.payload.alert
       // These count every organisation together, but the event carries only the one that called last.
-      if (options.sharedAccessNumber && raised.kind === 'meet' && (raised.param === 'pin-tries' || raised.param === 'meet-calls')) {
+      if (options.sharedPlatform && PLATFORM_ALERTS.includes(raised.param)) {
         const { kind, param, value, threshold } = raised
         app.log.warn({ alert: { kind, param, value, threshold } }, `platform alert: ${kind} ${param}`)
-        if (await leads(tenantId)) metrics?.accessNumberAlert(param)
+        if (await leads(tenantId)) metrics?.platformAlert(param)
         return
       }
       const userId = await within(dir.userIdForExtension(tenantId, extension), historyWriteMs, 'alert user').catch(() => undefined)
