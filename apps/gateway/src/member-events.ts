@@ -17,14 +17,17 @@ export interface MemberAccountsOptions {
 /** What the platform said of a member. Kept because `enabled` does not say the numbers again. */
 export interface MemberRecord {
   username?: string
+  email?: string
+  /** The host of their Twake Workplace, which every event says once it exists. */
+  workspaceUrl?: string
   displayName?: string
   extension?: string
   workPhone?: string
   disabled?: true
-  /** Kept once they are deleted, without their name nor their numbers: an older event cannot bring them back. */
+  /** Kept once they are deleted, without anything that names them: an older event cannot bring them back. */
   deleted?: true
   /** When what is known of each was said (ms), `account` for created, disabled, enabled and deleted. */
-  at?: Partial<Record<'account' | 'username' | 'displayName' | 'extension' | 'workPhone', number>>
+  at?: Partial<Record<'account' | 'username' | 'email' | 'workspaceUrl' | 'displayName' | 'extension' | 'workPhone', number>>
 }
 
 export const MEMBER = 'member:'
@@ -48,12 +51,14 @@ const follow = (event: string, before: MemberRecord, message: Record<string, unk
     return true
   }
   if (event !== 'b2b.member.updated' && isNews('account')) {
-    if (event === 'b2b.member.deleted') return { deleted: true, at: { account: at, username: at, displayName: at, extension: at, workPhone: at } }
+    if (event === 'b2b.member.deleted') return { deleted: true, at: { account: at, username: at, email: at, workspaceUrl: at, displayName: at, extension: at, workPhone: at } }
     if (event === 'b2b.member.disabled') next.disabled = true
     if (event === 'b2b.member.enabled') delete next.disabled
   }
-  const username = text(message.username)
-  if (username && isNews('username')) next.username = username
+  for (const field of ['username', 'email', 'workspaceUrl'] as const) {
+    const value = text(message[field])
+    if (value && isNews(field)) next[field] = value
+  }
   if (event === 'b2b.member.created' || event === 'b2b.member.updated')
     for (const field of ['displayName', 'extension', 'workPhone'] as const) {
       const value = text(message[field])

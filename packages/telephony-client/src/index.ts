@@ -78,6 +78,9 @@ export interface HistoryItem {
   remoteNumber: string
   /** The colleague who has that number now (their extension or their work number). */
   remoteName?: string
+  remoteEmail?: string
+  /** Answers 404 while they have no picture. */
+  remoteAvatarUrl?: string
   startedAt: string
   endedAt?: string
   durationSec: number
@@ -353,6 +356,16 @@ export interface PushState {
   subscriptions: number
 }
 
+/** A contact of the person; one who is a colleague comes with what the organisation knows of them. */
+export interface Person {
+  name?: string
+  email?: string
+  /** Absent for a contact who is not a colleague, or a colleague without an extension: there is nothing to call yet. */
+  extension?: string
+  /** Answers 404 while they have no picture. */
+  avatarUrl?: string
+}
+
 /** What a flow is written as to the Gateway: only what it takes (the lists it adds when reading are its own). */
 const flowBody = (f: CallFlow, withNumber: boolean) => ({
   ...(withNumber ? { number: f.number } : {}),
@@ -411,7 +424,17 @@ export class TelephonyClient {
   }
 
   getMe() {
-    return this.request<{ id: string; displayName: string; extension?: string; features?: { admin?: boolean; supervision?: boolean } }>('/me')
+    return this.request<{ id: string; displayName: string; extension?: string; features?: { admin?: boolean; supervision?: boolean; peopleSearch?: boolean } }>('/me')
+  }
+
+  /** The person's contacts that match, 20 at most (`features.peopleSearch` of getMe says whether the platform has the search). */
+  async searchPeople(q: string): Promise<Person[]> {
+    return (await this.request<{ items: Person[] }>('/people/search', { method: 'POST', body: JSON.stringify({ q }) })).items
+  }
+
+  /** The colleague who has this extension or work number, undefined when nobody has. */
+  async findColleague(number: string): Promise<Person | undefined> {
+    return (await this.request<{ person?: Person }>('/people/lookup', { method: 'POST', body: JSON.stringify({ number }) })).person
   }
 
   /** The ring groups of the organisation, for administrators (403 otherwise; 501: the PBX has none). */

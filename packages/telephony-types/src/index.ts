@@ -532,6 +532,9 @@ export interface Voicemail {
   id: string
   from?: string
   fromName?: string
+  /** Of the colleague who has the number `from`, like their picture: its address answers 404 while they have none. */
+  fromEmail?: string
+  fromAvatarUrl?: string
   receivedAt: string
   durationSec: number
   /** Not yet marked as read (listened to). */
@@ -699,6 +702,8 @@ export type MediaSession =
       /** Short-lived credential, never a permanent SIP password. */
       credential: string
       iceServers: { urls: string[]; username?: string; credential?: string }[]
+      /** Seconds the credentials of `iceServers` open a new call for; absent when they do not end. */
+      iceServersTtlSec?: number
     }
   | { type: 'external' }
 

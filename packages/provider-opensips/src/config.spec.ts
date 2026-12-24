@@ -19,11 +19,24 @@ writeFileSync(join(tmp, 'cert.pem'), 'test')
 writeFileSync(join(tmp, 'key.pem'), 'test')
 writeFileSync(join(tmp, 'opensips'), '#!/bin/sh\nexit 0\n')
 chmodSync(join(tmp, 'opensips'), 0o755)
+// The names of the tests, without a DNS: they resolve, but those in UNKNOWN, and LATE from the third try on.
+const bin = join(tmp, 'bin')
+mkdirSync(bin)
+writeFileSync(
+  join(bin, 'getent'),
+  `#!/bin/sh
+echo "$2" >> "$CFG_OUT.names"
+case " \${UNKNOWN:-} " in *" $2 "*) exit 2 ;; esac
+[ "$2" != "\${LATE:-}" ] || [ "$(grep -cxF "$2" "$CFG_OUT.names")" -ge 3 ]
+`
+)
+writeFileSync(join(bin, 'sleep'), '#!/bin/sh\n')
+for (const command of ['getent', 'sleep']) chmodSync(join(bin, command), 0o755)
 
 const renderWhole = (env: Record<string, string> = {}) => {
   const out = join(tmp, `opensips-${Math.random().toString(36).slice(2)}.cfg`)
   const run = spawnSync('sh', [join(dir, 'entrypoint.sh')], {
-    env: { PATH: process.env.PATH ?? '/usr/bin:/bin', CFG_TEMPLATE: join(dir, 'opensips.cfg.tpl'), CFG_OUT: out, OPENSIPS_BIN: join(tmp, 'opensips'), TLS_CERT: join(tmp, 'cert.pem'), TLS_KEY: join(tmp, 'key.pem'), ...env },
+    env: { PATH: `${bin}:${process.env.PATH ?? '/usr/bin:/bin'}`,CFG_TEMPLATE: join(dir, 'opensips.cfg.tpl'), CFG_OUT: out, OPENSIPS_BIN: join(tmp, 'opensips'), TLS_CERT: join(tmp, 'cert.pem'), TLS_KEY: join(tmp, 'key.pem'), ...env },
     encoding: 'utf8'
   })
   return { status: run.status, stderr: run.stderr, cfg: run.status === 0 ? readFileSync(out, 'utf8') : '' }
@@ -43,6 +56,20 @@ const render = (env: Record<string, string> = {}) => {
 describe.skipIf(!hasEnvsubst)('docker/opensips', () => {
   it('looks a name up as written, as the Gateway does when it checks the addresses of a trunk', () => {
     expect(render().cfg).toMatch(/^dns_use_search_list=no$/m)
+  })
+
+  it('does not start when a name it announces does not resolve, since OpenSIPS would start without that socket; a DNS that is late is waited for', () => {
+    for (const [env, error] of [
+      [{ SIP_DOMAIN: 'sip.example.test', UNKNOWN: 'sip.example.test' }, /SIP_DOMAIN=sip\.example\.test does not resolve/],
+      [{ TRUNK_ADVERTISE: 'trunk.example.test:5070', UNKNOWN: 'trunk.example.test' }, /TRUNK_ADVERTISE=trunk\.example\.test does not resolve/]
+    ] as const) {
+      const { status, stderr } = render(env)
+      expect(status, JSON.stringify(env)).toBe(1)
+      expect(stderr).toMatch(error)
+    }
+    const late = render({ SIP_DOMAIN: 'sip.example.test', LATE: 'sip.example.test' })
+    expect(late.status).toBe(0)
+    expect(late.cfg).toContain('as sip.example.test:8089')
   })
 
   it("gives Wazo's lines a socket of their own, on another address than the mailboxes', and nothing at all when they are off (step 11c-1, ADR 0027)", () => {
@@ -219,8 +246,35 @@ describe.skipIf(!hasEnvsubst)('docker/opensips', () => {
   it('keeps the MI on the loopback when SIP listens on a network', () => {
     const { status, cfg } = render({ LISTEN_IP: '192.0.2.10' })
     expect(status).toBe(0)
-    expect(cfg).toContain('socket=udp:192.0.2.10:5060 as 127.0.0.1:5060')
+    expect(cfg).toContain('socket=wss:192.0.2.10:8089 as 127.0.0.1:8089')
     expect(cfg).toContain('modparam("mi_datagram", "socket_name", "udp:127.0.0.1:8880")')
+  })
+
+  it('keeps UDP on the loopback when the browsers come from a network, and WS where they come in, for a proxy that ends TLS, unless told otherwise', () => {
+    const { cfg } = render({ LISTEN_IP: '192.0.2.10' })
+    expect(cfg).toContain('socket=udp:127.0.0.1:5060 as 127.0.0.1:5060')
+    expect(cfg).toContain('socket=ws:192.0.2.10:8088 as 127.0.0.1:8088')
+    const apart = render({ LISTEN_IP: '192.0.2.10', UDP_LISTEN_IP: '192.0.2.12', WS_LISTEN_IP: '127.0.0.1' }).cfg
+    expect(apart).toContain('socket=udp:192.0.2.12:5060 as 127.0.0.1:5060')
+    expect(apart).toContain('socket=ws:127.0.0.1:8088 as 127.0.0.1:8088')
+    expect(apart).toContain('socket=wss:192.0.2.10:8089 as 127.0.0.1:8089')
+    // The port of the phones' UDP socket is taken where that socket is, not where the browsers' is.
+    expect(render({ LISTEN_IP: '192.0.2.10', TRUNK_PORT: '5060' }).status).toBe(0)
+    expect(render({ LISTEN_IP: '192.0.2.10', UDP_LISTEN_IP: '192.0.2.10', TRUNK_PORT: '5060' }).stderr).toMatch(/TRUNK_PORT must differ from SIP_PORT/)
+    expect(render({ LISTEN_IP: '192.0.2.10', MEET_PORT: '5060' }).stderr).toMatch(/MEET_PORT must differ from SIP_PORT/)
+  })
+
+  it('announces SIP_ADVERTISE in place of a SIP domain that has no DNS record, and stays the server of that domain', () => {
+    const env = { SIP_DOMAIN: 'acme.example.test', SIP_ADVERTISE: 'sip.example.test', UNKNOWN: 'acme.example.test' }
+    const { status, stderr, cfg } = render(env)
+    expect(status, stderr).toBe(0)
+    for (const [socket, port] of [['udp', 5060], ['ws', 8088], ['wss', 8089]] as const) {
+      expect(cfg).toContain(`socket=${socket}:127.0.0.1:${port} as sip.example.test:${port}`)
+      expect(cfg).toContain(`alias="acme.example.test:${port}"`)
+    }
+    expect(cfg).toContain('proxy_challenge("acme.example.test", "auth");')
+    expect(render({ ...env, UNKNOWN: 'sip.example.test' }).stderr).toMatch(/SIP_ADVERTISE=sip\.example\.test does not resolve/)
+    for (const bad of ['sip.example.test:5060', 'sip example', '::1']) expect(render({ SIP_ADVERTISE: bad }).stderr, bad).toMatch(/SIP_ADVERTISE must be/)
   })
 
   it('takes a private MI address, and refuses any other one unless MI_ALLOW_PUBLIC=1', () => {
@@ -963,17 +1017,16 @@ describe.skipIf(!hasEnvsubst)('docker/opensips', () => {
     // direct number's and the trunk's reads again, synchronously, when OpenSIPS dropped them (route[read_again]).
     // One more withdraws what twake_outbound() reserved for a call it refuses after all (review 8b, n°5). ADR 0036: the
     // organisation of a request's domain, that of a direct number called and whether the Request-URI is the user a trunk
-    // registers, each read through the cache (only when it has not got it), and the organisation the default trunk of the
-    // timer is read for.
-    expect(cfg.match(/sql_query/g)).toHaveLength(23)
+    // registers, each read through the cache (only when it has not got it).
+    expect(cfg.match(/sql_query/g)).toHaveLength(22)
     const tenant = section('route[tenant]', 'route[trunk_in]')
     expect(tenant.indexOf('if (!cache_fetch("local", "$var(t_key)", $var(t_id))) {')).toBeLessThan(tenant.indexOf('sql_query_one('))
     const trunkIn = section('route[trunk_in]', 'route[trunk_in_loaded]')
     expect(trunkIn).toMatch(/if \(!cache_fetch\("local", "\$var\(tt_key\)", \$var\(tt_org\)\)\) \{\n[^\n]*\n\s*if \(sql_query_one\("SELECT d\.tenant_id, sd\.domain FROM dids d/)
     expect(cfg.match(/async\(sql_query/g)).toHaveLength(10)
     const timer = cfg.slice(cfg.indexOf('\ntimer_route[default_trunk, 15] {'), cfg.indexOf('\nroute[emergency_failed] {'))
-    // The organisation the default trunk is read for, then its trunk, direct numbers and sites.
-    expect(timer.match(/sql_query(_one)?\(/g)).toHaveLength(4)
+    // Every organisation with its default trunk, then the direct numbers and the sites of each.
+    expect(timer.match(/sql_query(_one)?\(/g)).toHaveLength(3)
     expect(section('route[tables_4c_missing]', 'route[table_11_missing]').match(/sql_query_one\(/g)).toHaveLength(1)
     expect(section('route[table_11_missing]', 'route[table_5_missing]').match(/sql_query_one\(/g)).toHaveLength(1)
     expect(cfg.match(/route\(table_11_missing\)/g)).toHaveLength(1)
@@ -1500,19 +1553,16 @@ describe.skipIf(!hasEnvsubst)('docker/opensips', () => {
   it('never lets an emergency call depend on the database, cuts it at TRUNK_MAX_CALL_SEC, or fail without saying to call from another phone', () => {
     const { cfg } = render({ TRUNK_MAX_CALL_SEC: '7200' })
     const section = (name: string, next: string) => cfg.slice(cfg.indexOf(`\n${name} {`), cfg.indexOf(`\n${next} {`))
-    // The default trunk, read every 15 s into shared variables; none: 0.
-    expect(cfg).toContain('modparam("cfgutils", "shvset", "dt_setid=i:0")')
+    // The default trunk of each organisation (ADR 0036), kept with no expiry (tenant-outage.spec.ts runs it). Its password
+    // never breaks the value: in hexadecimal.
     const timer = section('timer_route[default_trunk, 15]', 'route[emergency_failed]')
-    // Whose: the organisation the Gateway names in `dispatcher`, with its domain; its trunks only (ADR 0036).
-    expect(timer.indexOf('FROM dispatcher d JOIN sip_domains sd ON sd.tenant_id = substr(d.attrs, 8)')).toBeGreaterThan(0)
-    expect(timer.indexOf('FROM dispatcher d JOIN sip_domains')).toBeLessThan(timer.indexOf("FROM trunks WHERE tenant_id = '$var(tenant)' ORDER BY position LIMIT 1"))
-    expect(timer).toContain('$shv(dt_tenant) = $var(tenant);')
-    expect(timer).toContain('$shv(dt_setid) = $var(d_setid);')
-    expect(timer).toContain('} else if ($rc == -2) {\n\t\t# No trunk any more.\n\t\t$shv(dt_setid) = 0;')
+    expect(timer).toContain('FROM trunks x WHERE x.tenant_id = sd.tenant_id ORDER BY x.position LIMIT 1) t ON true')
+    expect(timer).toContain("encode(convert_to(x.auth_password, 'UTF8'), 'hex')")
+    expect(timer).toContain('cache_store("local", "$var(d_key)", "$var(d_val)", 0);')
     // Taken for an emergency call when the trunk could not be read, or none of its servers is up.
     const fallback = section('route[default_trunk]', 'timer_route[default_trunk, 15]')
     // Never another organisation's trunk (ADR 0036): the memory is that of the organisation it was read for.
-    expect(fallback).toContain('if ($shv(dt_setid) == 0 || $shv(dt_tenant) != $avp(tenant) || ($var(same) == 0 && $avp(t_setid) != NULL && $avp(t_setid) == $shv(dt_setid)))\n\t\treturn(-1);')
+    expect(fallback).toContain('$var(dt_setid) = 0;\n\tif (cache_fetch("local", "dt:$avp(tenant)", $var(dt)))\n\t\t$var(dt_setid) = $(var(dt){s.select,0,|}{s.int});\n\tif ($var(dt_setid) == 0 || ($var(same) == 0 && $avp(t_setid) != NULL && $avp(t_setid) == $var(dt_setid)))\n\t\treturn(-1);')
     const loaded = section('route[trunk_out_loaded]', 'route[trunk_out_send]')
     const send = section('route[trunk_out_send]', 'route[outbound_query]')
     expect(loaded).toContain('if ($avp(num_class) == "emergency" && route(default_trunk)) {')
@@ -1768,7 +1818,7 @@ describe.skipIf(!hasEnvsubst)('docker/opensips', () => {
     expect(fallback).toContain('if ($avp(num_class) != "emergency" || $avp(t_fallback) != NULL)\n\t\treturn(-1);\n\t$avp(t_fallback) = 1;')
     expect(fallback).toContain('if ($var(again) == 0 || !ds_select_dst($avp(t_setid), 8, "f"))\n\t\treturn(-1);')
     // Its trunk the default one, the number of a site refused (step 6c): once more on it with the direct or the default number.
-    expect(fallback).toContain('else if ($avp(t_site) != NULL && $avp(t_site) != "" && $shv(dt_setid) != 0 && $avp(t_setid) == $shv(dt_setid) && $avp(t_rang) == NULL && $var(failed) =~ "^(403|404|484|488|603)$") {')
+    expect(fallback).toContain('else if ($avp(t_site) != NULL && $avp(t_site) != "" && $var(dt_setid) != 0 && $avp(t_setid) == $var(dt_setid) && $avp(t_rang) == NULL && $var(failed) =~ "^(403|404|484|488|603)$") {')
     // Only a refusal before any ringing, and only when it presents another number than the one refused.
     expect(fallback).toContain('$var(refused) = $avp(t_site);\n\t\tif (route(default_trunk, "same") && $avp(t_presented) != $var(refused))')
     // Written for that trunk (its number, its domain, its socket), its From and To for each branch, its failure handled here again.
@@ -1930,15 +1980,15 @@ describe.skipIf(!hasEnvsubst)('docker/opensips', () => {
     expect(timer).toContain('cache_store("local", "$var(es_key)", "$var(es_val)", 0);')
     expect(timer).toContain('$var(es_val) = $(avp(es_num)[$var(i)]) + "|" + $var(es_next) + "|" + $var(d_setid);')
     // Its own generation, moved only by a read that succeeded (rows, or none: -2), apart from the direct numbers'.
-    expect(timer.indexOf('$shv(es_gen) = $var(es_next);')).toBeGreaterThan(timer.indexOf('cache_store("local", "$var(es_key)"'))
+    expect(timer.indexOf('cache_store("local", "$var(g_key)", "$var(es_next)", 0);')).toBeGreaterThan(timer.indexOf('cache_store("local", "$var(es_key)"'))
     expect(timer.match(/if \(\$rc == 1 \|\| \$rc == -2\) \{/g)).toHaveLength(2)
-    expect(cfg).toContain('modparam("cfgutils", "shvset", "es_gen=i:0")')
+    expect(timer).toContain('$var(g_key) = "es_gen:" + $var(tenant);')
     // The sites of the organisation the default trunk is read for, on that trunk (ADR 0036).
-    expect(timer).toContain(`WHERE es.tenant_id = '$var(tenant)' AND es.trunk_id = (SELECT id FROM trunks WHERE tenant_id = '$var(tenant)' ORDER BY position LIMIT 1)`)
+    expect(timer).toContain(`WHERE es.tenant_id = '$var(tenant)' AND es.trunk_id = (SELECT id FROM trunks WHERE tenant_id = '$var(tenant)' AND setid = $var(d_setid))`)
     const fallback = section('route[default_trunk]', 'timer_route[default_trunk, 15]')
-    expect(fallback).toContain('$(var(es){s.select,1,|}{s.int}) >= $shv(es_gen)')
+    expect(fallback).toContain('$(var(es){s.select,1,|}{s.int}) >= $var(es_gen)')
     // The number is kept with the trunk it was read for: a default trunk that changed presents none of the old one.
-    expect(fallback).toContain('$(var(es){s.select,2,|}{s.int}) == $shv(dt_setid)')
+    expect(fallback).toContain('$(var(es){s.select,2,|}{s.int}) == $var(dt_setid)')
     // Kept per organisation and extension (ADR 0036): another organisation's 101 never presents this one's number.
     expect(fallback.indexOf('"dn:$avp(tenant):$avp(caller)"')).toBeGreaterThan(0)
     expect(fallback.indexOf('"es:$avp(tenant):$avp(caller)"')).toBeGreaterThan(fallback.indexOf('"dn:$avp(tenant):$avp(caller)"'))
@@ -1952,11 +2002,11 @@ describe.skipIf(!hasEnvsubst)('docker/opensips', () => {
     const timer = section('timer_route[default_trunk, 15]', 'route[emergency_failed]')
     expect(timer).toContain('cache_store("local", "$var(dn_key)", "$var(dn_val)", 0);')
     // The number (a string) first: an integer before "+" makes it a sum, which fails (no value stored).
-    expect(timer).toContain('$var(dn_val) = $(avp(dn_num)[$var(i)]) + "|" + $var(dn_next);')
+    expect(timer).toContain('$var(dn_val) = $(avp(dn_num)[$var(i)]) + "|" + $var(dn_next) + "|" + $var(d_setid);')
     expect(cfg).not.toMatch(/cache_store\("local", "\$var\(dn_key\)"[^)]*, [1-9][0-9]*\);/)
-    expect(timer.indexOf('$shv(dn_gen) = $var(dn_next);')).toBeGreaterThan(timer.indexOf('cache_store("local", "$var(dn_key)"'))
-    expect(section('route[default_trunk]', 'timer_route[default_trunk, 15]')).toContain('$(var(dn){s.select,1,|}{s.int}) >= $shv(dn_gen)')
-    expect(cfg).toContain('modparam("cfgutils", "shvset", "dn_gen=i:0")')
+    expect(timer.indexOf('cache_store("local", "$var(g_key)", "$var(dn_next)", 0);')).toBeGreaterThan(timer.indexOf('cache_store("local", "$var(dn_key)"'))
+    expect(section('route[default_trunk]', 'timer_route[default_trunk, 15]')).toContain('$(var(dn){s.select,1,|}{s.int}) >= $var(dn_gen)')
+    expect(timer).toContain('$var(g_key) = "dn_gen:" + $var(tenant);')
     // n°10: the emergency calls known as such in the database (their profile), a day at most, 2 h once restored.
     expect(cfg).toContain('modparam("dialog", "profiles_no_value", "trunk_emergency;meet_all;vm_all;vm_hidden;flow_all")')
     const entry = readFileSync(join(dir, 'entrypoint.sh'), 'utf8')
