@@ -145,6 +145,14 @@ describe('CallPanel, a transfer', () => {
     expect(transfer).not.toHaveBeenCalled()
   })
 
+  it('brings into view how a call ended while another goes on', async () => {
+    await open()
+    scrolled.mockReset()
+    phone = { ...phone, lastEnded: { id: 'before', direction: 'inbound', state: 'ended', remoteNumber: '203', endReason: 'transferred' } }
+    await render()
+    expect(scrolled.mock.contexts).toEqual([host.querySelector('[data-testid="call-status"]')])
+  })
+
   it('forgets the name of the person chosen once another number is typed', async () => {
     await open()
     await type('paul')

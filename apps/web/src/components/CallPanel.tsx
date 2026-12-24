@@ -891,10 +891,14 @@ export const CallPanel = () => {
   const { calls, lastEnded, tones } = usePhone()
   const [error, setError] = useState<string | null>(null)
   const alert = useRef<HTMLDivElement>(null)
-  // The window scrolls when it is full: an error under the calls would be out of sight.
+  const status = useRef<HTMLDivElement>(null)
+  // The window scrolls when it is full: what is said under the calls would be out of sight.
   useEffect(() => {
     if (error) alert.current?.scrollIntoView?.({ block: 'nearest' })
   }, [error])
+  useEffect(() => {
+    if (lastEnded && calls.length) status.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [lastEnded, calls.length])
   // Who came into or left a conference (review 8b, n°2 and n°11): written in a region always there, so it is read out.
   // Shown while the conference call it came from goes on only: never read again at the next one (second review 8b, n°7).
   // Each message its own paragraph (`seq`): the same words again are read out again.
@@ -931,7 +935,7 @@ export const CallPanel = () => {
           </Appear>
         )
       })}
-      <div role="status" data-testid="call-status">
+      <div ref={status} role="status" data-testid="call-status">
         {lastEnded ? (
           <Appear>
             <div>
