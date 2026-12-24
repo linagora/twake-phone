@@ -7,6 +7,7 @@ import { MemberAccounts, consumeMemberEvents } from './member-events.js'
 import { createMetrics, metricsPortFromEnv, serveMetrics } from './metrics.js'
 import { authenticatorFromEnv, oidcFromEnv } from './auth.js'
 import { sweepDialIns, webhookKeyFromEnv } from './conference-sweep.js'
+import { contactSearchFromEnv } from './contact-search.js'
 import { parseKey } from './crypto.js'
 import { StoreDirectory, accessNumberInUse, meetAccessMismatch, reservedInUse } from './directory.js'
 import { PgEventBus } from './events.js'
@@ -232,6 +233,7 @@ if (hstsMaxAge !== undefined && !(Number.isInteger(hstsMaxAge) && hstsMaxAge >= 
 const metricsPort = metricsPortFromEnv(env)
 const metrics = metricsPort ? createMetrics() : undefined
 const oidc = await oidcFromEnv(env, store)
+const contactSearch = contactSearchFromEnv(env)
 const app = await buildApp(registry, {
   logger: log,
   store,
@@ -239,6 +241,7 @@ const app = await buildApp(registry, {
   bus,
   directory: new StoreDirectory(store),
   ...(memberAccounts ? { memberAccounts } : {}),
+  ...(contactSearch ? { contactSearch } : {}),
   ...(hstsMaxAge !== undefined ? { security: { hstsMaxAge, hstsIncludeSubDomains: env.HSTS_INCLUDE_SUBDOMAINS === '1' } } : {}),
   auth: authenticatorFromEnv(env, oidc),
   ...(oidc ? { oidc } : {}),

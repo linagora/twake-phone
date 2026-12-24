@@ -183,3 +183,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Crash-- (CTO), 2026-12-24
 - Why: row level security ties the Gateway to PostgreSQL.
 - Scope: `apps/gateway` (`store/`). The methods that find a row by a key unique in the deployment name no organisation: a route that uses one compares the organisation of the row with the person's. Open question for Crash--: whether `app.org_id` in each transaction and the second database role stay, since both were made for row level security.
+
+## 2026-12-24, [Architecture] The Gateway searches Common Contacts for the person signed in
+
+- Decision: `POST /people/search` asks the search of Common Contacts with the email of the person's token and a shared secret, and gives 20 contacts at most. It is off without `CONTACTS_SEARCH_URL` and `CONTACTS_SEARCH_SECRET`, and needs `AUTH_MODE=oidc`. It completes the decision that people are searched in Twake Contacts.
+- Decided by: default choice made while implementing, not yet confirmed by Khaled Ferjani.
+- Why: the secret opens the contacts of anyone, so it stays on the server, and the email it searches with must not be the person's to choose. The other modes do not promise that.
+- Scope: `apps/gateway` (`contact-search.ts`, `app.ts`, `main.ts`). Common Contacts gives no phone number, so neither does the search.
