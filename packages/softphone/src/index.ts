@@ -18,11 +18,12 @@ export type SoftCallState = 'new' | 'ringing' | 'connected' | 'held' | 'ended'
  * Why a call ended, as the SIP layer reports it: the UI tells the user, the history keeps it. `dnd`: the person
  * called does not want to be disturbed (and gave no forward); their message, when they left one, is `endMessage`.
  * `answered-elsewhere`: a call ringing here was taken by another phone (a colleague of a ring group, or another
- * device of ours): the CANCEL said so (`Reason: SIP;cause=200`). `refused`: the SIP server does not put this number
- * through to the public network (an emergency number, a premium one...): why is `endRefusal`. `no-network`: this
- * browser found no address to carry the call's sound.
+ * device of ours): the CANCEL said so (`Reason: SIP;cause=200`). `declined-elsewhere`: another window of ours declined
+ * it, a CANCEL without a Reason (487: the caller gave up, 480: nobody answered; DECLINE_MIN_MS). `refused`: the SIP
+ * server does not put this number through to the public network (an emergency number, a premium one...): why is
+ * `endRefusal`. `no-network`: this browser found no address to carry the call's sound.
  */
-export type EndReason = 'hangup' | 'rejected' | 'busy' | 'no-answer' | 'unavailable' | 'cancelled' | 'failed' | 'transferred' | 'dnd' | 'answered-elsewhere' | 'refused' | 'conference' | 'no-network'
+export type EndReason = 'hangup' | 'rejected' | 'busy' | 'no-answer' | 'unavailable' | 'cancelled' | 'failed' | 'transferred' | 'dnd' | 'answered-elsewhere' | 'declined-elsewhere' | 'refused' | 'conference' | 'no-network'
 
 /**
  * A call a room places (step 8 and 8b, ADR 0018 and 0019), as the SIP server says in ROOM_HEADER (it removes any a
@@ -305,6 +306,12 @@ export const RING_TEST_MS = 2_500
 /** JsSIP sets no limit of its own: a gathering that never ends would hold the call for ever. */
 const ICE_GATHERING_MS = 5_000
 
+/**
+ * A CANCEL without a Reason sooner than this is no decline: the SIP server also sends one when the caller gave up
+ * before our 180 reached it, a round trip after the call began to ring here.
+ */
+const DECLINE_MIN_MS = 2_000
+
 class WebCall implements SoftCall {
   state: SoftCallState = 'new'
   readonly startedAt = new Date()
@@ -428,9 +435,13 @@ class WebCall implements SoftCall {
       // 408: nobody answered in time (JsSIP counts it as unavailable), such as a call held for someone without a
       // window whose browser did not wake.
       if (this.endStatus === 408 && this.endReason === 'unavailable') this.endReason = 'no-answer'
-      // A call ringing here, cancelled because another phone took it (the SIP server's CANCEL says so).
+      // A call ringing here, cancelled because another phone took it or declined it (the SIP server's CANCEL says so).
       const request = e.message as { method?: string; getHeader?: (name: string) => string | undefined } | undefined
-      if (direction === 'inbound' && this.endReason === 'cancelled' && request?.method === 'CANCEL' && answeredElsewhere(request.getHeader?.('Reason'))) this.endReason = 'answered-elsewhere'
+      if (direction === 'inbound' && this.endReason === 'cancelled' && request?.method === 'CANCEL') {
+        const reason = request.getHeader?.('Reason')
+        if (answeredElsewhere(reason)) this.endReason = 'answered-elsewhere'
+        else if (!reason && this.endedAt.getTime() - this.startedAt.getTime() >= DECLINE_MIN_MS) this.endReason = 'declined-elsewhere'
+      }
       // 480 with `Twake-Dnd: 1`: refused on their behalf by the SIP server, with the message they left, if any.
       const response = e.message as { getHeader?: (name: string) => string | undefined } | undefined
       if (this.endStatus === 480 && response?.getHeader?.(DND_HEADER)?.trim() === '1') {
