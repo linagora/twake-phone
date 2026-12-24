@@ -216,3 +216,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: OpenSIPS gives a reason when someone answered, the caller gave up or nobody answered, and none after a decline. It gives none either when the caller gives up before the window first replies, which happens right after the call starts to ring.
 - Scope: `apps/web` (`components/CallPanel.tsx`), `packages/softphone`.
+
+## 2026-12-24, [UI] The number field of the dialer shows a long number whole
+
+- Decision: the text of the field gets smaller as the number gets longer, from 22px down to 14px. A `+`, 15 digits and their spaces stay whole on every width; a longer text scrolls to its end. The height of the field does not change. A name typed in the field follows the same rule.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: next to the contacts the field can be 181px wide, and a number has to be read before it is called.
+- Scope: `apps/web` (`ds/Keypad`).
