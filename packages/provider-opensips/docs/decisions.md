@@ -48,21 +48,21 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 
 ## 2026-12-23, [Architecture] A call from the operator takes the tenant that has the number called
 
-- Decision: the tenant of a call on the trunk socket is the one that has the number called among its direct numbers, provided one of its own trunks declares the address the call comes from; otherwise 404. While the database does not answer, it is the tenant last read for this number, or 503 when there is none. The number is the Request-URI's, else the To's; the To's first when the Request-URI is the user a trunk of the To's tenant registers. Replaces "A call from the operator takes the tenant of its trunk" (2026-12-16).
-- Decided by: default choice made while implementing trunks per organisation (ADR 0036, and ADR 081 of twake-adr, draft, https://github.com/linagora/twake-adr/pull/18). Not yet confirmed by Quentin Valmori.
+- Decision: the tenant of a call on the trunk socket is the one that has the number called among its direct numbers, provided one of its own trunks declares the address the call comes from; otherwise 404. The number is the Request-URI's, and the To's only when nobody has that one; the To's first when the Request-URI is the user a trunk of the To's tenant registers. The first number somebody has decides alone. While the database does not answer, the tenant is the one last read for this number; a read that fails without one, of the tenant or of the number's target, is a 503, and the other number is not tried. Replaces "A call from the operator takes the tenant of its trunk" (2026-12-16).
+- Decided by: Crash-- (CTO)
 - Why: two organisations may have the same operator, hence the same addresses, which then no longer say whose call it is. The number alone is not enough either: a trunk could send calls to another organisation's numbers.
 - Scope: route[trunk_in]. Its two queries on `dids` are the only ones without a tenant, since they find it. Known limit: the read is synchronous, on the few processes of the trunk socket (60 s in memory, 10 s for a number of nobody, forgotten when an organisation's trunks or numbers change). `ORG_ADMIN_ROLES` of the Gateway stays empty on a shared stack until the requests of each source are counted there.
 
 ## 2026-12-23, [Architecture] An emergency call falls back on the default trunk of its own organisation
 
 - Decision: every 15 s OpenSIPS reads the default trunk of every organisation into its memory (`dt:<tenant>`), with the direct numbers and the sites' numbers on it, each with its own generation per organisation. An emergency call the database cannot route takes that of its caller's organisation, or none.
-- Decided by: default choice made while implementing trunks per organisation (ADR 0036). Not yet confirmed by Quentin Valmori.
+- Decided by: Crash-- (CTO)
 - Why: with one shared default trunk, only one organisation could call the emergency services while the database is down. A generation of its own keeps an organisation's numbers when only its read fails.
 - Scope: route[default_trunk], timer_route[default_trunk], route[emergency_fallback]. Two more queries every 15 s for each organisation that has a trunk, 5000 organisations at most; three failures in a row end the run.
 
 ## 2026-12-23, [Architecture] Every organisation has its trunks in the same database
 
 - Decision: `trunks` and `dids` are keyed by (tenant_id, id). A trunk keeps its `dispatcher` set, unique in the database, and a new one takes the next of the sequence `trunk_sets`, never the set of a trunk that is gone. A number (direct, or presented by a trunk) or a registration that another organisation has is refused (409). The refusal names the trunk at fault, so when the provider starts, the Gateway hands over the organisation's other trunks without it. `TRUNK_OTHER_TENANT`, which refused all the trunks of a second organisation, is removed. Replaces "Trunks stay one tenant per database for now" (2026-12-16).
-- Decided by: default choice made while implementing trunks per organisation (ADR 0036). Not yet confirmed by Quentin Valmori.
+- Decided by: Crash-- (CTO)
 - Why: the number called says whose call it is, so it can only be one organisation's. Two registrations of one address of record would take each other's calls. OpenSIPS keeps the set of each default trunk in memory: a set given again would send an organisation's emergency call through another's trunk.
 - Scope: trunks.ts, subscriber.ts, docker/opensips/{trunk,subscriber}.sql. Known limit: the first organisation to enter a number has it, and gets its calls when its trunk declares the operator's address; nothing here checks that the number is really its own. Where organisations manage their own trunks with the same operator, the platform has to confirm their numbers before their calls are opened.

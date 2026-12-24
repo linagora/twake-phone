@@ -2356,7 +2356,8 @@ route[trunk_in] {
 	}
 	# Whose call this is (ADR 0036): the organisation that has the number called among its direct numbers, provided one of
 	# its own trunks declares the address the call comes from (`attrs` of `dispatcher`, tenant=<id>). Never the address
-	# alone: two organisations may have the same operator. While the database does not answer, as last read.
+	# alone: two organisations may have the same operator. While the database does not answer, as last read. The second
+	# number is for a first that nobody has: an owner whose trunks do not declare the address ends the search.
 	$var(tt_found) = 0;
 	$var(tt_unread) = 0;
 	$var(tt_i) = 0;
@@ -2395,14 +2396,23 @@ route[trunk_in] {
 					cache_store("local", "$var(tt_key)", "|", 10);
 					cache_remove("local", "last$var(tt_key)");
 				} else if (!cache_fetch("local", "last$var(tt_key)", $var(tt_org))) {
+					# The other number never decides for one that was not read: it may be another organisation's.
 					$var(tt_org) = "";
 					$var(tt_unread) = 1;
+					$var(tt_i) = 2;
 				}
 			}
 			$var(tt_id) = $(var(tt_org){s.select,0,|});
 			$var(tt_dom) = $(var(tt_org){s.select,1,|});
-			if ($var(tt_id) =~ "^[A-Za-z0-9._:-]{1,128}$" && ds_is_in_list("$si", 0, -1, "default", 0, "tenant=$var(tt_id)") && route(tenant, $var(tt_dom)))
-				$var(tt_found) = 1;
+			if ($var(tt_id) =~ "^[A-Za-z0-9._:-]{1,128}$") {
+				$var(tt_i) = 2;
+				if (ds_is_in_list("$si", 0, -1, "default", 0, "tenant=$var(tt_id)")) {
+					if (route(tenant, $var(tt_dom)))
+						$var(tt_found) = 1;
+					else
+						$var(tt_unread) = 1;
+				}
+			}
 		}
 	}
 	# Not a 404, which tells the operator that the number does not exist.
@@ -2483,8 +2493,11 @@ route[trunk_in_loaded] {
 		sql_query_one("$avp(did_query)", "$avp(did_target);$avp(t_codecs);$avp(fb_target);$avp(fb_kind);$avp(fb_members);$avp(did_assigned)");
 		$var(did_rc) = $rc;
 	}
-	if ($var(did_rc) < 0 && $var(did_rc) != -2)
+	if ($var(did_rc) < 0 && $var(did_rc) != -2) {
 		xlog("L_WARN", "call $ci: direct numbers not read ($var(did_rc))\n");
+		t_reply(503, "Service Unavailable");
+		exit;
+	}
 	if ($var(did_rc) < 0 || $avp(did_target) == NULL || !($avp(did_target) =~ "^[A-Za-z0-9._+-]{1,64}$")) {
 		t_reply(404, "Not Found");
 		exit;
