@@ -4062,7 +4062,7 @@ try {
       const queue = asteriskCli(`queue show ${nameOf('801')}`)
       if (!/in 'leastrecent' strategy/.test(queue) || !queue.includes('Local/102@twake-members')) throw new Error(`the queue in Asterisk: ${queue}`)
       // Read again by the screen (not a reload of the page: its softphone would register anew and leave the registration of the old page behind): every flow says it runs.
-      await alice.page.getByRole('navigation', { name: "Rubriques de l'administration" }).getByRole('link', { name: 'Comptes', exact: true }).click()
+      await openAdmin(alice.page, "Groupes d'appel")
       await openAdmin(alice.page, "Parcours d'appel")
       const list = alice.page.getByRole('list', { name: 'Parcours existants' })
       await list.getByText(/— en service$/).first().waitFor()
