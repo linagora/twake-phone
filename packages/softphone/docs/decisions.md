@@ -17,3 +17,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Khaled Ferjani.
 - Why: a computer that wakes up has not run the timer, and the call that woke the page was answered with credentials the relay refuses.
 - Scope: `packages/softphone/src/index.ts`. When the Gateway does not answer, the call is still answered, with the credentials in hand.
+
+## 2026-12-24, [Architecture] A call waits three seconds at most for new ICE servers
+
+- Decision: a call answered, placed or transferred after the end of the credentials waits 3 s at most for the new ones, then goes on with the ones in hand. The question stays open and its answer serves the next call; two calls that wait ask once. This completes "A call is answered with ICE servers read when the person answers", where only a Gateway that refuses was covered.
+- Decided by: Crash-- (CTO), 2026-12-24, in review, for the bound. The 3 s: default choice made while implementing, not yet confirmed by Khaled Ferjani.
+- Why: the request to the Gateway has no time limit of its own, so a Gateway that neither answers nor refuses left the call ringing after the click. Old credentials still carry the call when the relay is not needed; no answer carries none.
+- Scope: `packages/softphone/src/index.ts` (`freshIceServers`). The `getSession` the application gives is left as it is: the softphone bounds its own wait.
