@@ -28,6 +28,14 @@ export const createMetrics = () => {
     registers: [register]
   })
   const dbErrors = new Counter({ name: 'twakephone_db_query_errors_total', help: 'Queries to the store that failed', registers: [register] })
+  const accessNumberAlerts = new Counter({
+    name: 'twakephone_access_number_alerts_total',
+    help: 'Alerts of the access number of the rooms, all organisations together: its calls at the same time, the tries of a PIN',
+    labelNames: ['param'],
+    registers: [register]
+  })
+  // At 0 from the start: Prometheus's increase() misses a series that appears at 1.
+  for (const param of ['meet-calls', 'pin-tries']) accessNumberAlerts.inc({ param }, 0)
   const active = new Set<string>()
   new Gauge({
     name: 'twakephone_calls_active',
@@ -48,6 +56,7 @@ export const createMetrics = () => {
     socketOpened: () => sockets.inc(),
     socketClosed: () => sockets.dec(),
     providerError: () => providerErrors.inc(),
+    accessNumberAlert: (param: string) => accessNumberAlerts.inc({ param }),
     call: (id: string, ended: boolean) => void (ended ? active.delete(id) : active.add(id)),
     /** The store, each of its methods timed, and counted when it rejects. */
     store: <S extends Store>(store: S): S =>

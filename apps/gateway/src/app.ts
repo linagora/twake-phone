@@ -253,6 +253,8 @@ export interface BuildOptions {
   trunkAddressesMs?: number
   /** Hands a trunk to the provider only when the platform confirmed the number it presents (several organisations). */
   confirmNumbers?: boolean
+  /** Several organisations share the access number of the rooms: its alerts go to the log and the metrics only. */
+  sharedAccessNumber?: boolean
   security?: SecurityOptions
   auth?: Authenticator
   /** AUTH_MODE=oidc: serves the route where the SSO announces the sessions it ends (back-channel logout). */
@@ -768,6 +770,14 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
   const deliver = async (tenantId: string, extension: string, event: TelephonyEvent, mailbox?: string) => {
     // For the administrators, never the person (step 6b): kept and logged, whoever holds the extension.
     if (event.type === 'alert.raised') {
+      const raised = event.payload.alert
+      // These count every organisation together, but the event carries only the one that called last.
+      if (options.sharedAccessNumber && raised.kind === 'meet' && (raised.param === 'pin-tries' || raised.param === 'meet-calls')) {
+        const { kind, param, value, threshold } = raised
+        app.log.warn({ alert: { kind, param, value, threshold } }, `platform alert: ${kind} ${param}`)
+        if (await leads(tenantId)) metrics?.accessNumberAlert(param)
+        return
+      }
       const userId = await within(dir.userIdForExtension(tenantId, extension), historyWriteMs, 'alert user').catch(() => undefined)
       const alert = { ...event.payload.alert, ...(userId ? { userId } : {}) }
       // The log says what and how much, never whom nor the number called: the extension as a hash only (the same one

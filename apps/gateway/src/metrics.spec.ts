@@ -34,7 +34,7 @@ const total = (text: string, name: string, where: Record<string, string> = {}) =
 
 type Fake = { push: (e: { extension: string; event: TelephonyEvent }) => void; end: () => void }
 /** A provider whose events the test sends when it wants, and whose originate can be made to fail. */
-const setup = async (opts: { originateFails?: boolean; historyFails?: boolean; subscribeFails?: boolean } = {}) => {
+const setup = async (opts: { originateFails?: boolean; historyFails?: boolean; subscribeFails?: boolean; sharedAccessNumber?: boolean } = {}) => {
   const queue: { extension: string; event: TelephonyEvent }[] = []
   let wake: (() => void) | undefined
   let over = false
@@ -74,14 +74,14 @@ const setup = async (opts: { originateFails?: boolean; historyFails?: boolean; s
   if (opts.historyFails) store.listHistory = async () => { throw new Error('connection terminated') }
   const metrics = createMetrics()
   const registry = new ProviderRegistry([{ tenantId: 'acme-secret', type: 'fake', config: {} }], [factory])
-  const app = await buildApp(registry, { store, metrics })
+  const app = await buildApp(registry, { store, metrics, ...(opts.sharedAccessNumber ? { sharedAccessNumber: true } : {}) })
   registry.startAll()
   await new Promise(r => setTimeout(r, 50))
   closers.push(async () => {
     fake.end()
     await app.close()
   })
-  return { app, metrics, fake }
+  return { app, metrics, fake, store }
 }
 const closers: (() => Promise<void>)[] = []
 afterEach(async () => {
@@ -182,6 +182,40 @@ describe('what is measured', () => {
 
     const lost = await setup({ subscribeFails: true })
     expect(total(await lost.metrics.render(), 'twakephone_provider_errors_total')).toBeGreaterThanOrEqual(1)
+  })
+
+  it("counts the alerts of the access number and logs them with no organisation named when several share it, and leaves them to the administrators when one has it", async () => {
+    const raised = (param: string, kind: 'meet' | 'limit' = 'meet') =>
+      ({ extension: '8000', event: { type: 'alert.raised', timestamp: '2026-12-25T10:00:00.000Z', payload: { alert: { kind, param, scope: 'tenant', number: '8000', value: 101, threshold: 100 } } } }) as { extension: string; event: TelephonyEvent }
+    const alerts = [raised('meet-calls'), raised('pin-tries'), raised('pin-tries'), raised('concurrent', 'limit')]
+    const kept = async (store: MemoryStore) => (await store.listAlerts('acme-secret')).map(r => r.alert.param).sort()
+
+    const shared = await setup({ sharedAccessNumber: true })
+    const logged: unknown[][] = []
+    const warn = shared.app.log.warn.bind(shared.app.log)
+    shared.app.log.warn = (...args: Parameters<typeof warn>) => {
+      logged.push(args)
+      return warn(...args)
+    }
+    for (const a of alerts) shared.fake.push(a)
+    await expect.poll(() => kept(shared.store)).toEqual(['concurrent'])
+    const text = await shared.metrics.render()
+    expect(samples(text, 'twakephone_access_number_alerts_total')).toEqual([
+      { labels: { param: 'meet-calls' }, value: 1 },
+      { labels: { param: 'pin-tries' }, value: 2 }
+    ])
+    expect(JSON.stringify(logged.filter(([, message]) => /meet/.test(String(message))))).not.toContain('acme-secret')
+    const platform = logged.filter(([, message]) => /^platform alert/.test(String(message)))
+    expect(platform.map(([fields]) => fields)).toEqual([
+      { alert: { kind: 'meet', param: 'meet-calls', value: 101, threshold: 100 } },
+      { alert: { kind: 'meet', param: 'pin-tries', value: 101, threshold: 100 } },
+      { alert: { kind: 'meet', param: 'pin-tries', value: 101, threshold: 100 } }
+    ])
+
+    const alone = await setup()
+    for (const a of alerts) alone.fake.push(a)
+    await expect.poll(() => kept(alone.store)).toEqual(['concurrent', 'meet-calls', 'pin-tries'])
+    expect(total(await alone.metrics.render(), 'twakephone_access_number_alerts_total')).toBe(0)
   })
 
   it('times the queries to the store, and counts those that fail', async () => {
