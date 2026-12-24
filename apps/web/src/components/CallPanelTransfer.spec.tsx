@@ -131,7 +131,7 @@ describe('CallPanel, a transfer', () => {
     expect(button('call.windowExpand')).toBeDefined()
   })
 
-  it('goes away with a call that ends during the search', async () => {
+  it('is not shown any more once the call has ended, and people found afterwards do not bring it back', async () => {
     let answer = (_: Person[]) => {}
     searchPeople.mockReturnValue(new Promise(resolve => (answer = resolve)))
     await open()
