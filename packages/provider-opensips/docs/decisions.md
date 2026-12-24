@@ -79,3 +79,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: the brief of the calls POC on dev (main session, 2026-12-24, asked by Khaled Ferjani). The extension in the user name: default choice made while implementing, not yet confirmed by Khaled Ferjani.
 - Why: the relay then needs no list of users, and its log names the extension of an allocation.
 - Scope: `index.ts` (`turnCredential`, `getSession`). The secret never leaves the Gateway.
+
+## 2026-12-24, [Architecture] The TURN credential of a media session is a default choice, not yet confirmed
+
+- Decision: nothing new. This corrects the "Decided by" of "A media session carries a TURN credential made for it", which named a brief: no person decided it.
+- Decided by: default choice made while implementing, not yet confirmed by Khaled Ferjani. This holds for the whole choice: a credential made for each session, signed with the relay's secret, with the extension in the user name.
+- Why: a brief is not a person, and an entry that names one reads as confirmed when it is not.
+- Scope: this file.
