@@ -403,7 +403,6 @@ const people = [
 ]
 const memberAccounts = new MemberAccounts({ store, reserved: async () => (await registry.forTenant(TENANT).listGroups()).map(g => g.number) })
 const roster = memberRoster({ accounts: memberAccounts, tenantId: TENANT, people })
-await roster.run()
 // Web Push (step 5): the Gateway's VAPID keys made at its start (kept in the store, encrypted), its pushes sent to the
 // push service of this process only.
 const pushService = await startPushService()
@@ -534,6 +533,9 @@ gateway.addHook('onResponse', async (req, reply) => {
   if (req.url === '/api/v1/webhooks/livekit') livekitWebhooks.push(reply.statusCode)
 })
 registry.startAll()
+// After the start, as in main.ts: the members' check asks the provider for its groups, and a provider made before
+// buildApp is one the Gateway never hears of (no names, no events).
+await roster.run()
 await gateway.listen({ host: '127.0.0.1', port: GATEWAY_PORT }).catch(err => {
   if (err?.code !== 'EADDRINUSE') throw err
   throw new Error(`port ${GATEWAY_PORT} (GATEWAY_PORT) is taken: free it, or set GATEWAY_PORT and the stack's LIVEKIT_WEBHOOK_URL to another one`)
