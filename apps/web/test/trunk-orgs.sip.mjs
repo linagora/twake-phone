@@ -7,6 +7,9 @@ import { randomBytes } from 'node:crypto'
 import { createSocket } from 'node:dgram'
 import pg from 'pg'
 import { SubscriberProvisioner } from '../../../packages/provider-opensips/dist/subscriber.js'
+import { MemberAccounts } from '../../gateway/dist/member-events.js'
+import { MemoryStore } from '../../gateway/dist/store/memory.js'
+import { readWorkNumbers, withWorkNumbers } from '../../gateway/dist/work-numbers.js'
 import { sipPhone } from './sip-phone.mjs'
 import { startOperator } from './sip-trunk.mjs'
 
@@ -83,10 +86,10 @@ await db.connect()
 
 const rang = (phone, callId) => [...phone.calls.values()].some(c => c.callId === callId && c.invite)
 const sentTo = (operator, call) => operator.state.attempts.some(a => header(a, 'call-id') === call.callId)
-/** A call placed by `from` reaches its own operator account, presenting `number`, and never `other`'s. */
-const goesOut = async (from, other, dialled, number) => {
+/** A call placed by `ext` of `from` reaches its own operator account, presenting `number`, and never `other`'s. */
+const goesOut = async (from, other, dialled, number, ext = '101') => {
   from.operator.state.next.push({ reply: '486 Busy Here' })
-  const call = await from.phones['101'].dial(dialled)
+  const call = await from.phones[ext].dial(dialled)
   const at = await from.operator.until(`the call to ${dialled}`, () => from.operator.state.invites.find(c => c.callId === call.callId), 10_000)
   expect('the number presented', header(at.invite, 'from').includes(`sip:${number}@`), header(at.invite, 'from'))
   expect("nothing on the other organisation's trunk", !sentTo(other.operator, call))
@@ -231,6 +234,31 @@ try {
     await reload()
     await mi('cache_remove_chunk', { glob: '*did_org:*' })
     await comesIn(acme.operator, second.first, beta, acme, { ext: '102' })
+  })
+
+  await step('the work number of a member rings their extension from the next call, is presented unless an administrator gave them another, and goes with them', async () => {
+    const [first, last] = ['+33199000403', '+33199000404']
+    const store = new MemoryStore()
+    const accounts = new MemberAccounts({ store, reserved: async () => [] })
+    const member = (event, uuid, fields) => accounts.apply(`b2b.member.${event}`, { organizationId: acme.tenantId, uuid, username: uuid, ...fields })
+    const write = async () => {
+      const trunks = [{ tenantId: acme.tenantId, id: 'main', config: { ...acme.trunk, numbers: [{ first, last }] } }]
+      const work = await readWorkNumbers(store, acme.tenantId, { trunks, dids: [acme.did] })
+      const { forget } = await acme.tables.set([acme.trunk], withWorkNumbers([acme.did], work))
+      for (const glob of forget) await mi('cache_remove_chunk', { glob })
+    }
+    await isRefused(acme.operator, first, 404)
+    await member('created', 'alice', { extension: '102', workPhone: '01 99 00 04 03' })
+    await member('created', 'bob', { extension: '101', workPhone: last })
+    await write()
+    await comesIn(acme.operator, first, acme, beta, { ext: '102' })
+    await comesIn(acme.operator, last, acme, beta)
+    await goesOut(acme, beta, '0199009999', first, '102')
+    await goesOut(acme, beta, '0199009999', acme.did.first)
+    await member('disabled', 'alice')
+    await write()
+    await isRefused(acme.operator, first, 404)
+    await comesIn(acme.operator, last, acme, beta)
   })
 
   await step('while the trunks cannot be read, 112 leaves by the trunk of its own organisation, and by none without one', async () => {
