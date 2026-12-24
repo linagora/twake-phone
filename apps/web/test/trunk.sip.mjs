@@ -1145,7 +1145,29 @@ try {
     await w302.close()
   })
 
-  await step('review 8a, n°16: in a room\'s call, a REFER from either side is refused (403), an INVITE that would replace it too (403, transfer-external), and a request of the call on another socket than its side\'s (403); the call goes on', async () => {
+  await step(`step 8: a room's call to an extension lasts MEET_MAX_CALL_SEC (${MEET_MAX_CALL_SEC} s) at most, then OpenSIPS ends it with a BYE to both sides (that time shortened a moment, MI shv_set)`, async () => {
+    p302.st.asleep = true
+    const w302 = await phone('302', { ws: true })
+    const lk = await room('301')
+    const call = await lk.dial('302', { extra: [await grantFor('301', '302')] })
+    expect('answered', call.final.status === 200, call.final.first)
+    const [left] = await dialogLeft([call.callId])
+    expect('the time it may last', left <= MEET_MAX_CALL_SEC && left > MEET_MAX_CALL_SEC - 30, `${left} s`)
+    await lk.hangup(call)
+    const lasts = value => mi('shv_set', { name: 'meet_max_sec', type: 'int', value })
+    await lasts(3)
+    try {
+      const short = await lk.dial('302', { extra: [await grantFor('301', '302')] })
+      expect('answered', short.final.status === 200, short.final.first)
+      const rung = await w302.incoming(i => header(i, 'call-id') === short.callId)
+      await Promise.all([lk.callState(short, 'ended', 10_000), w302.callState(rung, 'ended', 10_000)])
+    } finally {
+      await lasts(MEET_MAX_CALL_SEC)
+    }
+    await w302.close()
+  })
+
+  await step('review 8a, n°16:in a room\'s call, a REFER from either side is refused (403), an INVITE that would replace it too (403, transfer-external), and a request of the call on another socket than its side\'s (403); the call goes on', async () => {
     p302.st.asleep = true
     const w302 = await phone('302', { ws: true })
     const lk = await room('301')

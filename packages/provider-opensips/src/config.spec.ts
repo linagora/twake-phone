@@ -1764,8 +1764,9 @@ describe.skipIf(!hasEnvsubst)('docker/opensips', () => {
     const { cfg } = render({ CALL_PING_SEC: '12' })
     expect(cfg).toContain('modparam("dialog", "options_ping_interval", 12)')
     // Never for an emergency call (B only): the emergency services hang up themselves, a silent phone must not cut them.
-    // A phone's call to the access number of Meet's rooms (route[meet_call]): B only, LiveKit SIP is not asked either.
-    expect(cfg.replace(/#.*$/gm, '').match(/create_dialog\(("[^"]*")?\)/g)).toEqual(['create_dialog()', 'create_dialog("B")', 'create_dialog("B")', 'create_dialog("BP")', 'create_dialog("Bp")'])
+    // A room's call, and a phone's to the access number of Meet's rooms (route[meet_call]): B only, LiveKit SIP is not
+    // asked either.
+    expect(cfg.replace(/#.*$/gm, '').match(/create_dialog\(("[^"]*")?\)/g)).toEqual(['create_dialog()', 'create_dialog("B")', 'create_dialog("B")', 'create_dialog("B")', 'create_dialog("BP")', 'create_dialog("Bp")'])
     expect(render().cfg).toContain('modparam("dialog", "options_ping_interval", 30)')
     expect(render({ CALL_PING_SEC: '5' }).status).toBe(0)
     expect(render({ CALL_PING_SEC: '300' }).status).toBe(0)

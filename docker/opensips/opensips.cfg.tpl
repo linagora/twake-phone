@@ -1153,6 +1153,9 @@ route {
 	# numbers dialled stays an internal call, without either.
 	create_dialog();
 	if ($var(meet) == 1) {
+		# Wherever it goes: MEET_MAX_CALL_SEC at most, then BYE to both sides (B).
+		create_dialog("B");
+		$DLG_timeout = $shv(meet_max_sec);
 		$dlg_val(meet) = "caller";
 		$acc_extra(via) = "meet";
 	}
