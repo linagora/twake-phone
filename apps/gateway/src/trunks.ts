@@ -59,9 +59,10 @@ const list = (body: Record<string, unknown>, field: string, max: number, check: 
 
 /**
  * A trunk as an administrator writes it (the body of PUT /admin/trunks/:id), checked whole. `password`: a new one
- * (kept encrypted), null to remove it, absent to keep the current one (`current`).
+ * (kept encrypted), null to remove it, absent to keep the current one (`current`), refused when the trunk now goes
+ * elsewhere: OpenSIPS would answer the challenges of a server the password was not given for.
  */
-export const parseTrunk = (body: unknown, current?: Pick<TrunkRecord, 'passwordEnc'>): { config: TrunkRecord['config']; password: string | null | undefined } => {
+export const parseTrunk = (body: unknown, current?: Pick<TrunkRecord, 'passwordEnc' | 'config'>): { config: TrunkRecord['config']; password: string | null | undefined } => {
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw invalid('a trunk is a JSON object')
   const b = body as Record<string, unknown>
   if (!AUTHS.includes(b.auth as TrunkAuth)) throw invalid(`auth: ${AUTHS.join(' or ')}`)
@@ -113,6 +114,11 @@ export const parseTrunk = (body: unknown, current?: Pick<TrunkRecord, 'passwordE
   }
   const hasPassword = password === undefined ? !!current?.passwordEnc : password !== null
   if (auth === 'register' && !(username && hasPassword)) throw invalid('a trunk that registers needs a username and a password')
+  if (password === undefined && current?.passwordEnc) {
+    const { config: kept } = current
+    const destination = (t: Pick<TrunkRecord['config'], 'domain' | 'proxies' | 'registrar' | 'username' | 'realm'>) => JSON.stringify([t.domain, t.proxies, t.registrar, t.username, t.realm])
+    if (destination(kept) !== destination({ domain, proxies, registrar, username, realm })) throw invalid('password: required again when the domain, the servers, the registrar, the username or the realm change')
+  }
   return {
     config: {
       ...(name ? { name } : {}),

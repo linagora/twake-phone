@@ -117,6 +117,18 @@ describe('the trunk form (step 7)', () => {
     expect(checkTrunk({ ...form, password: 'typed-then-removed', removePassword: true }, { current: kept, ids: [] }).problems.password?.key).toBe('admin.trunk.err.registerNeeds')
   })
 
+  it('asks for the password again when the trunk sends its login elsewhere, and says so as the Gateway does', () => {
+    const form = trunkForm(kept)
+    const elsewhere: Partial<TrunkForm>[] = [{ domain: 'sip.other.example' }, { proxies: '192.0.2.10' }, { registrar: 'reg.operator.example' }, { username: 'other' }, { realm: 'operator' }]
+    for (const change of elsewhere) {
+      expect(checkTrunk({ ...form, ...change }, { current: kept, ids: [] }).problems.password?.key).toBe('admin.trunk.err.passwordAgain')
+      expect(checkTrunk({ ...form, ...change, password: 'secret' }, { current: kept, ids: [] }).problems).toEqual({})
+    }
+    expect(checkTrunk({ ...form, name: 'Renamed' }, { current: kept, ids: [] }).problems).toEqual({})
+    expect(checkTrunk({ ...form, auth: 'ip', domain: 'sip.other.example', removePassword: true }, { current: kept, ids: [] }).problems).toEqual({})
+    expect(trunkRefusal(refused(400, 'TRUNK_INVALID', 'password: required again when the domain, the servers, the registrar, the username or the realm change'))).toMatchObject({ field: 'password', problem: { key: 'admin.trunk.err.passwordAgain' } })
+  })
+
   it('asks for the countries when international calls are allowed, and only then', () => {
     const intl: TrunkForm = { ...operator, allowed: [...operator.allowed, 'international'] }
     expect(checkTrunk(intl, { ids: [] }).problems.countries?.key).toBe('admin.trunk.err.countriesRequired')

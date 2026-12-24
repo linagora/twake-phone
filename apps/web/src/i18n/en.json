@@ -459,6 +459,7 @@
   "admin.trunk.err.sources": "16 IPv4 addresses at most, no duplicates.",
   "admin.trunk.err.username": "The login: letters, digits and . _ + -, 64 at most.",
   "admin.trunk.err.password": "The password fits on one line, 64 characters at most.",
+  "admin.trunk.err.passwordAgain": "Type the password again: the domain, a server, the registrar, the login or the realm changed.",
   "admin.trunk.err.realm": "The realm fits on one line, 128 characters at most, without quotes or backslashes.",
   "admin.trunk.err.registrar": "The registrar must be a domain name or an IPv4 address, with a port if needed.",
   "admin.trunk.err.registerExpires": "A whole number of seconds from 60 to 3600.",

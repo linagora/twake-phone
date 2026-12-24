@@ -122,6 +122,10 @@ describe('parseTrunk', () => {
     expect(() => parseTrunk({ ...withoutPassword, password: null }, first)).toThrow(/registers needs a username and a password/)
     const ip = trunkRecord('A', 'operator', parseTrunk({ ...withoutPassword, auth: 'ip', password: null }, first), first, key)
     expect(ip.passwordEnc).toBeUndefined()
+    for (const elsewhere of [{ domain: 'other.example' }, { proxies: ['other.example'] }, { registrar: 'other.example' }, { username: 'other' }, { realm: 'other' }]) {
+      expect(() => parseTrunk({ ...withoutPassword, ...elsewhere }, first)).toThrow(/^password: required again/)
+      expect(parseTrunk({ ...trunk, ...elsewhere }, first).password).toBe('not-a-real-one')
+    }
     // Never shown; handed in clear to the provider only.
     expect(publicTrunk(first)).toEqual({ id: 'operator', ...parseTrunk(trunk).config, hasPassword: true })
     expect(JSON.stringify(publicTrunk(first))).not.toContain('not-a-real-one')
@@ -329,6 +333,12 @@ describe('trunk routes', () => {
     const { password: _password, ...withoutPassword } = trunk
     expect((await app.inject({ method: 'PUT', url: '/api/v1/admin/trunks/operator', headers: admin, payload: { ...withoutPassword, registerExpires: 900 } })).statusCode).toBe(200)
     expect(handed.at(-1)!.trunks[0]).toMatchObject({ registerExpires: 900, password: 'not-a-real-one' })
+    // Sent elsewhere without a password: refused, and nothing reaches the provider.
+    const before = handed.length
+    const elsewhere = await app.inject({ method: 'PUT', url: '/api/v1/admin/trunks/operator', headers: admin, payload: { ...withoutPassword, proxies: ['192.0.2.99'] } })
+    expect([elsewhere.statusCode, elsewhere.json().code]).toEqual([400, 'TRUNK_INVALID'])
+    expect(handed).toHaveLength(before)
+    expect((await store.listTrunks('A'))[0]!.config.proxies).toEqual(trunk.proxies)
 
     expect((await app.inject({ method: 'PUT', url: '/api/v1/admin/dids/reception', headers: admin, payload: { trunkId: 'operator', first: '+33199000101', target: '101' } })).statusCode).toBe(201)
     expect((await app.inject({ method: 'PUT', url: '/api/v1/admin/dids/sales', headers: admin, payload: { trunkId: 'operator', first: '+33199000130', last: '+33199000139', suffixDigits: 3 } })).statusCode).toBe(201)

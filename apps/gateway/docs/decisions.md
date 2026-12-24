@@ -65,3 +65,9 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Khaled Ferjani, 2026-12-23.
 - Why: twake-guidelines (`twake-shared-libraries`) asks every Node backend to check its tokens with this library. A signature check alone accepts a token until it expires, even after the person signed out. Phone is sold to organisations only: `DEFAULT_TENANT` would take in anyone the SSO knows.
 - Scope: `apps/gateway` (`auth.ts`, `app.ts`, `main.ts`, `store/`, migration 028). The role in the organisation that the library gives (`organizationRole`) is not used here: with `oidc` the administrators are those of `ADMIN_USERS`. A sign-out only ends access to the API: an event stream already open stays open, a WebSocket ticket given just before still opens one for 30 s, and the SIP secret of the extension does not change, so a softphone that has it stays registered. The web app does not sign the person out yet when the Gateway answers 401: that comes with its own move to `@linagora/twake-oidc`.
+## 2026-12-23, [Architecture] A trunk that goes elsewhere needs its password again
+
+- Decision: `PUT /admin/trunks/:id` without a password answers 400 `TRUNK_INVALID` when the domain, a server, the registrar, the username or the realm changes and the trunk has a password. Any other change still keeps it.
+- Decided by: Khaled Ferjani, 2026-12-23.
+- Why: the password was given for one operator, and the kept one must not be used with another.
+- Scope: `apps/gateway` (`trunks.ts`), `apps/web` (the trunk form asks for it too).
