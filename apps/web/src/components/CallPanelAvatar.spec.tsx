@@ -75,6 +75,15 @@ describe('CallPanel, the picture of the other person', () => {
     expect(host.querySelector('[data-testid="call-status"]')?.textContent).toBe('call.endedRejected Paul Dupont (201)')
   })
 
+  it.each([
+    ['cancelled', 'call.endedMissed'],
+    ['answered-elsewhere', 'call.endedAnsweredElsewhere']
+  ] as const)('says of a ringing call that ended (%s): %s', async (endReason, said) => {
+    phone = { calls: [], lastEnded: ringing({ state: 'ended', endReason }), tones: {} }
+    await draw()
+    expect(host.querySelector('[data-testid="call-status"]')?.textContent).toBe(`${said} Paul Dupont (201)`)
+  })
+
   it('keeps the call that waits for a consultation to one line, without controls, and names it in the transfer', async () => {
     const waiting = ringing({ id: 'first', direction: 'outbound', state: 'held', remoteName: '' })
     const consultation = ringing({ id: 'second', direction: 'outbound', state: 'connected', remoteNumber: '202', remoteName: 'Jean Petit', consultationOf: 'first' })

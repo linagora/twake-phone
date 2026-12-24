@@ -125,6 +125,17 @@ describe('the status menu', () => {
     expect(items().filter(i => i.classList.contains('Mui-selected'))).toHaveLength(0)
   })
 
+  it('lets a click through to the page as soon as Escape closes it', async () => {
+    await mount()
+    await open()
+    const menu = document.querySelector<HTMLElement>('[data-testid="status-menu"]')!
+    expect(getComputedStyle(menu).pointerEvents).not.toBe('none')
+    await act(async () => void menu.querySelector('[role="menuitem"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+    // Still there, fading out.
+    expect(menu.isConnected).toBe(true)
+    expect(getComputedStyle(menu).pointerEvents).toBe('none')
+  })
+
   it('offers no choice where the organisation has no telephony', async () => {
     gateway.client.getPresence.mockRejectedValue(Object.assign(new Error('404'), { status: 404 }))
     await mount()

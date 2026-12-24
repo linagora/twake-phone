@@ -61,6 +61,14 @@ describe('PeopleResults', () => {
     expect(texts()).toEqual(['carol@example.com'])
   })
 
+  it('cuts a long email, never an extension', () => {
+    show({ people: [BOB, ALICE] })
+    expect([...host.querySelectorAll('.MuiListItemText-secondary')].map(line => [line.textContent, line.classList.contains('MuiTypography-noWrap')])).toEqual([
+      ['bob@example.org', true],
+      ['auth.extension 201', false]
+    ])
+  })
+
   it('says how the search goes', () => {
     const says = (props: Partial<PeopleResultsProps>) => {
       show(props)

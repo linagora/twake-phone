@@ -61,7 +61,8 @@ export const StatusMenu = () => {
           <Chip {...chip} />
         )}
       </span>
-      <Menu id={menuId} anchorEl={anchor} open={!!anchor} onClose={close} data-testid="status-menu">
+      {/* While it fades out, its invisible backdrop would take the next click on the page. */}
+      <Menu id={menuId} anchorEl={anchor} open={!!anchor} onClose={close} data-testid="status-menu" {...(anchor ? {} : { style: { pointerEvents: 'none' } })}>
         {ends ? <ListSubheader role="presentation">{ends}</ListSubheader> : null}
         {item(t('presence.available'), pick('available'), chosen === 'available')}
         <Divider />

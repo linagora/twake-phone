@@ -119,7 +119,7 @@
   "settings.microphoneError": "The microphone could not be opened.",
   "phone.soundBlocked": "The browser blocks sound until you click.",
   "phone.enableSound": "Enable sound",
-  "call.endedCancelledInbound": "Call from {who} taken on another phone or given up.",
+  "call.endedMissed": "Missed call from {who}.",
   "presence.available": "Available",
   "presence.busy": "On a call",
   "presence.away": "Away",

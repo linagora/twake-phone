@@ -63,14 +63,14 @@ const who = (call: SoftCall, t: (key: Key) => string, colleague?: Person) => {
 }
 
 /**
- * How a call ended, for the person: a ringing call of theirs cancelled was answered elsewhere, or given up; one
- * refused by a "do not disturb" says the message the person called left, when they left one; a number the platform
+ * How a call ended, for the person: a ringing call of theirs cancelled is a missed one (`answered-elsewhere` is apart);
+ * one refused by a "do not disturb" says the message the person called left, when they left one; a number the platform
  * does not call says why (an emergency number: to call from another phone).
  */
 const reasonKey = (call: SoftCall): Key => {
   // A conference's call (step 8b) names whoever the room called at: not who the person was with.
   if (call.room === 'conference' && (call.endReason ?? 'hangup') === 'hangup') return 'call.endedConferenceOver'
-  if (call.direction === 'inbound' && call.endReason === 'cancelled') return 'call.endedCancelledInbound'
+  if (call.direction === 'inbound' && call.endReason === 'cancelled') return 'call.endedMissed'
   if (call.endReason === 'dnd' && call.endMessage) return 'call.endedDndMessage'
   if (call.endReason === 'refused') return REFUSAL_KEY[call.endRefusal ?? 'not-allowed']
   return REASON_KEY[call.endReason ?? 'hangup']
