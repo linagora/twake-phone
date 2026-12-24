@@ -532,6 +532,9 @@ export interface Voicemail {
   id: string
   from?: string
   fromName?: string
+  /** Of the colleague who has the number `from`, like their picture: its address answers 404 while they have none. */
+  fromEmail?: string
+  fromAvatarUrl?: string
   receivedAt: string
   durationSec: number
   /** Not yet marked as read (listened to). */
