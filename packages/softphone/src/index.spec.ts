@@ -548,17 +548,28 @@ describe('Softphone', () => {
     expect([plain.remoteNumber, plain.remoteName]).toEqual(placed)
   })
 
-  it('tells a ringing call another phone took (CANCEL with Reason cause 200) from one the caller gave up', async () => {
+  it('tells a ringing call another phone took (CANCEL with Reason cause 200) or declined (no Reason) from one the caller gave up or nobody answered', async () => {
     const { ua, incoming } = await setup()
     const cancel = (reason?: string) => ({ method: 'CANCEL', getHeader: (name: string) => (name === 'Reason' ? reason : undefined) })
-    const taken = new FakeSession('incoming')
-    ua().emit('newRTCSession', { originator: 'remote', session: taken })
-    taken.emit('failed', { originator: 'remote', cause: 'Canceled', message: cancel('SIP ;cause=200 ;text="Call completed elsewhere"') })
-    expect(incoming[0]!.endReason).toBe('answered-elsewhere')
-    const given = new FakeSession('incoming')
-    ua().emit('newRTCSession', { originator: 'remote', session: given })
-    given.emit('failed', { originator: 'remote', cause: 'Canceled', message: cancel('SIP;cause=487;text="ORIGINATOR_CANCEL"') })
-    expect(incoming[1]!.endReason).toBe('cancelled')
+    vi.useFakeTimers()
+    try {
+      for (const [reason, afterMs, endReason] of [
+        ['SIP ;cause=200 ;text="Call completed elsewhere"', 100, 'answered-elsewhere'],
+        [undefined, 2_000, 'declined-elsewhere'],
+        // The caller gave up before our 180 reached the server.
+        [undefined, 1_900, 'cancelled'],
+        ['SIP;cause=487;text="ORIGINATOR_CANCEL"', 5_000, 'cancelled'],
+        ['SIP;cause=480;text="NO_ANSWER"', 60_000, 'cancelled']
+      ] as const) {
+        const session = new FakeSession('incoming')
+        ua().emit('newRTCSession', { originator: 'remote', session })
+        vi.advanceTimersByTime(afterMs)
+        session.emit('failed', { originator: 'remote', cause: 'Canceled', message: cancel(reason) })
+        expect(incoming.at(-1)!.endReason, `${reason} after ${afterMs} ms`).toBe(endReason)
+      }
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('refuses a target that is not a dialable string', async () => {

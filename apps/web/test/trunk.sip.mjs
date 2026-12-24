@@ -973,6 +973,35 @@ try {
     await setOutbound({}, PROFILES, [])
   })
 
+  await step('the CANCEL a ringing window gets says why: no Reason when another window declined, 200 when one answered, 487 when the caller gave up, 480 when nobody answered (the web app reads it)', async () => {
+    const other = await phone('303')
+    for (const p of [p301, p303]) expect(`registration of ${p.user} again`, (await p.register()) === 200)
+    const reasonFor = async (answerWith, { delay = 60_000, ...options } = {}) => {
+      Object.assign(p303.st, { answerWith, answerDelayMs: delay })
+      const call = await p301.dial('303', options)
+      const cancel = await until('the CANCEL of the other window', () => other.st.received.find(m => m.method === 'CANCEL' && header(m, 'call-id') === call.callId), 5_000)
+      if (call.final?.status === 200) await p301.hangup(call)
+      return header(cancel, 'reason')
+    }
+    other.st.answerDelayMs = 60_000
+    try {
+      const declined = await reasonFor('603 Decline', { delay: 500 })
+      expect('declined', declined === '', declined)
+      const answered = await reasonFor('200 OK', { delay: 500 })
+      expect('answered', /cause=200\b/.test(answered), answered)
+      const givenUp = await reasonFor('200 OK', { giveUpMs: 1_000 })
+      expect('given up', /cause=487\b/.test(givenUp), givenUp)
+      // Forwarded after 5 s, to nobody.
+      await db.query("INSERT INTO call_rules (extension, tenant_id, forward_noanswer, noanswer_delay) VALUES ('303', $1, '399', 5)", [TENANT])
+      const nobody = await reasonFor('200 OK')
+      expect('nobody answered', /cause=480\b/.test(nobody), nobody)
+    } finally {
+      await db.query("DELETE FROM call_rules WHERE extension = '303' AND tenant_id = $1", [TENANT])
+      Object.assign(p303.st, { answerWith: '200 OK', answerDelayMs: 200 })
+      await other.close()
+    }
+  })
+
   await step('review 6b, n°1, n°3, n°9: a call from the operator to a direct number nobody takes rings its fallback inside (the number\'s own, else its trunk\'s: an extension or a ring group), counted as any call; never after a decline, a "do not disturb", a CANCEL, nor for a number nobody holds (404)', async () => {
     // Registered for 300 s at the start: registered again, the steps before took longer than that.
     for (const p of [p301, p303]) expect(`registration of ${p.user} again`, (await p.register()) === 200)

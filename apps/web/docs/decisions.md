@@ -209,3 +209,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: the page and the history now say the same thing of the same call. Known limit: a person who declines in one window reads it in their other windows, because that cancellation carries no reason.
 - Scope: `apps/web` (`components/CallPanel.tsx`).
+
+## 2026-12-24, [UX] A call declined in one window reads as declined in all of them
+
+- Decision: when a person declines a call, all their windows read "Call from" with the name of the caller and "declined". Lifts the known limit of "A call that stops ringing is a missed call" (same date). A cancellation without a reason is a decline once the call has rung for 2 seconds; sooner, the call stays a missed one.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: OpenSIPS gives a reason when someone answered, the caller gave up or nobody answered, and none after a decline. It gives none either when the caller gives up before the window first replies, which happens right after the call starts to ring.
+- Scope: `apps/web` (`components/CallPanel.tsx`), `packages/softphone`.

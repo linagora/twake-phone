@@ -15,6 +15,7 @@ const TRANSFER_REASON_KEY: Record<EndReason, Key> = {
   transferred: 'call.errorTransferFailed',
   dnd: 'call.errorTransferDnd',
   'answered-elsewhere': 'call.errorTransferFailed',
+  'declined-elsewhere': 'call.errorTransferFailed',
   refused: 'call.errorTransferNotAllowed',
   conference: 'call.errorTransferFailed',
   'no-network': 'call.errorTransferFailed'

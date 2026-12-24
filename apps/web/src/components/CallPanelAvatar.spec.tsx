@@ -77,7 +77,9 @@ describe('CallPanel, the picture of the other person', () => {
 
   it.each([
     ['cancelled', 'call.endedMissed'],
-    ['answered-elsewhere', 'call.endedAnsweredElsewhere']
+    ['answered-elsewhere', 'call.endedAnsweredElsewhere'],
+    ['declined-elsewhere', 'call.endedDeclinedElsewhere'],
+    ['rejected', 'call.endedDeclinedElsewhere']
   ] as const)('says of a ringing call that ended (%s): %s', async (endReason, said) => {
     phone = { calls: [], lastEnded: ringing({ state: 'ended', endReason }), tones: {} }
     await draw()
