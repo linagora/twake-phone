@@ -202,3 +202,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: people keep Twake Phone open for days to receive calls. A reload ends a call.
 - Scope: `apps/web` (`components/NewVersion.tsx`, `rsbuild.config.ts`, `server/serve.mjs`)
+
+## 2026-12-24, [UX] A call that stops ringing is a missed call
+
+- Decision: when a call stops ringing without an answer, the person called reads "Missed call from" with the name of the caller. "Answered on another phone" stays for a call the SIP server says was taken elsewhere (`Reason: SIP;cause=200`).
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: the page and the history now say the same thing of the same call. Known limit: a person who declines in one window reads it in their other windows, because that cancellation carries no reason.
+- Scope: `apps/web` (`components/CallPanel.tsx`).

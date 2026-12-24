@@ -1637,7 +1637,7 @@ try {
     for (const who of [alice, jean]) await who.page.getByTestId('incoming-call').getByText('Appel entrant de Accueil (104)').waitFor({ timeout: 20_000 })
     await desk.page.getByRole('button', { name: 'Raccrocher' }).click()
     for (const who of [alice, jean]) {
-      await who.page.getByText('Appel de Accueil (104) pris sur un autre poste ou abandonné.').waitFor()
+      await who.page.getByText('Appel manqué de Accueil (104).').waitFor()
       const call = await newestCall(who === alice ? 'amartin' : 'jdupont', started)
       expectEqual(`${call.direction} ${call.remoteNumber} ${call.state}`, 'inbound 104 missed', `${who.name}'s newest call`)
       expectEqual((await recents(who.page, 1))[0], 'Accueil (104): Manqué', `${who.name}'s newest recent call`)
@@ -2110,7 +2110,7 @@ try {
     await dial(desk.page, '105')
     await alice.page.getByTestId('incoming-call').getByText('Appel entrant de Accueil (104)').waitFor({ timeout: 20_000 })
     await desk.page.getByRole('button', { name: 'Raccrocher' }).click()
-    await alice.page.getByText('Appel de Accueil (104) pris sur un autre poste ou abandonné.').waitFor()
+    await alice.page.getByText('Appel manqué de Accueil (104).').waitFor()
   })
   await step('Alice deletes ring groups 105 and 200 in Administration, each once she confirmed: a call to 200 is a number nobody has again', async () => {
     await openAdmin(alice.page, "Groupes d'appel")

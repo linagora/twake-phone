@@ -36,7 +36,7 @@ export const PeopleResults = ({ status, people, disabled, action = 'call', onPic
         <ListItemText
           primary={who}
           secondary={extension ? t('auth.extension', { extension }) : name ? email : undefined}
-          slotProps={{ primary: { color: callable ? 'textPrimary' : 'textSecondary' }, secondary: { noWrap: true } }}
+          slotProps={{ primary: { color: callable ? 'textPrimary' : 'textSecondary' }, secondary: { noWrap: !extension } }}
         />
       </>
     )
