@@ -1,14 +1,16 @@
 import { RING_TEST_MS } from '@twake/softphone'
-import { Alert, Avatar, Button, getInitials, nameToColor, Stack, TextField, Typography } from '@linagora/twake-mui'
+import { Alert, Button, Stack, TextField, Typography } from '@linagora/twake-mui'
 import { useEffect, useState } from 'react'
 import { useAuth } from '../auth/AuthProvider.js'
 import { displayNameFor } from '../auth/oidc.js'
+import { PersonAvatar } from '../components/PersonAvatar.js'
 import type { AppConfig } from '../config.js'
 import { SettingsSection } from '../ds/SettingsSection/SettingsSection.js'
 import { useGateway } from '../gateway.js'
 import { LANGS, type Lang } from '../i18n/index.js'
 import { useT } from '../i18n/useT.js'
 import { usePhone } from '../softphone.js'
+import { useColleague } from '../useColleague.js'
 import { EmergencySiteSettings, ForwardingSettings, PresenceSettings } from './CallRulesSettings.js'
 import { NotificationSettings } from './NotificationSettings.js'
 
@@ -153,6 +155,7 @@ export const Settings = ({ config }: { config: AppConfig }) => {
   const { me, meError } = useGateway()
   const user = state.status === 'signed-in' ? state.user : null
   const name = displayNameFor(me, user)
+  const avatarUrl = useColleague(me?.extension)?.avatarUrl
   return (
     <>
       <Typography variant="h4" component="h1" gutterBottom>
@@ -160,9 +163,7 @@ export const Settings = ({ config }: { config: AppConfig }) => {
       </Typography>
       <SettingsSection id="account" title={t('settings.account')}>
         <Stack direction="row" spacing={2} className="u-flex-items-center">
-          <Avatar color={nameToColor(name)} aria-hidden="true">
-            {getInitials(name, user?.email ?? '')}
-          </Avatar>
+          <PersonAvatar name={name} {...(user?.email ? { email: user.email } : {})} {...(avatarUrl ? { avatarUrl } : {})} />
           <div className="u-ellipsis">
             <Typography component="p" noWrap>
               <strong>{name}</strong>
