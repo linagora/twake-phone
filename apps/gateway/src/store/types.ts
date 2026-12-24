@@ -952,7 +952,11 @@ export interface Store {
   listTrunks(tenantId: string): Promise<TrunkRecord[]>
   /** Adds or replaces a trunk; a replaced one keeps its place. */
   upsertTrunk(record: TrunkRecord): Promise<void>
-  /** Adds or replaces these trunks together: all of them, or none when one cannot be kept. */
+  /**
+   * Adds or replaces these trunks together: all of them, or none when one cannot be kept. One that registers at its
+   * operator as a trunk of another tenant does is refused (409 REGISTRATION_OTHER_TENANT), whether a SIP server has
+   * that trunk or not: the tenant that wrote it first keeps it.
+   */
   upsertTrunks(records: TrunkRecord[]): Promise<void>
   /** Removes a trunk and its direct numbers. Whether it was there. */
   deleteTrunk(tenantId: string, id: string): Promise<boolean>

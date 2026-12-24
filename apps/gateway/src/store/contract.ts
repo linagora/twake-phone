@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { OperatorCdr } from '@twake/telephony-types'
-import { EVERY_TENANT, WEBHOOK_STATE_ROLE, type FencedLease, type HistoryEntry, type HistoryNearQuery, type NewTranscript, type RecordingRecord, RecordingUnderWay, type Store, type TicketIdentity, type WebhookDeliveryRecord, type WebhookSubscriptionRecord } from './types.js'
+import { EVERY_TENANT, WEBHOOK_STATE_ROLE, type FencedLease, type HistoryEntry, type HistoryNearQuery, type NewTranscript, type RecordingRecord, RecordingUnderWay, type Store, type TicketIdentity, type TrunkRecord, type WebhookDeliveryRecord, type WebhookSubscriptionRecord } from './types.js'
 import { EMPTY_OUTBOUND, outboundVersion } from '../outbound.js'
 
 const entry = (over: Partial<HistoryEntry>): HistoryEntry => ({
@@ -390,6 +390,41 @@ export const storeContract = (name: string, make: () => Promise<Store>, replica:
       expect([await s.historyErasedAt('A', 'alice'), await s.historyErasedAt('A', 'bob')]).toEqual([undefined, undefined])
       await s.close()
     })
+
+    it('keeps the registration of a trunk for the tenant that wrote it first', async () => {
+      const s = await make()
+      const trunk = (tenantId: string, id: string, over: Partial<TrunkRecord['config']> = {}): TrunkRecord => ({
+        tenantId,
+        id,
+        config: { auth: 'register', domain: 'operator.example', username: 'acme-line', codecs: ['PCMA'], numberFormat: 'e164', defaultNumber: tenantId === 'A' ? '+33199000100' : '+33199000200', ...over }
+      })
+      await s.upsertTrunks([trunk('A', 'main')])
+      const taken = { statusCode: 409, code: 'REGISTRATION_OTHER_TENANT' }
+      await expect(s.upsertTrunks([trunk('B', 'main')])).rejects.toMatchObject(taken)
+      await expect(s.upsertTrunk(trunk('B', 'main', { username: 'ACME-Line', domain: 'Operator.Example' }))).rejects.toMatchObject(taken)
+      // All of a write or none of it.
+      await expect(s.upsertTrunks([trunk('B', 'other', { username: 'beta-line' }), trunk('B', 'main')])).rejects.toMatchObject(taken)
+      expect(await s.listTrunks('B')).toEqual([])
+      // Its own again, another user name, or a trunk that does not register: kept.
+      await s.upsertTrunks([trunk('A', 'main', { name: 'Main' }), trunk('A', 'second')])
+      await s.upsertTrunks([trunk('B', 'main', { username: 'beta-line' }), trunk('B', 'ip', { auth: 'ip' })])
+      expect((await s.listTrunks('B')).map(t => t.id).sort()).toEqual(['ip', 'main'])
+      // Free again once the one that had it is gone.
+      await s.deleteTrunk('A', 'main')
+      await expect(s.upsertTrunks([trunk('B', 'main')])).rejects.toMatchObject(taken)
+      await s.deleteTrunk('A', 'second')
+      await s.upsertTrunks([trunk('B', 'main')])
+      await s.close()
+    })
+
+    it('keeps the trunks that register saved by many tenants at the same moment', async () => {
+      const s = await make()
+      const tenants = Array.from({ length: 12 }, (_, n) => `T${n}`)
+      const config = (n: number) => ({ auth: 'register' as const, domain: 'operator.example', username: `line-${n}`, codecs: ['PCMA' as const], numberFormat: 'e164' as const, defaultNumber: `+331990003${10 + n}` })
+      await Promise.all(tenants.map((tenantId, n) => s.upsertTrunks([{ tenantId, id: 'main', config: config(n) }])))
+      expect((await Promise.all(tenants.map(t => s.listTrunks(t)))).map(l => l.length)).toEqual(tenants.map(() => 1))
+      await s.close()
+    }, 15_000)
 
     it('says when an extension or a range of direct numbers changed hands, lately (second review 10b, n°3)', async () => {
       const s = await make()

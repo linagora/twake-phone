@@ -42,8 +42,8 @@ describe.skipIf(!system)('a PgStore with a role for the tenants and one for the 
 
   it('reaches the rows of a tenant with the role of the tenants, but for the methods that work across tenants', () => {
     // The whole contract ran above, watched.
-    const { jobs, queue, byKey, platform } = SYSTEM_METHODS
-    expect([...tenants.outside].sort()).toEqual([...jobs, ...queue, ...byKey, ...platform].sort())
+    const { jobs, queue, byKey, platform, unique } = SYSTEM_METHODS
+    expect([...tenants.outside].sort()).toEqual([...jobs, ...queue, ...byKey, ...platform, ...unique].sort())
   })
 
   it('has a call in isolation.spec.ts for each method that reaches the rows of a tenant', () => {

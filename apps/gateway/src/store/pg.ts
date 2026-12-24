@@ -8,6 +8,7 @@ import { EMPTY_OUTBOUND, outboundVersion, staleOutbound } from '../outbound.js'
 import { ALERT_DEDUP_MS, EVERY_TENANT, RecordingUnderWay, type TenantOrEvery, alertKey, clampLimit, type RecordingRecord, type AlertQuery, type AlertRecord, type StoredAlert, type ConferenceDecision, type VisioPerson, type VisioRecord, type VisioStatus, type ConferenceRecord, type DidRecord, type SiteRecord, type OutboundHand, type OutboundRecord, type OutboundRules, type HistoryEntry, type HistoryNearQuery, type HistoryPage, type HistoryQuery, type OperatorCdrOutcome, type OperatorCdrRecord, type OperatorCdrStats, type MappingSource, type ErasedCallsKept, type ProviderRecord, type IntegrationKind, type TenantIntegration, type PushSaveResult, type PushSubscriptionRecord, type ReplicaStore, type TicketIdentity, type TrunkRecord, type MappingChange, type UserMapping, type UserPresenceRecord, type VapidKeysRecord, type ClaimedDelivery, type WebhookAttemptResult, type WebhookClaimCaps, type WebhookClaimTime, allocateClaims, claimOrder, type WebhookDeliveryQuery, type WebhookLease, type WebhookSendQuota, type WebhookDeliveryRecord, type WebhookHealth, type WebhookQueueOptions, type WebhookStateChange, type WebhookStateEvent, type WebhookSubscriptionRecord, WEBHOOK_STATE_ROLE , type FencedLease, type NewTranscript, type TranscriptChange, type TranscriptLane, holderIn, holderOut, type TranscriptMatch, type TranscriptNotice, type TranscriptRecord, type CallFlowRecord } from './types.js'
 import type { OperatorCdr, Recording, SupervisionLogEntry, WebhookEventType } from '@twake/telephony-types'
 import { checkRange, claimsInUse, claimsOf, confirmedInUse, decided, stillDecided, type NumberDecisionRecord, type RefusalReason } from '../number-claims.js'
+import { registrationOf, registrationTaken } from './registration.js'
 
 const MIGRATIONS = fileURLToPath(new URL('../../migrations/', import.meta.url))
 
@@ -31,6 +32,7 @@ const numberDecisionOf = (r: NumberDecisionRow): NumberDecisionRecord => ({
 const NUMBER_ORDER = 'length(first_number), first_number'
 // One change of the decisions at a time, of any tenant: what one reads of the others holds until it has written.
 const NUMBER_DECISIONS_TURN = "SELECT pg_advisory_xact_lock(hashtextextended('number_decisions', 0))"
+const TRUNK_REGISTRATIONS_TURN = "SELECT pg_advisory_xact_lock(hashtextextended('trunk_registrations', 0))"
 
 // The rows as the tables hold them (migrations/), as pg hands them: timestamptz as Date, NULL as null. `query<Row>`
 // is a claim the compiler cannot check: the storage contract (contract.ts), run against PostgreSQL, is what checks it.
@@ -284,6 +286,8 @@ export const SYSTEM_METHODS = {
   ],
   /** What the platform reads and decides of every organisation. */
   platform: ['listAllNumberDecisions', 'decideNumbers', 'confirmNumbersInUse'],
+  /** What is one tenant's in the whole deployment: a tenant's write reads whether another one has it. */
+  unique: ['upsertTrunk', 'upsertTrunks'],
   /** What belongs to no tenant. */
   deployment: ['getVapidKeys', 'initVapidKeys', 'revokeSession', 'isSessionRevoked', 'allowRate', 'runExclusive']
 } as const satisfies Record<string, readonly (keyof PgStore)[]>
@@ -1222,7 +1226,19 @@ export class PgStore implements ReplicaStore {
 
   async upsertTrunks(records: TrunkRecord[]) {
     if (!records[0]) return
-    await this.inTransaction(records[0].tenantId, async client => {
+    const { tenantId } = records[0]
+    const registrations = records.flatMap(t => registrationOf(t.config) ?? [])
+    // Across tenants: whether another one registers as these is read in the transaction that writes, in a turn that
+    // lasts until it is kept. On one connection: a second one, asked for while the turn is held, may never come.
+    await this.inTransaction(registrations.length ? { system: 'upsertTrunks' } : tenantId, async client => {
+      if (registrations.length) {
+        await client.query(TRUNK_REGISTRATIONS_TURN)
+        const taken = await client.query(
+          `SELECT 1 FROM trunk_configs WHERE tenant_id <> $1 AND config->>'auth' = 'register' AND lower((config->>'username') || '@' || (config->>'domain')) = ANY($2::text[]) LIMIT 1`,
+          [tenantId, registrations]
+        )
+        if (taken.rowCount) throw registrationTaken()
+      }
       for (const t of records)
         await client.query(
           `INSERT INTO trunk_configs (tenant_id, id, config, password_enc) VALUES ($1, $2, $3, $4)

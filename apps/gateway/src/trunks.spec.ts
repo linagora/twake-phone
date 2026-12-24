@@ -381,7 +381,7 @@ describe('trunk routes', () => {
     expect(await status('PUT', 'dids/alice', { trunkId: 'operator', first: '+33199000101', target: '101' })).toBe(201)
     expect(await status('DELETE', 'dids/alice')).toBe(204)
     expect(await status('DELETE', 'dids/alice')).toBe('429 TRUNK_RATE')
-    expect(await status('PUT', 'trunks/operator', trunk, as('root', 'twakephone-admin', 'B'))).toBe(201)
+    expect(await status('PUT', 'trunks/operator', { ...trunk, username: '0033199000200' }, as('root', 'twakephone-admin', 'B'))).toBe(201)
     expect((await app.inject({ url: '/api/v1/admin/trunks', headers: admin })).statusCode).toBe(200)
   })
 
@@ -813,7 +813,7 @@ describe('trunk routes', () => {
 
   it('with If-None-Match: *, creates a trunk and never replaces one, two saves at the same moment included', async () => {
     const { app, admin, as, store, handed } = await setup()
-    const save = (name: string, headers: Record<string, string>) => app.inject({ method: 'PUT', url: '/api/v1/admin/trunks/operator', headers, payload: { ...trunk, name } })
+    const save = (name: string, headers: Record<string, string>, username = trunk.username) => app.inject({ method: 'PUT', url: '/api/v1/admin/trunks/operator', headers, payload: { ...trunk, name, username } })
     const onlyNew = { ...admin, 'if-none-match': '*' }
     const answers = await Promise.all([save('First', onlyNew), save('Second', onlyNew)])
     expect(answers.map(a => a.statusCode)).toEqual([201, 412])
@@ -821,7 +821,7 @@ describe('trunk routes', () => {
     expect((await store.listTrunks('A')).map(t => t.config.name)).toEqual(['First'])
     expect(handed.flatMap(h => h.trunks.map(t => t.name))).toEqual(['First'])
     // The trunk of another organisation is not in the way, and a save without the header still replaces.
-    expect((await save('Theirs', { ...as('root', 'twakephone-admin', 'B'), 'if-none-match': '*' })).statusCode).toBe(201)
+    expect((await save('Theirs', { ...as('root', 'twakephone-admin', 'B'), 'if-none-match': '*' }, '0033199000200')).statusCode).toBe(201)
     expect((await save('Third', admin)).statusCode).toBe(200)
   })
 
