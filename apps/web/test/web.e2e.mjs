@@ -17,11 +17,10 @@ import { BASE_DN, READER_DN, READER_PASSWORD, startLdapMock } from '../../gatewa
 import { startWebhookReceiver } from '../../gateway/test/webhook-receiver.mjs'
 import { OvhOperator } from '../../../packages/provider-ovh/dist/index.js'
 import { startFakeOvh } from '../../../packages/provider-ovh/test/fake-ovh.mjs'
-import { startOidcMock } from './oidc-mock.mjs'
+import { bearerOf, startOidcMock, watchBearer } from './oidc-mock.mjs'
 import { serveApp } from '../server/serve.mjs'
 
 const AUDIENCE = 'twakephone-gateway'
-const RESOURCE = 'https://gateway.twakephone.test'
 
 /** A free TCP port: the provider needs its issuer URL before it listens, so ports are picked up front. */
 const freePort = () =>
@@ -50,14 +49,14 @@ const until = async (check, what, ms = 15_000) => {
 const ovhDate = ms => new Date(ms + 2 * 3_600_000).toISOString().replace(/\.\d{3}Z$/, '+02:00')
 
 const [APP_PORT, OIDC_PORT, GATEWAY_PORT, OTHER_PORT] = await Promise.all([freePort(), freePort(), freePort(), freePort()])
-const appOrigin = `http://127.0.0.1:${APP_PORT}`
+const appOrigin = `http://localhost:${APP_PORT}`
 const gatewayUrl = `http://127.0.0.1:${GATEWAY_PORT}`
 
 process.env.LOG_LEVEL ??= 'warn'
 process.env.CORS_ORIGINS = appOrigin
 process.env.DEFAULT_TENANT = 'e2e'
 
-const oidc = await startOidcMock({ port: OIDC_PORT, appOrigin, audience: AUDIENCE, resource: RESOURCE })
+const oidc = await startOidcMock({ port: OIDC_PORT, appOrigin, audience: AUDIENCE })
 const ldap = await startLdapMock()
 // The provider's "roles" claim says who administers the platform (JWT_ROLES_CLAIM=roles, ADMIN_ROLE=twakephone-admin).
 const auth = new JwtAuthenticator({ jwksUrl: oidc.jwksUrl, issuer: oidc.issuer, audience: AUDIENCE, defaultTenant: 'e2e', rolesClaim: 'roles' })
@@ -172,9 +171,9 @@ const gateway = await buildApp(new ProviderRegistry(providers, [memoryPlatform])
 await gateway.listen({ host: '127.0.0.1', port: GATEWAY_PORT })
 const web = await serveApp({
   dir: fileURLToPath(new URL('../dist/', import.meta.url)),
+  host: 'localhost',
   port: APP_PORT,
-  // No scope here: the app's default (with offline_access, hence a refresh token) is what gets tested.
-  config: { gatewayUrl, oidc: { authority: oidc.issuer, clientId: 'twakephone-web', resource: RESOURCE } }
+  config: { gatewayUrl, oidc: { authority: oidc.issuer, clientId: 'twakephone-web' } }
 })
 // Another site that tries to embed the app: the policy must refuse it.
 const other = await new Promise(resolve => {
@@ -188,6 +187,7 @@ const other = await new Promise(resolve => {
 const browser = await chromium.launch({ ...(process.env.PLAYWRIGHT_CHROMIUM ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM } : {}) })
 // A French browser: the UI must come up in French, and the language switch is exercised below.
 const page = await browser.newPage({ locale: 'fr-FR' })
+watchBearer(page.context())
 // The provider's dev pages import a Google font: not on the runner's network, and never a reason to slow the test.
 await page.route(/fonts\.g(static|oogleapis)\.com/, route => route.fulfill({ status: 200, contentType: 'text/css', body: '' }))
 const cspViolations = []
@@ -199,11 +199,9 @@ page.on('console', msg => {
 })
 page.on('requestfailed', req => { if (!/fonts\.g(static|oogleapis)\.com/.test(req.url())) console.log('request failed:', req.method(), req.url(), req.failure()?.errorText) })
 let failed = false
-let session = null
 try {
-  await step('the app comes up in French and sends an anonymous visitor to sign in', async () => {
+  await step('an anonymous visitor is sent to sign in, without a click', async () => {
     await page.goto(`${web.origin}/recents`)
-    await page.getByRole('button', { name: 'Se connecter' }).click()
     await page.getByRole('button', { name: 'Sign-in' }).waitFor()
     expectEqual(new URL(page.url()).origin, oidc.issuer, 'sign-in page origin')
   })
@@ -215,7 +213,7 @@ try {
     await page.getByRole('button', { name: 'Continue' }).click()
     await page.waitForURL(`${appOrigin}/**`)
   })
-  await step('the app lands on the page the visitor wanted, as Alice, who has no extension yet', async () => {
+  await step('the app lands in French on the page the visitor wanted, as Alice, who has no extension yet', async () => {
     await page.waitForURL(`${appOrigin}/recents`)
     const who = page.getByTestId('who')
     await who.getByText('Alice Martin').waitFor()
@@ -224,18 +222,32 @@ try {
     expectEqual(await page.title(), 'Récents – TwakePhone', 'document title')
     expectEqual(await page.evaluate(() => document.documentElement.lang), 'fr', 'html lang')
   })
-  await step('the provider issued a JWT access token for the Gateway, with roles, and a refresh token for silent renewal', async () => {
-    const user = await page.evaluate(() => {
-      const key = Object.keys(sessionStorage).find(k => k.startsWith('oidc.user'))
-      return key ? JSON.parse(sessionStorage.getItem(key)) : null
-    })
-    if (!user) throw new Error('no oidc.user entry in sessionStorage')
-    session = user
-    expectEqual(user.access_token.split('.').length, 3, 'access token segments')
-    const payload = JSON.parse(Buffer.from(user.access_token.split('.')[1], 'base64url').toString())
+  await step('the app sends the Gateway a JWT access token, with roles, and keeps it out of the browser\'s storage', async () => {
+    const token = bearerOf(page)
+    expectEqual(token.split('.').length, 3, 'access token segments')
+    const payload = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString())
     expectEqual(payload.aud, AUDIENCE, 'access token audience')
     expectEqual(JSON.stringify(payload.roles), JSON.stringify(['staff', 'twakephone-admin']), 'roles claim')
-    if (typeof user.refresh_token !== 'string' || !user.refresh_token) throw new Error('no refresh token: offline_access was not granted')
+    const stored = await page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }]))
+    if (stored.includes(token)) throw new Error('the access token is in the browser\'s storage')
+  })
+  await step('a token the Gateway refuses is renewed through the session at the identity provider: the page stays where it is', async () => {
+    const refused = bearerOf(page)
+    await page.evaluate(() => { window.sameDocument = true })
+    const sent = []
+    await page.route(`${gatewayUrl}/**`, route => {
+      const { authorization } = route.request().headers()
+      if (!authorization) return route.continue()
+      sent.push(authorization)
+      return authorization === `Bearer ${refused}` ? route.fulfill({ status: 401, headers: { 'access-control-allow-origin': appOrigin }, body: '{}' }) : route.continue()
+    })
+    await page.getByRole('link', { name: 'Clavier' }).click()
+    await page.getByRole('link', { name: 'Récents' }).click()
+    await until(() => sent.some(authorization => authorization !== `Bearer ${refused}`), 'a request with a renewed token')
+    await page.unroute(`${gatewayUrl}/**`)
+    expectEqual(sent[0], `Bearer ${refused}`, 'the first request')
+    expectEqual(await page.evaluate(() => window.sameDocument), true, 'the document is the same')
+    expectEqual(page.url(), `${appOrigin}/recents`, 'the page')
   })
   await step('the administration screen shows the LDAP source and synchronises the accounts: Alice gets extension 101', async () => {
     await page.getByRole('link', { name: 'Administration' }).click()
@@ -251,7 +263,7 @@ try {
     await page.getByText('Synchronisation terminée.').waitFor()
     await page.getByText('Dernière synchronisation le').waitFor()
     await page.getByText('mpetit : le poste 103 est déjà attribué à bdurand').waitFor()
-    const report = (await gateway.inject({ url: '/api/v1/admin/directory', headers: { authorization: `Bearer ${session.access_token}` } })).json().sync.last
+    const report = (await gateway.inject({ url: '/api/v1/admin/directory', headers: { authorization: `Bearer ${bearerOf(page)}` } })).json().sync.last
     expectEqual(report.seen, 5, 'people seen')
     expectEqual(report.withExtension, 4, 'people with an extension')
     expectEqual(report.created, 3, 'extensions assigned')
@@ -260,7 +272,7 @@ try {
     await page.getByTestId('who').getByText('Poste 101').waitFor()
     await page.reload()
     await page.getByTestId('who').getByText('Poste 101').waitFor()
-    expectEqual((await gateway.inject({ url: '/api/v1/me', headers: { authorization: `Bearer ${session.access_token}` } })).json().extension, '101', 'extension in the Gateway')
+    expectEqual((await gateway.inject({ url: '/api/v1/me', headers: { authorization: `Bearer ${bearerOf(page)}` } })).json().extension, '101', 'extension in the Gateway')
     // The second run changes nothing: the synchronisation is idempotent.
     expectEqual((await directorySync.run()).unchanged, 3, 'second run')
   })
@@ -399,7 +411,7 @@ try {
     expectEqual(await page.evaluate(() => document.documentElement.lang), 'en', 'html lang')
   })
   // Step 7: the administration screens, on a platform that has trunks (the in-memory one above).
-  const api = (url, init = {}) => gateway.inject({ url: `/api/v1${url}`, ...init, headers: { authorization: `Bearer ${session.access_token}`, ...(init.headers ?? {}) } })
+  const api = (url, init = {}) => gateway.inject({ url: `/api/v1${url}`, ...init, headers: { authorization: `Bearer ${bearerOf(page)}`, ...(init.headers ?? {}) } })
   const subnav = page.getByRole('navigation', { name: "Rubriques de l'administration" })
   const TRUNK_PASSWORD = randomBytes(12).toString('base64url')
   await step('an administrator adds a trunk from its screen: checked as the Gateway checks it, its password never shown again', async () => {
@@ -833,14 +845,12 @@ try {
     await page.getByRole('button', { name: 'Save direct numbers' }).click()
     await page.locator('#did-target-error').getByText('neither an assigned extension nor a ring group').waitFor()
   })
-  await step('signing out returns to the sign-in page and forgets the session', async () => {
+  await step('signing out ends the session at the identity provider: back on the app, it asks who signs in', async () => {
     await page.getByRole('button', { name: 'Sign out' }).click()
     await page.waitForURL(`${oidc.issuer}/session/end**`)
     await page.getByRole('button', { name: /yes, sign me out/i }).click()
-    await page.waitForURL(`${appOrigin}/`)
-    await page.getByRole('button', { name: 'Sign in' }).waitFor()
-    const stored = await page.evaluate(() => Object.keys(sessionStorage).filter(k => k.startsWith('oidc.user')))
-    if (stored.length) throw new Error(`session still stored: ${stored.join(', ')}`)
+    await page.locator('input[name=login]').waitFor()
+    expectEqual(new URL(page.url()).origin, oidc.issuer, 'sign-in page origin')
   })
   await step('opened from the notification of a call while the identity provider cannot be reached: the page says why and offers to sign in, it does not wait for good', async () => {
     const unreachable = new RegExp(`^${oidc.issuer.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/`)
@@ -849,14 +859,12 @@ try {
       await page.goto(`${appOrigin}/?call=e2e-call`)
       await page.getByRole('alert').getByText(/^Sign-in failed: /).waitFor()
       await page.getByRole('button', { name: 'Sign in' }).waitFor()
-      expectEqual(await page.getByText('Signing in to take the call…').count(), 0, 'the "signing in" status left on the page')
     } finally {
       await page.unroute(unreachable)
     }
   })
   await step('Bob, who is no administrator, sees no administration: neither its link, nor its screens, nor its API', async () => {
     await page.goto(`${appOrigin}/admin/trunks`)
-    await page.getByRole('button', { name: 'Sign in' }).click()
     await page.locator('input[name=login]').fill('bdurand')
     await page.locator('input[name=password]').fill('whatever')
     await page.getByRole('button', { name: 'Sign-in' }).click()
@@ -867,10 +875,7 @@ try {
     expectEqual(await page.getByRole('link', { name: 'Administration' }).count(), 0, 'administration link')
     expectEqual(await page.getByRole('navigation', { name: 'Administration sections' }).count(), 0, 'administration navigation')
     expectEqual(await page.getByRole('textbox', { name: 'Identifier', exact: true }).count(), 0, 'trunk form')
-    const bob = await page.evaluate(() => {
-      const key = Object.keys(sessionStorage).find(k => k.startsWith('oidc.user'))
-      return key ? JSON.parse(sessionStorage.getItem(key)).access_token : null
-    })
+    const bob = bearerOf(page)
     for (const [method, url, payload] of [
       ['GET', '/admin/trunks'],
       ['GET', '/admin/trunks/status'],
@@ -902,10 +907,10 @@ try {
   await step('the app and the Gateway answer with their security headers', async () => {
     const app = await page.request.get(`${appOrigin}/recents`)
     const csp = app.headers()['content-security-policy'] ?? ''
-    for (const expected of ["script-src 'self'", "media-src 'self' blob:", `connect-src 'self' ${gatewayUrl} ${gatewayUrl.replace('http', 'ws')} ${oidc.issuer}`, "frame-ancestors 'none'"]) {
+    for (const expected of ["script-src 'self'", "media-src 'self' blob:", `connect-src 'self' ${gatewayUrl} ${gatewayUrl.replace('http', 'ws')} ${oidc.issuer}`, `frame-src 'self' ${oidc.issuer}`, "frame-ancestors 'self'"]) {
       if (!csp.includes(expected)) throw new Error(`app CSP lacks ${JSON.stringify(expected)}: ${csp}`)
     }
-    expectEqual(app.headers()['x-frame-options'], 'DENY', 'app X-Frame-Options')
+    expectEqual(app.headers()['x-frame-options'], 'SAMEORIGIN', 'app X-Frame-Options')
     expectEqual(app.headers()['x-content-type-options'], 'nosniff', 'app X-Content-Type-Options')
     expectEqual((await page.request.get(`${appOrigin}/config.json`)).headers()['cache-control'], 'no-store', 'config.json cache')
     const api = await page.request.get(`${gatewayUrl}/api/v1/me`)

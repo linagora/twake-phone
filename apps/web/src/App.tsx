@@ -1,8 +1,9 @@
 import { Alert, AlertProvider, Typography } from '@linagora/twake-mui'
-import { useEffect, useMemo, useState } from 'react'
+import { configureAuth } from '@linagora/twake-oidc'
+import { useEffect, useState } from 'react'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { AuthProvider, useAuth } from './auth/AuthProvider.js'
-import { createUserManager } from './auth/oidc.js'
+import { authConfigOf } from './auth/oidc.js'
 import { loadConfig, type AppConfig } from './config.js'
 import { ParentCalls, ParentDial } from './embedded.js'
 import { GatewayProvider } from './gateway.js'
@@ -76,22 +77,16 @@ const Gate = ({ config }: { config: AppConfig }) => {
   )
 }
 
-const Configured = ({ config }: { config: AppConfig }) => {
-  const manager = useMemo(() => createUserManager(config), [config])
-  return (
-    <AuthProvider manager={manager}>
-      <Gate config={config} />
-    </AuthProvider>
-  )
-}
-
 const Boot = () => {
   const { t } = useT()
   const [config, setConfig] = useState<AppConfig | null>(null)
   const [error, setError] = useState<string | null>(null)
   useEffect(() => {
     loadConfig()
-      .then(setConfig)
+      .then(loaded => {
+        configureAuth(authConfigOf(loaded))
+        setConfig(loaded)
+      })
       .catch(err => setError(err instanceof Error ? err.message : String(err)))
   }, [])
   if (error)
@@ -106,7 +101,11 @@ const Boot = () => {
       </CenteredPage>
     )
   if (!config) return <CenteredPage><p role="status">{t('auth.loading')}</p></CenteredPage>
-  return <Configured config={config} />
+  return (
+    <AuthProvider>
+      <Gate config={config} />
+    </AuthProvider>
+  )
 }
 
 export const App = () => (

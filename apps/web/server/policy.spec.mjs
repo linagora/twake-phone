@@ -19,7 +19,8 @@ describe('contentSecurityPolicy', () => {
     const csp = contentSecurityPolicy({ gatewayUrl: 'https://phone-api.example.org/', oidcAuthority: 'https://auth.example.org/oidc' })
     expect(csp).toContain("connect-src 'self' https://phone-api.example.org wss://phone-api.example.org https://auth.example.org")
     expect(csp).toContain("script-src 'self'")
-    expect(csp).toContain("frame-ancestors 'none'")
+    // Itself: the hidden frame of the silent sign-in comes back to the app.
+    expect(csp).toMatch(/frame-ancestors 'self'$/)
     expect(csp).toContain("object-src 'none'")
     // The service worker of the notifications, from the app's own origin only.
     expect(csp).toContain("worker-src 'self'")
@@ -30,12 +31,12 @@ describe('contentSecurityPolicy', () => {
   it('adds the extra connect origins and the allowed ancestors', () => {
     const csp = contentSecurityPolicy({ gatewayUrl: 'http://127.0.0.1:8080', oidcAuthority: 'http://127.0.0.1:9000', connectSrc: ['wss://sip.example.org'], frameAncestors: ['https://chat.example.org', 'https://example.org'] })
     expect(csp).toContain("connect-src 'self' http://127.0.0.1:8080 ws://127.0.0.1:8080 http://127.0.0.1:9000 wss://sip.example.org")
-    expect(csp).toContain('frame-ancestors https://chat.example.org https://example.org')
+    expect(csp).toContain("frame-ancestors 'self' https://chat.example.org https://example.org")
   })
-  it('frames the origin of Twake Contacts when its page is set, and nothing otherwise', () => {
+  it('frames the identity provider, and the origin of Twake Contacts when its page is set', () => {
     const base = { gatewayUrl: 'https://x', oidcAuthority: 'https://y' }
-    expect(contentSecurityPolicy(base)).toContain("frame-src 'none'")
-    expect(contentSecurityPolicy({ ...base, contactsUrl: 'https://contacts.example.org/embed/phone' })).toContain('frame-src https://contacts.example.org;')
+    expect(contentSecurityPolicy(base)).toContain("frame-src 'self' https://y;")
+    expect(contentSecurityPolicy({ ...base, contactsUrl: 'https://contacts.example.org/embed/phone' })).toContain("frame-src 'self' https://y https://contacts.example.org;")
     expect(() => contentSecurityPolicy({ ...base, contactsUrl: 'contacts.example.org' })).toThrow(/contactsUrl/)
   })
   it('refuses a Gateway or provider that is not an http(s) URL', () => {
@@ -55,9 +56,10 @@ describe('contentSecurityPolicy', () => {
 })
 
 describe('securityHeaders', () => {
-  it('denies framing by default, and lets the CSP decide once ancestors are allowed', () => {
+  it('denies framing by another origin by default, and lets the CSP decide once ancestors are allowed', () => {
     const none = securityHeaders({ csp: 'x' })
-    expect(none['x-frame-options']).toBe('DENY')
+    expect(none['x-frame-options']).toBe('SAMEORIGIN')
+    expect(securityHeaders({ csp: 'x', frameAncestors: ["'none'"] })['x-frame-options']).toBe('SAMEORIGIN')
     expect(none['x-content-type-options']).toBe('nosniff')
     expect(none['referrer-policy']).toBe('no-referrer')
     expect(none['permissions-policy']).toContain('microphone=(self)')
@@ -73,8 +75,8 @@ describe('securityHeaders', () => {
 describe('settingsFromEnv', () => {
   const base = { GATEWAY_URL: 'https://phone-api.example.org', OIDC_AUTHORITY: 'https://auth.example.org', OIDC_CLIENT_ID: 'twakephone' }
   it('builds the config.json and the policy from the environment', () => {
-    const s = settingsFromEnv({ ...base, OIDC_RESOURCE: 'https://phone-api.example.org', OIDC_PROMPT: '', FRAME_ANCESTORS: 'https://chat.example.org, https://example.org', CONNECT_SRC: 'wss://sip.example.org', HSTS_MAX_AGE: '31536000', PORT: '3000' })
-    expect(s.config).toEqual({ gatewayUrl: 'https://phone-api.example.org', oidc: { authority: 'https://auth.example.org', clientId: 'twakephone', prompt: '', resource: 'https://phone-api.example.org' } })
+    const s = settingsFromEnv({ ...base, OIDC_SCOPE: 'openid email', FRAME_ANCESTORS: 'https://chat.example.org, https://example.org', CONNECT_SRC: 'wss://sip.example.org', HSTS_MAX_AGE: '31536000', PORT: '3000' })
+    expect(s.config).toEqual({ gatewayUrl: 'https://phone-api.example.org', oidc: { authority: 'https://auth.example.org', clientId: 'twakephone', scope: 'openid email' } })
     expect(s.policy).toEqual({ frameAncestors: ['https://chat.example.org', 'https://example.org'], connectSrc: ['wss://sip.example.org'], hstsMaxAge: 31536000, hstsIncludeSubDomains: false })
     expect(s.port).toBe(3000)
   })
@@ -83,6 +85,12 @@ describe('settingsFromEnv', () => {
     expect(s.config).toMatchObject({ contactsUrl: 'https://contacts.example.org/embed/phone' })
     expect(s.policy).toEqual({ contactsUrl: 'https://contacts.example.org/embed/phone', connectSrc: [] })
     expect(() => settingsFromEnv({ ...base, CONTACTS_URL: 'contacts' })).toThrow(/contactsUrl/)
+  })
+  it('names the variables of an older deployment that no longer do anything', () => {
+    expect(settingsFromEnv(base).ignored).toEqual([])
+    // Compose and Kubernetes pass a variable left empty: nothing to say about it.
+    expect(settingsFromEnv({ ...base, OIDC_PROMPT: '', OIDC_RESOURCE: '' }).ignored).toEqual([])
+    expect(settingsFromEnv({ ...base, OIDC_PROMPT: 'consent', OIDC_RESOURCE: 'https://phone-api.example.org' }).ignored).toEqual(['OIDC_PROMPT', 'OIDC_RESOURCE'])
   })
   it('names the missing value, and refuses a bad HSTS age', () => {
     expect(() => settingsFromEnv({})).toThrow(/GATEWAY_URL is required/)

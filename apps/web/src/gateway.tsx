@@ -55,8 +55,8 @@ export const GatewayProvider = ({ config, children }: { config: AppConfig; child
           setMeError(null)
         }
       })
-      .catch(err => {
-        if (!cancelled) setMeError(err instanceof Error ? err.message : String(err))
+      .catch((err: Error & { detail?: string }) => {
+        if (!cancelled) setMeError(err.detail ? `${err.message}: ${err.detail}` : err.message)
       })
     return () => {
       cancelled = true

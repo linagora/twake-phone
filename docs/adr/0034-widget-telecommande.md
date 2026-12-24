@@ -1,10 +1,12 @@
 # ADR 0034 : le widget des autres apps est une télécommande de la fenêtre Twake Phone, pas un téléphone
 
-Date : 2026-10-30. Révisé : 2026-11-14. État : acceptée. Remplacé par : aucun. S'appuie sur 0032.
+Date : 2026-10-30. Révisé : 2026-12-24. État : acceptée. Remplacé par : aucun. S'appuie sur 0032.
 
 ## Contexte
 
 Le widget du POC portait un softphone dans un cadre caché, avec un jeton de cozy-stack. Aujourd'hui TwakePhone se connecte en OIDC, la session vit dans l'onglet (`sessionStorage`) et, encadré, ne se connecte qu'au clic : un cadre caché de taille zéro n'aurait jamais de session. `@twake/phone-widget` monte l'intent `io.twake.phone.widget` dans une app hôte, et personne ne le sert.
+
+Depuis le 2026-12-24, un cadre reprend en silence la session du fournisseur d'identité, quand il est sur le même site : le widget pourrait avoir une session. La décision tient par ce qu'elle gagne (un seul micro, un seul contact SIP).
 
 ## Décision
 

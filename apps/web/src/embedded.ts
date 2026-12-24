@@ -16,9 +16,6 @@ export const isFramed = (win: Window = window): boolean => {
   }
 }
 
-/** The name of the sign-in popup: the page that comes back from the identity provider in it knows it is that popup. */
-export const SIGNIN_POPUP = 'twakephone-signin'
-
 /**
  * What the Workplace app posts to the frame: a number to put in the dialer (ADR 0031: filled, never dialled), and the
  * frame's answer once it took it. A frame that is not signed in yet does not answer: the Workplace app then says it

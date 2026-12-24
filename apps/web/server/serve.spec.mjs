@@ -64,7 +64,7 @@ describe('serveApp', () => {
   it('sends the security headers on every answer, HEAD included', async () => {
     for (const path of ['/', '/config.json', '/%', '/static/app.abc123.js']) {
       const res = await get(path)
-      expect(res.headers.get('content-security-policy'), path).toContain('frame-ancestors https://chat.example.org')
+      expect(res.headers.get('content-security-policy'), path).toContain("frame-ancestors 'self' https://chat.example.org")
       expect(res.headers.get('x-content-type-options'), path).toBe('nosniff')
       expect(res.headers.get('x-frame-options'), path).toBeNull()
     }

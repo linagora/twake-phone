@@ -84,14 +84,13 @@ import { parseNetworks } from '../../gateway/dist/webhook-delivery.js'
 import { BASE_DN, PEOPLE, READER_DN, READER_PASSWORD, startLdapMock } from '../../gateway/test/ldap-mock.mjs'
 import { startPushService } from '../../gateway/test/push-service.mjs'
 import { startWebhookReceiver } from '../../gateway/test/webhook-receiver.mjs'
-import { startOidcMock } from './oidc-mock.mjs'
+import { bearerOf, startOidcMock, watchBearer } from './oidc-mock.mjs'
 import { serveApp } from '../server/serve.mjs'
 import { sipPhone } from './sip-phone.mjs'
 import { sipUa } from './sip-ua.mjs'
 import { plainRtp, startOperator, wavSamples } from './sip-trunk.mjs'
 
 const AUDIENCE = 'twakephone-gateway'
-const RESOURCE = 'https://gateway.twakephone.test'
 const SIP_WSS_URL = process.env.SIP_WSS_URL ?? 'wss://127.0.0.1:8089'
 const SIP_DOMAIN = process.env.SIP_DOMAIN ?? new URL(SIP_WSS_URL).hostname
 const OPENSIPS_DB_URL = process.env.OPENSIPS_DB_URL ?? 'postgres://twake:twake@127.0.0.1:54320/twake'
@@ -349,7 +348,7 @@ const [APP_PORT, OIDC_PORT, RELAY_PORT] = await Promise.all([freePort(), freePor
 // port known before the stack starts, not drawn like the others. Taken, the run stops at once and says so (third
 // review 8b, n°7): GATEWAY_PORT moves it, LIVEKIT_WEBHOOK_URL of the stack along with it.
 const GATEWAY_PORT = Number(process.env.GATEWAY_PORT ?? 18080)
-const appOrigin = `http://127.0.0.1:${APP_PORT}`
+const appOrigin = `http://localhost:${APP_PORT}`
 const gatewayUrl = `http://127.0.0.1:${GATEWAY_PORT}`
 const wss = new URL(SIP_WSS_URL)
 const relay = await startRelay(wss.hostname, Number(wss.port || (wss.protocol === 'wss:' ? 443 : 80)), RELAY_PORT)
@@ -368,7 +367,8 @@ process.env.LOG_LEVEL ??= 'warn'
 process.env.CORS_ORIGINS = appOrigin
 process.env.DEFAULT_TENANT = TENANT
 
-const oidc = await startOidcMock({ port: OIDC_PORT, appOrigin, audience: AUDIENCE, resource: RESOURCE })
+// An hour: asPerson() speaks with the last token a window sent, and a window idle for half of the run sends none.
+const oidc = await startOidcMock({ port: OIDC_PORT, appOrigin, audience: AUDIENCE, accessTokenTtl: 3600 })
 const auth = new JwtAuthenticator({ jwksUrl: oidc.jwksUrl, issuer: oidc.issuer, audience: AUDIENCE, defaultTenant: TENANT, rolesClaim: 'roles' })
 // The Gateway's own database, a fresh one by default: what PostgreSQL fences (the leases of the mailboxes and of the
 // transcriptions, their queues) end to end, as a deployment runs it.
@@ -543,8 +543,9 @@ await gateway.listen({ host: '127.0.0.1', port: GATEWAY_PORT }).catch(err => {
 })
 const web = await serveApp({
   dir: fileURLToPath(new URL('../dist/', import.meta.url)),
+  host: 'localhost',
   port: APP_PORT,
-  config: { gatewayUrl, oidc: { authority: oidc.issuer, clientId: 'twakephone-web', resource: RESOURCE } },
+  config: { gatewayUrl, oidc: { authority: oidc.issuer, clientId: 'twakephone-web' } },
   // CONNECT_SRC in production: the SIP WebSocket is not on the Gateway's origin.
   policy: { connectSrc: [new URL(relayUrl).origin] }
 })
@@ -573,7 +574,7 @@ await db.query("DELETE FROM push_targets WHERE extension IN ('101', '102', '103'
 // A microphone that produces a tone, no permission prompt, sound allowed without a gesture, OpenSIPS's self-signed
 // certificate accepted (Firefox: through the context's ignoreHTTPSErrors). Firefox ignores ICE candidates on the
 // loopback, and rtpengine only offers 127.0.0.1 here (RTPENGINE_INTERFACE): without ice.loopback the call sets up,
-// ICE fails and no RTP flows.
+// ICE fails and no RTP flows. It also keeps to the address of its default route until the microphone is allowed for good.
 const browser =
   BROWSER === 'firefox'
     ? await firefox.launch({
@@ -581,6 +582,7 @@ const browser =
         firefoxUserPrefs: {
           'media.navigator.streams.fake': true,
           'media.navigator.permission.disabled': true,
+          'permissions.default.microphone': 1,
           'media.autoplay.default': 0,
           'media.autoplay.blocking_policy': 0,
           'media.setsinkid.enabled': true,
@@ -600,6 +602,7 @@ console.log(`browser: ${BROWSER} ${browser.version()}`)
 /** One person in their own browser context: signs in, lands on the dialer. `timezoneId`: the browser's time zone. */
 const open = async (login, name, { timezoneId } = {}) => {
   const context = await browser.newContext({ locale: 'fr-FR', ignoreHTTPSErrors: true, ...(timezoneId ? { timezoneId } : {}) })
+  watchBearer(context)
   // SIP_E2E_DEBUG=1: every SIP message JsSIP sends and receives, in this process's output.
   if (process.env.SIP_E2E_DEBUG) await context.addInitScript(() => localStorage.setItem('debug', 'JsSIP:*'))
   const page = await context.newPage()
@@ -607,7 +610,6 @@ const open = async (login, name, { timezoneId } = {}) => {
   page.on('pageerror', err => console.log(`[${name}] page error:`, err.message))
   page.on('console', msg => { if (process.env.SIP_E2E_DEBUG || ['error', 'warning'].includes(msg.type())) console.log(`[${name}] browser ${msg.type()}:`, msg.text()) })
   await page.goto(`${web.origin}/`)
-  await page.getByRole('button', { name: 'Se connecter' }).click()
   await page.locator('input[name=login]').fill(login)
   await page.locator('input[name=password]').fill('whatever')
   await page.getByRole('button', { name: 'Sign-in' }).click()
@@ -714,8 +716,7 @@ const signOut = async who => {
   await who.page.getByRole('button', { name: 'Se déconnecter' }).click()
   await who.page.waitForURL(`${oidc.issuer}/session/end**`)
   await who.page.getByRole('button', { name: /yes, sign me out/i }).click()
-  await who.page.waitForURL(`${appOrigin}/`)
-  await who.page.getByRole('button', { name: 'Se connecter' }).waitFor()
+  await who.page.locator('input[name=login]').waitFor()
   await who.context.close()
 }
 /** Dials from the keypad (back to it first when the page is elsewhere, such as the directory). */
@@ -785,13 +786,9 @@ const setStatus = async (who, label, { inMinutes, message = '' } = {}) => {
   await who.page.getByRole('button', { name: 'Enregistrer le statut' }).click()
   await who.page.getByRole('status').filter({ hasText: 'Statut enregistré.' }).waitFor()
 }
-/** What the person's app would send the Gateway (their access token, as the app keeps it): for what the screens cannot do, such as an end a few seconds away. */
+/** What the person's app would send the Gateway (the access token it last sent): for what the screens cannot do, such as an end a few seconds away. */
 const asPerson = async who => {
-  const token = await who.page.evaluate(() => {
-    const key = Object.keys(sessionStorage).find(k => k.startsWith('oidc.user'))
-    return key ? JSON.parse(sessionStorage.getItem(key)).access_token : null
-  })
-  if (!token) throw new Error(`no access token for ${who.name}`)
+  const token = bearerOf(who.page)
   return (method, url, payload) => gateway.inject({ method, url: `/api/v1${url}`, headers: { authorization: `Bearer ${token}` }, ...(payload ? { payload } : {}) })
 }
 /** Opens a part of the administration (step 7) from the main navigation, then the administration's own. */
@@ -2310,8 +2307,11 @@ try {
     })
     await step('Jean leaves a window of TwakePhone signed out, on screen (a new tab); Alice calls: that window cannot ring, the notification shows; clicked, the worker tells that window (no other opens), which signs Jean in on the call: it rings there, he declines', async () => {
       await leaveApp(jean)
+      // Signed out for good only while the identity provider does not answer: the app signs in by itself otherwise.
+      await jean.context.route(`${oidc.issuer}/**`, route => route.abort('connectionrefused'))
       const waiting = await appPage(jean, '/')
       await waiting.getByRole('button', { name: 'Se connecter' }).waitFor()
+      await jean.context.unroute(`${oidc.issuer}/**`)
       await dial(alice.page, '102')
       const { text, data } = await pushFor('call')
       await deliverPush(jean, text)

@@ -59,7 +59,6 @@ const open = async (login, name) => {
   page.on('pageerror', err => console.log(`[${name}] page error:`, err.message))
   page.on('console', msg => { if (msg.type() === 'error') console.log(`[${name}] browser error:`, msg.text()) })
   await page.goto(`${PILOT_URL}/`)
-  await page.getByRole('button', { name: 'Se connecter' }).click()
   await page.waitForURL(`${PILOT_URL}/auth/**`)
   await page.locator('#username').fill(login)
   await page.locator('#password').fill(PASSWORDS[login])
@@ -117,7 +116,7 @@ try {
   })
   await step('Alice signs out', async () => {
     await alice.page.getByRole('button', { name: 'Se déconnecter' }).click()
-    await alice.page.getByRole('button', { name: 'Se connecter' }).waitFor({ timeout: 20_000 })
+    await alice.page.locator('#username').waitFor({ timeout: 20_000 })
   })
 } catch (err) {
   failed = true

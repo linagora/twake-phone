@@ -2,10 +2,10 @@ import { describe, expect, it } from 'vitest'
 import { parseConfig } from './config.js'
 
 describe('parseConfig', () => {
-  const ok = { gatewayUrl: 'https://phone.example.fr/', oidc: { authority: 'https://auth.example.fr', clientId: 'twakephone-web', scope: 'openid', resource: 'urn:gw' } }
+  const ok = { gatewayUrl: 'https://phone.example.fr/', oidc: { authority: 'https://auth.example.fr', clientId: 'twakephone-web', scope: 'openid' } }
 
   it('keeps the fields it knows and trims the gateway URL', () => {
-    expect(parseConfig(ok)).toEqual({ gatewayUrl: 'https://phone.example.fr', oidc: { authority: 'https://auth.example.fr', clientId: 'twakephone-web', scope: 'openid', resource: 'urn:gw' } })
+    expect(parseConfig(ok)).toEqual({ gatewayUrl: 'https://phone.example.fr', oidc: { authority: 'https://auth.example.fr', clientId: 'twakephone-web', scope: 'openid' } })
   })
 
   it('names the missing field', () => {

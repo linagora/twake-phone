@@ -31,3 +31,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: rezk2ll (platform team), design of the platform integration (linagora/twake-adr#18), 2026-12-23
 - Why: the contacts of a person live in Twake Contacts, and a click on call is already a choice to call. `CONTACTS_URL` is apart from `FRAME_ANCESTORS`: a page that may frame the app can fill the keypad (ADR 0031), not place a call.
 - Scope: `apps/web`
+
+## 2026-12-24, [UX] The app signs in by itself, through the session at the identity provider
+
+- Decision: the app signs in with `@linagora/twake-oidc`. It reuses the session at the identity provider without a click, else goes to its page; framed, it shows a button that opens a popup. The tokens stay in memory and are renewed the same way, before they expire or when the Gateway answers 401. When only the person can sign in again, or when they sign out in another window, a call in progress ends first (known limit: a call that begins while the page is already leaving for the identity provider is cut). The app and the identity provider must be on the same site. `OIDC_PROMPT` and `OIDC_RESOURCE` go away: the provider must issue a token the Gateway accepts without a resource indicator (RFC 8707), and the web server warns when one of them is still set.
+- Decided by: rezk2ll (platform team), request that the app sign in as the other Twake apps do, 2026-12-24
+- Why: a person signed in to Twake is signed in to every app of it. No refresh token, hence no consent page for `offline_access`, and no token in the browser's storage.
+- Scope: `apps/web`, `packages/telephony-client`

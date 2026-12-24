@@ -280,9 +280,6 @@ services:
       OIDC_AUTHORITY: "${OIDC_AUTHORITY:?OIDC_AUTHORITY is required}"
       OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-twakephone-web}
       OIDC_SCOPE:
-      # Passed only when .env sets it (even empty): unset, the app asks for consent when the scope has offline_access.
-      OIDC_PROMPT:
-      OIDC_RESOURCE:
       HSTS_MAX_AGE:
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8081/config.json').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]

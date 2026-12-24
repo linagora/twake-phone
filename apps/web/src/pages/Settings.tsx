@@ -169,7 +169,7 @@ export const Settings = ({ config }: { config: AppConfig }) => {
           <Typography component="p">
             <strong>{displayNameFor(me, user)}</strong>
             <br />
-            {typeof user?.profile.email === 'string' ? user.profile.email : null}
+            {user?.email}
             <br />
             {me ? (me.extension ? t('auth.extension', { extension: me.extension }) : t('auth.noExtension')) : null}
           </Typography>
