@@ -8,7 +8,7 @@ Plusieurs réplicas : plusieurs passerelles peuvent tourner derrière un même S
 
 ## Connexion par le SSO Twake
 
-`AUTH_MODE=oidc` vérifie les jetons auprès du SSO avec `OIDC_ISSUER`, `OIDC_CLIENT_ID` et `OIDC_CLIENT_SECRET` (le client de la passerelle), et `OIDC_AUDIENCE` (l'identifiant du client de l'app). La passerelle ne démarre pas si le SSO est injoignable.
+`AUTH_MODE=oidc` vérifie les jetons auprès du SSO avec `OIDC_ISSUER`, `OIDC_CLIENT_ID` et `OIDC_CLIENT_SECRET` (le client de la passerelle), et `OIDC_AUDIENCE`. Dans ce mode, `OIDC_AUDIENCE` est bien l'identifiant du client de l'app web, à l'inverse de `JWT_AUDIENCE` (voir plus bas). La passerelle ne démarre pas si le SSO est injoignable.
 
 - Le client de l'app exporte `uuid`, `email`, `sid` et `org_id`, et les deux clients ont le même attribut d'identifiant.
 - L'URL de déconnexion back-channel du client de l'app est `https://<passerelle>/api/v1/auth/backchannel-logout`, avec l'option « session requise ».
@@ -35,8 +35,9 @@ App web en production : `yarn workspace @twake/phone-web start` (ou `docker/Dock
 Avec `AUTH_MODE=jwt` :
 
 - Le fournisseur d'identité émet un jeton d'accès JWT dont l'audience contient `JWT_AUDIENCE`, sans que l'app demande de ressource (RFC 8707). La passerelle refuse un jeton opaque, et l'app affiche pourquoi.
-- `JWT_AUDIENCE` est propre à la passerelle, par exemple `twakephone-gateway`. Ne pas y mettre l'identifiant du client de l'app web : c'est l'audience de ses jetons d'identité, que la passerelle accepterait alors aussi.
+- `JWT_AUDIENCE` est propre à la passerelle, par exemple `twakephone-gateway`. Ne pas y mettre l'identifiant du client de l'app web : c'est l'audience de tous ses jetons d'identité, que la passerelle accepterait alors aussi.
 - Sur LemonLDAP::NG, dans les options du client de l'app web : ajouter l'audience de la passerelle aux audiences additionnelles, et activer le jeton d'accès au format JWT. Sur Keycloak : un « audience mapper ».
+- La passerelle ne distingue pas un jeton d'accès d'un jeton d'identité : elle vérifie la signature, l'émetteur, l'audience et l'expiration. Sur LemonLDAP::NG, l'audience additionnelle va aussi dans le jeton d'identité, donc les deux passent. Avec `AUTH_MODE=oidc`, elle demande au SSO si le jeton est valide.
 
 ### Migration : `OIDC_RESOURCE` et `OIDC_PROMPT`
 
