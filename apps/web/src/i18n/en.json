@@ -7,7 +7,6 @@
   "nav.settings": "Settings",
   "auth.loading": "Signing you in…",
   "auth.signin": "Sign in",
-  "auth.signout": "Sign out",
   "auth.welcome": "Welcome to TwakePhone. Sign in with your Twake account to make and receive calls.",
   "auth.error": "Sign-in failed: {reason}",
   "auth.extension": "Extension {extension}",

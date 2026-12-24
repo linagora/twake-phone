@@ -116,7 +116,7 @@ export const Layout = () => {
         <FrameMain>
           <FrameContent role={undefined} id="main" tabIndex={-1}>
             <PageContainer maxWidth={home ? 'lg' : LISTS.includes(pathname) ? false : 'md'} className="u-ml-0 u-pv-1-half">
-              <Outlet context={signOutHere} />
+              <Outlet />
             </PageContainer>
           </FrameContent>
         </FrameMain>

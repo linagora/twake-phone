@@ -6,15 +6,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { I18nProvider } from '../i18n/useT.js'
 import { TopBar } from './TopBar.js'
 
-const { framed, auth, phone } = vi.hoisted(() => ({
-  framed: vi.fn(() => false),
+const { auth, phone } = vi.hoisted(() => ({
   auth: { platform: null as object | null},
   phone: { state: 'registered', detail: null, soundBlocked: false, unblockAudio: vi.fn() }
 }))
 vi.mock('../auth/AuthProvider.js', () => ({
   useAuth: () => ({ state: { status: 'signed-in', user: { sub: 'alice', name: 'Alice Martin', email: 'alice@example.org' }, ...auth } })
 }))
-vi.mock('../embedded.js', () => ({ isFramed: framed }))
 vi.mock('../gateway.js', () => ({ useGateway: () => ({ me: { id: 'alice', displayName: 'alice', extension: '101' } }) }))
 vi.mock('../softphone.js', () => ({ usePhone: () => phone }))
 
@@ -37,7 +35,6 @@ describe('TopBar', () => {
   beforeEach(() => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
     localStorage.setItem('twakephone.lang', 'fr')
-    framed.mockReturnValue(false)
     phone.soundBlocked = false
     phone.state = 'registered'
     auth.platform = null
@@ -89,17 +86,9 @@ describe('TopBar', () => {
     expect(at('twake-bar-user-menu')?.textContent).toContain('alice@example.org')
   })
 
-  it('leaves the bar to the page that frames the app, and takes no room while the phone works', async () => {
-    framed.mockReturnValue(true)
-    await mount()
-    expect(host.textContent).toBe('')
-  })
-
-  it('framed, says when the phone does not work', async () => {
-    framed.mockReturnValue(true)
+  it('says when the phone does not work', async () => {
     phone.state = 'failed'
     await mount()
-    expect(at('twake-bar')).toBeNull()
     expect(at('phone-state')?.textContent).toBe('Téléphonie indisponible')
   })
 

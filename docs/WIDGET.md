@@ -2,7 +2,7 @@
 
 Objectif : être appelé, et décrocher, depuis Drive, Mail, Calendar… sans changer d'application.
 
-*État : les bibliothèques côté hôte (`@twake/phone-widget`, `@twake/phone-link`) restent dans le dépôt pour Twake Workplace (ADR 0006) ; le service côté Phone décrit ci-dessous (l'app Phone du POC et sa cible `/intents`) a été retiré à la PR 3c. L'intégration dans Twake Chat est refaite à l'étape 9.*
+*État : retiré, cette page est gardée pour l'histoire. Elle décrit le widget du POC, dont le service côté Phone est parti à la PR 3c. Les bibliothèques côté hôte (`@twake/phone-widget`, `@twake/phone-link`) et le widget qui l'avait remplacé ([ADR 0034](adr/0034-widget-telecommande.md)) sont partis le 2026-12-24 ([décision](../apps/web/docs/decisions.md)). Un widget pourra revenir, servi par `apps/web`.*
 
 ## Principe
 
@@ -31,7 +31,7 @@ Chaque fenêtre qui porte le widget (ou l'application Phone) est un contact SIP 
 
 ## Tests
 
-Les deux tests du POC (le widget ajouté au clone de Drive dans la stack de dev, et `yarn e2e:widget`, un hôte simulé avec la vraie `cozy-interapp` et le build de Phone comme service) sont partis avec le POC à la PR 3c : le service côté Phone (`/intents`) n'existe plus, seules les bibliothèques côté hôte restent, avec leurs tests unitaires. Ce que `yarn e2e:widget` avait révélé, et que les tests unitaires ne voyaient pas, reste à retenir pour l'étape 9 : la hauteur de la carte écrasée à 0 par la feuille de style de l'app dans une iframe sans hauteur, l'attribut `allow` posé trop tard (le micro est alors refusé), et l'import de `cozy-interapp` selon le bundler.
+Les deux tests du POC (le widget ajouté au clone de Drive dans la stack de dev, et `yarn e2e:widget`, un hôte simulé avec la vraie `cozy-interapp` et le build de Phone comme service) sont partis avec le POC à la PR 3c. Ce que `yarn e2e:widget` avait révélé, et que les tests unitaires ne voyaient pas, reste à retenir pour un futur widget : la hauteur de la carte écrasée à 0 par la feuille de style de l'app dans une iframe sans hauteur, l'attribut `allow` posé trop tard (le micro est alors refusé), et l'import de `cozy-interapp` selon le bundler.
 
 ## Limites
 

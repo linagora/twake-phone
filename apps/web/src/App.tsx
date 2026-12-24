@@ -5,7 +5,6 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { AuthProvider, useAuth } from './auth/AuthProvider.js'
 import { authConfigOf } from './auth/oidc.js'
 import { loadConfig, type AppConfig } from './config.js'
-import { ParentCalls, ParentDial } from './embedded.js'
 import { GatewayProvider } from './gateway.js'
 import { I18nProvider, useT } from './i18n/useT.js'
 import { CenteredPage } from './components/CenteredPage.js'
@@ -38,8 +37,6 @@ const Gate = ({ config }: { config: AppConfig }) => {
       <SoftphoneProvider>
         <AlertProvider>
           <BrowserRouter>
-            <ParentDial workplaceApps={config.workplaceApps} />
-            <ParentCalls workplaceApps={config.workplaceApps} />
             <Routes>
               <Route element={<Layout />}>
                 <Route index element={<Phone contactsUrl={config.contactsUrl} />} />
@@ -95,7 +92,7 @@ const Boot = () => {
     )
   if (!config) return <CenteredPage><p role="status">{t('auth.loading')}</p></CenteredPage>
   return (
-    <AuthProvider platformOrigins={config.platformOrigins} workplaceApps={config.workplaceApps}>
+    <AuthProvider platformOrigins={config.platformOrigins}>
       <Gate config={config} />
     </AuthProvider>
   )
