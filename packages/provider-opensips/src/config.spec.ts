@@ -121,16 +121,24 @@ describe.skipIf(!hasEnvsubst)('docker/opensips', () => {
 
   it("registers an extension at Wazo only with the lines on, a line for it, and Wazo answering, and never lets Wazo's requests anywhere else than a call to a window (step 11c-1)", () => {
     const { cfg } = renderWhole({ WAZO_SIP: '127.0.0.1:5100', WAZO_LINES: '1', WAZO_LINE_KEY: 'twake-wazo-line-test-key-0123456789abcdef' })
-    const register = cfg.slice(cfg.indexOf('if (is_method("REGISTER")) {'), cfg.indexOf('if (!is_myself("$rd")) {'))
+    const register = cfg.slice(cfg.indexOf('if (is_method("REGISTER")) {'), cfg.indexOf('if (!route(tenant, $rd) && !is_myself("$rd")) {'))
     // The order: the windows' credentials checked first; Wazo's only when the lines are on and not left out; the
     // credentials of the windows not passed on; the plain save, as before, for every other registration.
-    const order = ['www_authorize', 'fix_nated_register', 'wazo_lines_on) == 1 && $shv(wazo_lines_mute_until) <= $Ts', 'FROM wazo_lines WHERE extension', 'consume_credentials', 'mid_registrar_save("location")', 't_on_failure("wazo_register_failed")', 't_relay()', 'if (!save("location"))']
+    const order = ['www_authorize', 'fix_nated_register', 'wazo_lines_on) == 1 && $shv(wazo_lines_mute_until) <= $Ts', 'FROM wazo_lines WHERE extension', 'consume_credentials', 'mid_registrar_save("location")', 't_on_failure("wazo_register_failed")', 't_relay()', 'if ($T_id != NULL)\n\t\t\t\tt_reply(503, "Service Unavailable");', '\tsave("location");']
     let at = -1
     for (const part of order) {
       const i = register.indexOf(part, at + 1)
       expect(i, part).toBeGreaterThan(at)
       at = i
     }
+    // Both saves answer what they refuse: a second answer never follows.
+    expect(register).not.toContain('sl_reply_error')
+    // Room is made for a new window before either save.
+    expect(register.indexOf('remove("location"')).toBeGreaterThan(register.indexOf('www_authorize'))
+    expect(register.indexOf('remove("location"')).toBeLessThan(register.indexOf('mid_registrar_save("location")'))
+    // Never for a REGISTER without a Contact, which only reads the list.
+    expect(register).toContain('$var(leaves) == 0 && $ct.fields(uri) != NULL && mi("ul_show_contact')
+    expect(cfg).toContain('modparam("usrloc", "desc_time_order", 1)')
     // Only an extension of digits, read in the table: nothing a window sends is in the query but those digits.
     expect(register).toContain('$tU =~ "^[0-9]{1,40}$"')
     // A "no line" read in the table is never kept: it would hide for 60 s the line the Gateway writes meanwhile.
@@ -234,9 +242,10 @@ describe.skipIf(!hasEnvsubst)('docker/opensips', () => {
     expect(before).not.toContain('flow_failed')
     // An unregistration is made here at once (never relayed to wait for Wazo): a last window whose connection closed before
     // Wazo answered stayed in `location` (measured against the OpenSIPS of the stack with a slow Wazo).
-    const register = cfg.slice(cfg.indexOf('$var(wl_line) = 0;'), cfg.indexOf('mid_registrar_save("location");'))
-    expect(register).toContain('$hdr(Contact) =~ ";expires=0($|[;,])" || ($hdr(Expires) == "0" && !($hdr(Contact) =~ ";expires=[1-9]"))))\n\t\t\t$var(wl_line) = 0;')
-    expect(register.indexOf('$hdr(Expires) == "0"')).toBeLessThan(register.indexOf('if ($var(wl_line) == 1) {'))
+    const register = cfg.slice(cfg.indexOf('$var(leaves) = 0;'), cfg.indexOf('mid_registrar_save("location");'))
+    expect(register).toContain('$hdr(Contact) =~ ";expires=0($|[;,])" || ($hdr(Expires) == "0" && !($hdr(Contact) =~ ";expires=[1-9]")))\n\t\t\t$var(leaves) = 1;')
+    expect(register).toContain('if ($var(leaves) == 1)\n\t\t\t$var(wl_line) = 0;')
+    expect(register.indexOf('if ($var(leaves) == 1)')).toBeLessThan(register.indexOf('if ($var(wl_line) == 1) {'))
     // Whatever a phone or the operator sent of the header goes with the others, with the lines or without (Wazo's dialplan reads it).
     expect(before).not.toContain('append_hf("X-Twake-Flow')
     expect(before).toContain('remove_hf("X-Twake-Flow");')
