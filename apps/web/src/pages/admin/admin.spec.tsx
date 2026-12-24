@@ -1302,10 +1302,12 @@ describe('the administration screens (step 7)', () => {
     const createFlow = vi.fn(async (f: { number: string }) => f)
     admin({ listFlows, createFlow })
     await render('/admin/flows', <CallFlows />)
-    const rows = [...host.querySelectorAll('ul[aria-label="Parcours existants"] li')].map(li => li.textContent)
-    expect(rows[0]).toContain("801 Support (File d'attente) : 102, 109 (poste libre), 12 s chacun, attente de 90 s au plus — en service")
-    expect(rows[1]).toContain('810 Astreinte (Groupe séquentiel) : 102, 15 s chacun — en cours de mise en service')
-    expect(rows[2]).toContain('800 Standard (Standard vocal (SVI)) : touches : 1=801, 2=810 — en service')
+    const rows = [...host.querySelectorAll('ul[aria-label="Parcours existants"] > li')].map(li => ['h3', 'dt', 'dd'].map(tag => li.querySelector(tag)?.textContent))
+    expect(rows).toEqual([
+      ['801 Support · en service', "File d'attente", '102, 109 (poste libre), 12 s chacun, attente de 90 s au plus'],
+      ['810 Astreinte · en cours de mise en service', 'Groupe séquentiel', '102, 15 s chacun'],
+      ['800 Standard · en service', 'Standard vocal (SVI)', 'touches : 1=801, 2=810']
+    ])
     // Wrong: the problems next to their fields, nothing sent, the focus on the first.
     choose($('#flow-kind'), 'queue')
     type($('#flow-number'), '112')
@@ -1422,7 +1424,8 @@ describe('the administration screens (step 7)', () => {
     const createWebhook = vi.fn(async () => ({ ...hook, id: 'wh_00000000000000a2', url: 'https://crm.example.org/v2', events: ['call.missed', 'trunk.degraded'], secret: 'whsec_shown-once' }))
     admin(webhooksClient({ createWebhook }))
     await render('/admin/webhooks', <Webhooks />)
-    expect(text()).toContain('https://crm.example.org/in (CRM) : Appel manqué.')
+    expect($('[data-testid="admin-list"] h3')?.textContent).toBe('https://crm.example.org/in · CRM')
+    expect($('[data-testid="admin-list"] dd')?.textContent).toBe('Appel manqué')
     expect(($('#webhook-domains') as HTMLTextAreaElement).value).toBe('crm.example.org')
     type($('#webhook-url'), 'https://other.example.net/in')
     // A missed call is ticked first: untick it, nothing is left.

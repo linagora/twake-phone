@@ -1,8 +1,9 @@
-import { Alert, Button, List, ListItem, ListItemText, Stack, Typography } from '@linagora/twake-mui'
+import { Alert, Button, List, Stack, Typography } from '@linagora/twake-mui'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import type { CallFlow } from '@twake/telephony-client'
 import { ConfirmDelete, NoteLine, ProblemSummary, SelectField, Section, TextField, useFocusLater, useProblem, type Note } from '../../admin/ui.js'
 import { FLOW_FIELDS, FLOW_KINDS, checkFlow, emptyFlow, flowRefusal, refusalStatus, type FlowField, type FlowForm, type Problems } from '../../admin/validate.js'
+import { EntityRow, Fact, Facts } from '../../ds/EntityRow/EntityRow.js'
 import { useGateway } from '../../gateway.js'
 import type { Key } from '../../i18n/index.js'
 import { useT } from '../../i18n/useT.js'
@@ -134,22 +135,23 @@ export const CallFlows = () => {
         {flows === null ? null : flows.length ? (
           <List aria-label={t('admin.flowsList')}>
             {flows.map(f => (
-              <ListItem key={f.number} divider>
-                <ListItemText
-                  primary={
-                    <>
-                      <strong>{f.number}</strong> {f.name} ({t(`admin.flowKind.${f.kind}` as Key)}) : {summary(f)}
-                      {f.ready === undefined ? '' : ` — ${f.ready ? t('admin.flowReady') : t('admin.flowPending')}`}
-                    </>
-                  }
-                />
-                <Stack direction="row" spacing={1} useFlexGap className="u-flex-wrap">
-                  <Button variant="outlined" onClick={() => edit(f)} disabled={busy} aria-label={t('admin.flowEdit', { number: f.number })}>
-                    {t('admin.flowEditShort')}
-                  </Button>
-                  <ConfirmDelete label={t('admin.flowDelete', { number: f.number })} question={t('admin.flowDeleteConfirm', { number: f.number })} onConfirm={() => void remove(f)} disabled={busy} />
-                </Stack>
-              </ListItem>
+              <EntityRow
+                key={f.number}
+                title={`${f.number} ${f.name}`}
+                note={f.ready === undefined ? undefined : t(f.ready ? 'admin.flowReady' : 'admin.flowPending')}
+                actions={
+                  <>
+                    <Button variant="outlined" onClick={() => edit(f)} disabled={busy} aria-label={t('admin.flowEdit', { number: f.number })}>
+                      {t('admin.edit')}
+                    </Button>
+                    <ConfirmDelete label={t('admin.flowDelete', { number: f.number })} question={t('admin.flowDeleteConfirm', { number: f.number })} onConfirm={() => void remove(f)} disabled={busy} />
+                  </>
+                }
+              >
+                <Facts>
+                  <Fact term={t(`admin.flowKind.${f.kind}` as Key)}>{summary(f)}</Fact>
+                </Facts>
+              </EntityRow>
             ))}
           </List>
         ) : (
