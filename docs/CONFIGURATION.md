@@ -43,6 +43,14 @@ La passerelle écrit son journal en JSON sur la sortie standard, une ligne par �
 
 Avec `SENTRY_DSN`, les lignes `error` et `fatal` et les erreurs non rattrapées partent aussi dans Sentry : le type et le code de l'erreur, sa pile d'appels, le message de la ligne sans ses numéros, et quelques champs comme `tenantId` et `reqId`. Le texte de l'erreur et les autres champs peuvent contenir un nom ou un numéro : ils restent dans le journal. `SENTRY_ENVIRONMENT` nomme l'environnement. Sans `SENTRY_DSN`, rien n'est envoyé.
 
+L'app web a ses propres réglages, sur son conteneur :
+
+- `SENTRY_DSN` : le DSN d'un projet Sentry à elle. Il est public, car le navigateur le lit. Sans lui, rien n'est envoyé.
+- `SENTRY_ENVIRONMENT` : le nom de l'environnement.
+- `SENTRY_FEEDBACK_ENABLED=true` : ajoute « Donnez-nous votre avis » à l'aide de la barre du haut. Demande Sentry 24.4.2 ou plus récent.
+
+L'app envoie le type d'une erreur et sa pile d'appels, sans son texte, et les adresses sans leurs paramètres, leurs numéros ni leurs e-mails. Un avis contient ce que la personne écrit, et une capture d'écran si elle en ajoute une.
+
 ## Connexion par le SSO Twake
 
 `AUTH_MODE=oidc` vérifie les jetons auprès du SSO avec `OIDC_ISSUER`, `OIDC_CLIENT_ID` et `OIDC_CLIENT_SECRET` (le client de la passerelle), et `OIDC_AUDIENCE`. Dans ce mode, `OIDC_AUDIENCE` est bien l'identifiant du client de l'app web, à l'inverse de `JWT_AUDIENCE` (voir plus bas). La passerelle ne démarre pas si le SSO est injoignable.

@@ -25,6 +25,13 @@ describe('parseConfig', () => {
     for (const platformOrigins of ['https://*.example.fr', ['http://a.example.fr'], [42]]) expect(() => parseConfig({ ...ok, platformOrigins })).toThrow(/platformOrigins/)
   })
 
+  it('keeps where the errors go, and offers the feedback only when asked', () => {
+    const dsn = 'https://key@sentry.example.org/1'
+    expect(parseConfig({ ...ok, sentry: { dsn, environment: 'dev', feedback: true } }).sentry).toEqual({ dsn, environment: 'dev', feedback: true })
+    expect(parseConfig({ ...ok, sentry: { dsn } }).sentry).toEqual({ dsn, feedback: false })
+    expect(() => parseConfig({ ...ok, sentry: { dsn: 'https://sentry.example.org/1' } })).toThrow(/sentry/)
+  })
+
   it('leaves optional fields out when absent', () => {
     expect(parseConfig({ gatewayUrl: 'http://gw', oidc: { authority: 'http://idp', clientId: 'c' } }).oidc).toEqual({ authority: 'http://idp', clientId: 'c' })
   })

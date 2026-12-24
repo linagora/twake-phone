@@ -175,11 +175,24 @@ const gateway = await buildApp(new ProviderRegistry(providers, [memoryPlatform])
   operatorSettleMs: 0
 })
 await gateway.listen({ host: '127.0.0.1', port: GATEWAY_PORT })
+// Stands for Sentry: keeps what the app sends it.
+const reports = []
+const sentry = await new Promise(resolve => {
+  const s = createHttpServer(async (req, res) => {
+    const chunks = []
+    for await (const chunk of req) chunks.push(chunk)
+    if (req.method === 'POST') reports.push(Buffer.concat(chunks).toString('utf8'))
+    res.writeHead(200, { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'content-type': 'application/json' })
+    res.end('{}')
+  })
+  s.listen(0, '127.0.0.1', () => resolve({ dsn: `http://key@127.0.0.1:${s.address().port}/1`, stop: () => new Promise(r => s.close(r)) }))
+})
 const web = await serveApp({
   dir: fileURLToPath(new URL('../dist/', import.meta.url)),
   host: 'localhost',
   port: APP_PORT,
-  config: { gatewayUrl, oidc: { authority: oidc.issuer, clientId: 'twakephone-web' } }
+  config: { gatewayUrl, oidc: { authority: oidc.issuer, clientId: 'twakephone-web' }, sentry: { dsn: sentry.dsn, feedback: true } },
+  policy: { sentryDsn: sentry.dsn }
 })
 // Another site that tries to embed the app: the policy must refuse it.
 const other = await new Promise(resolve => {
@@ -910,6 +923,18 @@ try {
     if (!/^chrome-error:/.test(inside.url)) throw new Error(`unexpected frame state: ${JSON.stringify(inside)}`)
     await embedder.close()
   })
+  await step('the feedback form of the help menu sends what the person wrote', async () => {
+    await page.goto(`${appOrigin}/recents`)
+    await page.getByTestId('feedback').click()
+    await page.locator('#sentry-feedback textarea').fill('La sonnerie est trop forte')
+    await shot(page, 'feedback')
+    await page.locator('#sentry-feedback button[type="submit"]').click()
+    const sent = () => reports.find(r => r.includes('La sonnerie est trop forte'))
+    for (let i = 0; i < 100 && !sent(); i++) await new Promise(r => setTimeout(r, 100))
+    if (!sent()) throw new Error('the feedback did not reach Sentry')
+    if (/bob@|"email":"[^"]/i.test(sent())) throw new Error(`the feedback names the person: ${sent()}`)
+    await page.locator('#sentry-feedback textarea').waitFor({ state: 'detached' })
+  })
   await step('the built app ran under its Content Security Policy without a violation', async () => {
     // For a host that sends no header, the build writes a CSP in the page; the app's server sends its own alone.
     const built = readFileSync(new URL('../dist/index.html', import.meta.url), 'utf8')
@@ -926,6 +951,7 @@ try {
 } finally {
   await browser.close()
   await web.stop()
+  await sentry.stop()
   await other.stop()
   await gateway.close()
   await oidc.stop()

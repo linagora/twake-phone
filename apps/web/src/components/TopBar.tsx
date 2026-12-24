@@ -2,6 +2,7 @@ import { SdkProvider, TwakeBar } from '@linagora/twake-bar'
 import { Button, Stack, Typography } from '@linagora/twake-mui'
 import { useAuth } from '../auth/AuthProvider.js'
 import { displayNameFor } from '../auth/oidc.js'
+import { useFeedback } from '../feedback.js'
 import { useGateway } from '../gateway.js'
 import { useT } from '../i18n/useT.js'
 import { usePhone } from '../softphone.js'
@@ -13,6 +14,7 @@ export const TopBar = ({ onSignOut }: { onSignOut: () => void }) => {
   const { state } = useAuth()
   const { me } = useGateway()
   const phone = usePhone()
+  const feedback = useFeedback()
   const user = state.status === 'signed-in' ? state.user : null
   const platform = state.status === 'signed-in' ? state.platform : null
   const name = displayNameFor(me, user)
@@ -33,6 +35,7 @@ export const TopBar = ({ onSignOut }: { onSignOut: () => void }) => {
       app={{ slug: 'phone', name: t('app.name'), icon: '/phone.svg', textIcon: '/phone-text.svg' }}
       onLogOut={onSignOut}
       slots={{ right: status }}
+      helpItems={feedback ? [{ label: t('app.giveFeedback'), onClick: feedback, 'data-testid': 'feedback' }] : []}
       fallback={{ user: { name, email: user?.email ?? '' } }}
     />
   )

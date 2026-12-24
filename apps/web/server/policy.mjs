@@ -27,16 +27,17 @@ const othersAmong = frameAncestors => frameAncestors.filter(source => source !==
  * the hidden frame of the silent sign-in goes to the identity provider and comes back to the app.
  * `contactsUrl`: the page of Twake Contacts the app shows.
  * `platformOrigins`: the workplaces the top bar reads, with the avatar they serve; the icons of their apps are blob: URLs.
+ * `sentryDsn`: where the errors of the app go; the policy names its origin, never its key.
  * `styleNonce`: the nonce of the page's answer, carried by the `<style>` tags the design system (twake-mui, through
  * Emotion) writes at runtime; no other inline style runs.
  */
-export const contentSecurityPolicy = ({ gatewayUrl, oidcAuthority, contactsUrl, frameAncestors = [], connectSrc = [], platformOrigins = [], styleNonce }) => {
+export const contentSecurityPolicy = ({ gatewayUrl, oidcAuthority, contactsUrl, frameAncestors = [], connectSrc = [], platformOrigins = [], sentryDsn, styleNonce }) => {
   for (const [name, value] of Object.entries({ gatewayUrl, oidcAuthority, ...(contactsUrl !== undefined ? { contactsUrl } : {}) })) {
     if (typeof value !== 'string' || !/^https?:\/\//.test(value)) throw new Error(`${name} must be an http(s) URL`)
   }
   // The app sends the person's id token there: no scheme alone, no plain HTTP.
   for (const item of platformOrigins) if (!/^https:\/\/(\*\.)?[a-z0-9.-]+(:\d+)?$/i.test(item)) throw new Error(`platformOrigins: ${JSON.stringify(item)} is not an https origin (such as https://*.workplace.example.org)`)
-  const connect = [...new Set(["'self'", origin(gatewayUrl), wsOrigin(gatewayUrl), origin(oidcAuthority), ...sources('connectSrc', connectSrc), ...platformOrigins])]
+  const connect = [...new Set(["'self'", origin(gatewayUrl), wsOrigin(gatewayUrl), origin(oidcAuthority), ...sources('connectSrc', connectSrc), ...platformOrigins, ...(sentryDsn ? [origin(sentryDsn)] : [])])]
   sources('frameAncestors', frameAncestors)
   return [
     "default-src 'self'",
@@ -74,7 +75,8 @@ export const parseList = value => (value ?? '').split(/[\s,]+/).filter(Boolean)
 
 /**
  * What the server needs, from the environment: the runtime config.json it serves (GATEWAY_URL, OIDC_AUTHORITY,
- * OIDC_CLIENT_ID, optional OIDC_SCOPE, CONTACTS_URL, PLATFORM_ORIGINS), and the policy (CONTACTS_URL, FRAME_ANCESTORS,
+ * OIDC_CLIENT_ID, optional OIDC_SCOPE, CONTACTS_URL, PLATFORM_ORIGINS, SENTRY_DSN, SENTRY_ENVIRONMENT,
+ * SENTRY_FEEDBACK_ENABLED=true), and the policy (CONTACTS_URL, FRAME_ANCESTORS,
  * CONNECT_SRC, PLATFORM_ORIGINS, HSTS_MAX_AGE, HSTS_INCLUDE_SUBDOMAINS=1). A missing or malformed value is a deployment
  * error, named. `ignored`: the variables of an older version still set, which no longer do anything.
  */
@@ -85,6 +87,7 @@ export const settingsFromEnv = env => {
   }
   const platformOrigins = parseList(env.PLATFORM_ORIGINS)
   const barOrigins = parseList(env.BAR_ORIGINS)
+  if (env.SENTRY_DSN && !/^https?:\/\/[^/@\s]+@[^/@\s]+\/\S+$/.test(env.SENTRY_DSN)) throw new Error('SENTRY_DSN must be a Sentry DSN')
   const config = {
     gatewayUrl: need('GATEWAY_URL'),
     oidc: {
@@ -94,7 +97,8 @@ export const settingsFromEnv = env => {
     },
     ...(env.CONTACTS_URL ? { contactsUrl: env.CONTACTS_URL } : {}),
     ...(platformOrigins.length ? { platformOrigins } : {}),
-    ...(barOrigins.length ? { barOrigins } : {})
+    ...(barOrigins.length ? { barOrigins } : {}),
+    ...(env.SENTRY_DSN ? { sentry: { dsn: env.SENTRY_DSN, ...(env.SENTRY_ENVIRONMENT ? { environment: env.SENTRY_ENVIRONMENT } : {}), feedback: env.SENTRY_FEEDBACK_ENABLED === 'true' } } : {})
   }
   const frameAncestors = parseList(env.FRAME_ANCESTORS)
   const hstsMaxAge = env.HSTS_MAX_AGE ? Number(env.HSTS_MAX_AGE) : undefined
@@ -105,6 +109,7 @@ export const settingsFromEnv = env => {
     ...(env.CONTACTS_URL ? { contactsUrl: env.CONTACTS_URL } : {}),
     connectSrc: parseList(env.CONNECT_SRC),
     ...(platformOrigins.length ? { platformOrigins } : {}),
+    ...(env.SENTRY_DSN ? { sentryDsn: env.SENTRY_DSN } : {}),
     ...(hstsMaxAge !== undefined ? { hstsMaxAge, hstsIncludeSubDomains: env.HSTS_INCLUDE_SUBDOMAINS === '1' } : {})
   }
   // Checked now, so a bad value stops the start, not a page.

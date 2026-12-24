@@ -1,6 +1,6 @@
 # Build context: repository root. Serves the TwakePhone web app with its runtime config and security headers
 # (apps/web/server): GATEWAY_URL, OIDC_AUTHORITY, OIDC_CLIENT_ID, OIDC_SCOPE, CONTACTS_URL, FRAME_ANCESTORS, CONNECT_SRC,
-# HSTS_MAX_AGE.
+# HSTS_MAX_AGE, SENTRY_DSN, SENTRY_ENVIRONMENT, SENTRY_FEEDBACK_ENABLED.
 FROM node:24-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS build
 WORKDIR /app
 COPY package.json yarn.lock tsconfig.base.json ./
