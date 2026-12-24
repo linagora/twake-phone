@@ -1077,6 +1077,9 @@ route {
 		send_reply(403, "Forbidden");
 		exit;
 	}
+	# LiveKit SIP and Wazo call the address of our socket; the phones are registered in the organisation's domain.
+	if ($var(meet) == 1 || $var(ctc_call) == 1)
+		$rd = $avp(domain);
 	# Who calls is told by this script only (the From's display, route[caller_name]): no identity a phone asserts
 	# passes on. Nor that a room calls (Twake-Room), for which window (Twake-Join, step 8b) or from which conference
 	# (Twake-Conference, review 8b, n°2): this script says it of the room's calls it let through

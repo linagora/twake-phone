@@ -568,6 +568,10 @@ describe.skipIf(!hasEnvsubst)('docker/opensips', () => {
     // Read once LiveKit SIP authenticated, never passed on.
     expect(cfg).toContain('$avp(meet_grant) = $hdr(X-Twake-Grant);')
     expect(cfg).toContain('remove_hf("X-Twake-Grant");')
+    // Its Request-URI has the address of our socket: in the organisation's domain before any phone is looked up.
+    const inDomain = cfg.indexOf('if ($var(meet) == 1 || $var(ctc_call) == 1)\n\t\t$rd = $avp(domain);')
+    expect(inDomain).toBeGreaterThan(cfg.indexOf('route(tenant, "sip.example.test");'))
+    expect(inDomain).toBeLessThan(cfg.indexOf('route(meet_source);'))
     const source = section('route[meet_source]', 'route[meet_source_loaded]')
     // Only the characters of a grant, of a number, of a tag and of a Call-ID get into the query; anything else is
     // refused before it.
