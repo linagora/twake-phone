@@ -706,6 +706,11 @@
   resolved "https://registry.yarnpkg.com/@linagora/twake-embed/-/twake-embed-3.9.0.tgz#05a99a47e91c0e468644c89b7d18c49030d73476"
   integrity sha512-Zd5Y3uOt7lqmOTTVT5nQg+VbWvzxLmFflFEIvDqEn1k4YSblO9EzA+azVqvPER6eEFFH0ZXR8o8iqlii1RqU0Q==
 
+"@linagora/twake-feedback@^1.1.1":
+  version "1.1.4"
+  resolved "https://registry.yarnpkg.com/@linagora/twake-feedback/-/twake-feedback-1.1.4.tgz#06f6be58c08f3a16d1c6df3e878106e5a6ad48f0"
+  integrity sha512-aSiaP0fD351Cmy8mPfW0pUHR9tS6hBqlKsfJQH9Crm7GeHmaHhCPlFbVey4cf4gFURLTnSAuLbqiY0sbJMJ5Iw==
+
 "@linagora/twake-icons@^2.16.0":
   version "2.16.0"
   resolved "https://registry.yarnpkg.com/@linagora/twake-icons/-/twake-icons-2.16.0.tgz#1397fdfa622024cd478c2dae25915245c5db9051"
@@ -1311,6 +1316,27 @@
   resolved "https://registry.yarnpkg.com/@rspack/plugin-react-refresh/-/plugin-react-refresh-2.0.2.tgz#15851c89c46849998b4bb340da416d4045cb0768"
   integrity sha512-dGNZiCxQxgAUI9sah7gd8u+O7OJZRCmqtEJNDOd8xW5RqcieC86F7p5qcShyw6onH5pKf57evpr2VjGbaFGkZg==
 
+"@sentry/browser-utils@11.29.0":
+  version "11.29.0"
+  resolved "https://registry.yarnpkg.com/@sentry/browser-utils/-/browser-utils-11.29.0.tgz#7dbbc38c9e77fb8ae83f340e55d6d0ddecc33db6"
+  integrity sha512-EigaV7AOq6ES7A6Q5gwFzMqE8gRcNO+8JzKoSNf5tGzzB7O7p/jzkrwHyoDLci/82K1cQsQRfL+Z0DLN81Trzw==
+  dependencies:
+    "@sentry/conventions" "^0.38.0"
+    "@sentry/core" "11.29.0"
+    web-vitals "^6.2.3"
+
+"@sentry/browser@11.29.0":
+  version "11.29.0"
+  resolved "https://registry.yarnpkg.com/@sentry/browser/-/browser-11.29.0.tgz#8604e8e89e44c81c7e843958ce7bbe95c5164ec3"
+  integrity sha512-W6oBsnp7gYkGpkhoAGsneu09JW9MzSiR6mmF69YX2+6IKaexTvQOARGYfjaSc9VydnfEizPDmXXZN02Fezm6cw==
+  dependencies:
+    "@sentry/browser-utils" "11.29.0"
+    "@sentry/conventions" "^0.38.0"
+    "@sentry/core" "11.29.0"
+    "@sentry/feedback" "11.29.0"
+    "@sentry/replay" "11.29.0"
+    "@sentry/replay-canvas" "11.29.0"
+
 "@sentry/bundler-plugins@11.29.0":
   version "11.29.0"
   resolved "https://registry.yarnpkg.com/@sentry/bundler-plugins/-/bundler-plugins-11.29.0.tgz#781b0d03bc51b0e8345f1d048f95b653a7cd4290"
@@ -1334,6 +1360,13 @@
   dependencies:
     "@sentry/conventions" "^0.38.0"
 
+"@sentry/feedback@11.29.0":
+  version "11.29.0"
+  resolved "https://registry.yarnpkg.com/@sentry/feedback/-/feedback-11.29.0.tgz#b4e7be1b65c2fabf77ac5e02ed1edc17f1d2a4f8"
+  integrity sha512-co+iHnZnAwru5kTi190DrTczfTJo9bnKZHFn6XLcNY8vK6DhNHRKLy9sQ7l7EYKoxXBcT5G/wWDLs12WJbz8wA==
+  dependencies:
+    "@sentry/core" "11.29.0"
+
 "@sentry/node@^11.29.0":
   version "11.29.0"
   resolved "https://registry.yarnpkg.com/@sentry/node/-/node-11.29.0.tgz#f55edf9dc813d12a93515f0267ca372b05bcd666"
@@ -1353,6 +1386,32 @@
   integrity sha512-D1ju+uK/5mZxzEXXKEVsyq9qJCQrB659phJBVhPRXJcug9Ryorjb9qKQEu6+6HCBSX8Edpm3SKNnMKr07PCRfQ==
   dependencies:
     "@sentry/conventions" "^0.38.0"
+    "@sentry/core" "11.29.0"
+
+"@sentry/react@^11.4.0":
+  version "11.29.0"
+  resolved "https://registry.yarnpkg.com/@sentry/react/-/react-11.29.0.tgz#33447c0e7ca037c0f6a86df4e0522d740bd4f74a"
+  integrity sha512-hYu4UDodvYi+64b+JmvUyR8Ybjq9Zkkq0QVEJqhDxF3GuBxvmS0k7DMYa1MyU+J7vMa6BcOfLEKVVd7J556s/w==
+  dependencies:
+    "@sentry/browser" "11.29.0"
+    "@sentry/conventions" "^0.38.0"
+    "@sentry/core" "11.29.0"
+
+"@sentry/replay-canvas@11.29.0":
+  version "11.29.0"
+  resolved "https://registry.yarnpkg.com/@sentry/replay-canvas/-/replay-canvas-11.29.0.tgz#5f286322d34f96e09306ddc274f640face7cc052"
+  integrity sha512-NCOzTPBT/teWy4MN6mWsQ+HolfvffGAACl0h/fIctNlRVPzpQjJnOJ2E9ivDUTZH3ZXJPk0oaYHnWfgzUy1KKA==
+  dependencies:
+    "@sentry/browser-utils" "11.29.0"
+    "@sentry/core" "11.29.0"
+    "@sentry/replay" "11.29.0"
+
+"@sentry/replay@11.29.0":
+  version "11.29.0"
+  resolved "https://registry.yarnpkg.com/@sentry/replay/-/replay-11.29.0.tgz#d2a5e8f1e908f1b297c77f1da0cd3e3187ed5986"
+  integrity sha512-vkOpkyCE4OFctFThNkZP688S70H8lekRFC+sKK+QaLaHdJOlgBcCQaGFz4fElRnIoPI3Fe7we8j9qIpOF4D68A==
+  dependencies:
+    "@sentry/browser-utils" "11.29.0"
     "@sentry/core" "11.29.0"
 
 "@sentry/server-runtime-injection@11.29.0":
@@ -4923,6 +4982,11 @@ web-push@^3.6.7:
     https-proxy-agent "^7.0.0"
     jws "^4.0.0"
     minimist "^1.2.5"
+
+web-vitals@^6.2.3:
+  version "6.2.3"
+  resolved "https://registry.yarnpkg.com/web-vitals/-/web-vitals-6.2.3.tgz#8581188b2a46875d04b9536ab06b352e3a0468b8"
+  integrity sha512-Dmy+vdO1UPMqXiAtZSNayhl4f794Bxfd94W4HIj2HlYtczEQfEOon969memlcpcHrTuOKLa5baFjX7WbgmOq+A==
 
 webidl-conversions@^8.0.1:
   version "8.0.1"

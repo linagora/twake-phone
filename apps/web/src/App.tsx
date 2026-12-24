@@ -5,6 +5,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { AuthProvider, useAuth } from './auth/AuthProvider.js'
 import { authConfigOf } from './auth/oidc.js'
 import { loadConfig, type AppConfig } from './config.js'
+import { ReportingProvider } from './feedback.js'
 import { GatewayProvider } from './gateway.js'
 import { I18nProvider, useT } from './i18n/useT.js'
 import { CenteredPage } from './components/CenteredPage.js'
@@ -110,9 +111,11 @@ const Boot = () => {
     )
   if (!config) return <CenteredPage><p role="status">{t('auth.loading')}</p></CenteredPage>
   return (
-    <AuthProvider platformOrigins={config.platformOrigins}>
-      <Gate config={config} />
-    </AuthProvider>
+    <ReportingProvider sentry={config.sentry}>
+      <AuthProvider platformOrigins={config.platformOrigins}>
+        <Gate config={config} />
+      </AuthProvider>
+    </ReportingProvider>
   )
 }
 

@@ -109,6 +109,17 @@ describe('settingsFromEnv', () => {
     expect(s.policy).toEqual({ connectSrc: [], platformOrigins })
     for (const bad of ['https:', '*.a.example.org', 'http://a.example.org', "'self'"]) expect(() => settingsFromEnv({ ...base, PLATFORM_ORIGINS: bad }), bad).toThrow(/platformOrigins/)
   })
+  it('gives Sentry to the app, and its origin without the key to the policy', () => {
+    const SENTRY_DSN = 'https://key@sentry.example.org/1'
+    const s = settingsFromEnv({ ...base, SENTRY_DSN, SENTRY_ENVIRONMENT: 'dev', SENTRY_FEEDBACK_ENABLED: 'true' })
+    expect(s.config.sentry).toEqual({ dsn: SENTRY_DSN, environment: 'dev', feedback: true })
+    expect(settingsFromEnv({ ...base, SENTRY_DSN }).config.sentry).toEqual({ dsn: SENTRY_DSN, feedback: false })
+    const csp = contentSecurityPolicy({ gatewayUrl: 'https://x', oidcAuthority: 'https://y', ...s.policy })
+    expect(csp).toContain('https://y https://sentry.example.org;')
+    expect(csp).not.toContain('key@')
+    expect(settingsFromEnv({ ...base, SENTRY_FEEDBACK_ENABLED: 'true' }).config).not.toHaveProperty('sentry')
+    expect(() => settingsFromEnv({ ...base, SENTRY_DSN: 'https://sentry.example.org/1' })).toThrow(/SENTRY_DSN/)
+  })
   it('names the missing value, and refuses a bad HSTS age', () => {
     expect(() => settingsFromEnv({})).toThrow(/GATEWAY_URL is required/)
     expect(() => settingsFromEnv({ GATEWAY_URL: 'x' })).toThrow(/OIDC_AUTHORITY is required/)

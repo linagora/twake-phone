@@ -1,3 +1,10 @@
+export interface SentryConfig {
+  dsn: string
+  environment?: string
+  /** Offers the feedback form. */
+  feedback?: boolean
+}
+
 /** Runtime configuration, served next to the app as config.json so one build runs on any platform. */
 export interface AppConfig {
   gatewayUrl: string
@@ -13,6 +20,8 @@ export interface AppConfig {
   platformOrigins?: string[]
   /** The origins of the Twake apps whose top bar frames `/embed/call`; `*` stands for one part of a host name. */
   barOrigins?: string[]
+  /** Where the errors of the app go; without it, nowhere. */
+  sentry?: SentryConfig
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null
@@ -21,6 +30,12 @@ const httpsOrigins = (name: string, value: unknown): string[] | undefined => {
   if (value === undefined) return undefined
   if (!Array.isArray(value) || !value.every((o): o is string => typeof o === 'string' && o.startsWith('https://'))) throw new Error(`config.json: ${name} must be a list of https origins`)
   return value
+}
+
+const sentryOf = (raw: unknown): SentryConfig | undefined => {
+  if (raw === undefined) return undefined
+  if (!isRecord(raw) || typeof raw.dsn !== 'string' || !/^https?:\/\/[^/]+@/.test(raw.dsn)) throw new Error('config.json: sentry.dsn must be a Sentry DSN')
+  return { dsn: raw.dsn, ...(typeof raw.environment === 'string' ? { environment: raw.environment } : {}), feedback: raw.feedback === true }
 }
 
 /** Validates what config.json says: a missing field is a deployment error, named as such. */
@@ -33,6 +48,7 @@ export const parseConfig = (raw: unknown): AppConfig => {
   if (typeof oidc.clientId !== 'string' || !oidc.clientId) throw new Error('config.json: oidc.clientId is required')
   if (contactsUrl !== undefined && (typeof contactsUrl !== 'string' || !/^https?:\/\//.test(contactsUrl))) throw new Error('config.json: contactsUrl must be an http(s) URL')
   const platformOrigins = httpsOrigins('platformOrigins', raw.platformOrigins)
+  const sentry = sentryOf(raw.sentry)
   return {
     gatewayUrl: gatewayUrl.replace(/\/+$/, ''),
     oidc: {
@@ -42,7 +58,8 @@ export const parseConfig = (raw: unknown): AppConfig => {
     },
     ...(contactsUrl ? { contactsUrl } : {}),
     ...(platformOrigins ? { platformOrigins } : {}),
-    ...(Array.isArray(raw.barOrigins) && raw.barOrigins.every((o): o is string => typeof o === 'string') ? { barOrigins: raw.barOrigins } : {})
+    ...(Array.isArray(raw.barOrigins) && raw.barOrigins.every((o): o is string => typeof o === 'string') ? { barOrigins: raw.barOrigins } : {}),
+    ...(sentry ? { sentry } : {})
   }
 }
 

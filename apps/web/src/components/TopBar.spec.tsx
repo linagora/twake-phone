@@ -7,14 +7,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { I18nProvider } from '../i18n/useT.js'
 import { TopBar } from './TopBar.js'
 
-const { auth, phone } = vi.hoisted(() => ({
+const { auth, phone, feedback } = vi.hoisted(() => ({
   auth: { platform: null as object | null},
-  phone: { state: 'registered', detail: null, soundBlocked: false, unblockAudio: vi.fn() }
+  phone: { state: 'registered', detail: null, soundBlocked: false, unblockAudio: vi.fn() },
+  feedback: { open: null as (() => void) | null }
 }))
 vi.mock('../auth/AuthProvider.js', () => ({
   useAuth: () => ({ state: { status: 'signed-in', user: { sub: 'alice', name: 'Alice Martin', email: 'alice@example.org' }, ...auth } })
 }))
 vi.mock('../gateway.js', () => ({ useGateway: () => ({ me: { id: 'alice', displayName: 'alice', extension: '101' } }) }))
+vi.mock('../feedback.js', () => ({ useFeedback: () => feedback.open }))
 vi.mock('../softphone.js', () => ({ usePhone: () => phone }))
 
 describe('TopBar', () => {
@@ -43,6 +45,7 @@ describe('TopBar', () => {
     phone.soundBlocked = false
     phone.state = 'registered'
     auth.platform = null
+    feedback.open = null
     onSignOut.mockClear()
     host = document.body.appendChild(document.createElement('div'))
     root = createRoot(host)
@@ -89,6 +92,15 @@ describe('TopBar', () => {
     act(() => tell('public'))
     act(() => at('twake-bar-user-button')!.click())
     expect(at('twake-bar-user-menu')?.textContent).toContain('alice@example.org')
+  })
+
+  it('offers the feedback form when the deployment has one', async () => {
+    await mount()
+    expect(at('feedback')).toBeNull()
+    feedback.open = vi.fn()
+    await mount()
+    act(() => at('feedback')!.click())
+    expect(feedback.open).toHaveBeenCalledOnce()
   })
 
   it('says when the phone does not work', async () => {

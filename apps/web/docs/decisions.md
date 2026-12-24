@@ -188,3 +188,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: such a trunk is saved and carries no call. Its administrator can correct a refusal, and can only wait for a confirmation.
 - Scope: `apps/web` (`pages/admin/Trunks.tsx`). `GET /admin/trunks/status` gives the list (`refused`).
+
+## 2026-12-24, [Tech] The app reports its errors to Sentry, and offers a feedback form
+
+- Decision: with `SENTRY_DSN`, the app sends the type and the stack of its errors, never their text, the clicks or the console. With `SENTRY_FEEDBACK_ENABLED=true`, "Give us feedback" is an entry of the help of the top bar and opens Sentry's form, through `@linagora/twake-feedback`. Sentry loads apart from the app, which never waits for it.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: the other Twake apps offer feedback that way. The text of an error, a click or a console line can hold a name or a number.
+- Scope: `apps/web` (`sentry.ts`, `feedback.tsx`, `components/TopBar.tsx`, `server/policy.mjs`)
