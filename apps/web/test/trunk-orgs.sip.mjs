@@ -165,12 +165,14 @@ try {
     await comesIn(beta.operator, beta.did.first, beta, acme)
   })
 
-  await step('while the database does not answer, a call to a number not read yet gets 503, and rings once it does', async () => {
+  await step('while the database does not answer, a call to a direct number gets 503, its organisation read before or not, and rings once it does', async () => {
+    await comesIn(acme.operator, acme.did.first, acme, beta)
     const locker = new pg.Client({ connectionString: DB_URL })
     await locker.connect()
     try {
       await locker.query('BEGIN')
       await locker.query('LOCK TABLE dids IN ACCESS EXCLUSIVE MODE')
+      await isRefused(acme.operator, acme.did.first, 503)
       await isRefused(acme.operator, second.first, 503)
       await isRefused(acme.operator, beta.did.first, 503, { ruri: second.first })
     } finally {
