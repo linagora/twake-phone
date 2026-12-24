@@ -160,3 +160,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: rezk2ll (platform team), 2026-12-24, for an app that keeps its own settings where the common settings are not enabled. The rest: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: the contacts and the top bar inside the app follow the platform. A choice of the app alone would leave two languages on one page.
 - Scope: `apps/web` (`platformLanguage.tsx`, `pages/Settings.tsx`). A change made in Twake shows at the next opening of the app.
+
+## 2026-12-24, [UI] The transfer form and the dialer share the keys of their search
+
+- Decision: Enter goes to the first person found once the search has answered, and Escape empties the field and brings the focus back to it. In the transfer form, the list is shorter, so that "Transfer now" and "Consult first" stay in sight. Completes "A call is transferred to someone found by name".
+- Decided by: Crash-- (CTO), 2026-12-24, in the review of #149, for the shared keys and the list. For the entry it completes: rezk2ll (platform team), 2026-12-24, for finding people by name; the two gestures of a transfer are a choice made while implementing, tested by Crash-- in the same review.
+- Why: two fields that look the same and take the same names answer the same keys.
+- Scope: `apps/web` (`usePeopleField.ts`, `pages/Dialer.tsx`, `components/CallPanel.tsx`, `ds/ResultList`).

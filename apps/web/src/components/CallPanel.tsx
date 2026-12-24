@@ -9,7 +9,7 @@ import type { Key } from '../i18n/index.js'
 import { useT } from '../i18n/useT.js'
 import { usePhone } from '../softphone.js'
 import { useColleague } from '../useColleague.js'
-import { usePeopleSearch } from '../usePeopleSearch.js'
+import { usePeopleField } from '../usePeopleField.js'
 import { describeCallError, describeConferenceError } from './callErrors.js'
 import { PeopleResults } from './PeopleResults.js'
 import { PersonAvatar } from './PersonAvatar.js'
@@ -657,10 +657,7 @@ const TransferForm = ({ call, onClose, onError }: { call: SoftCall; onClose: () 
   const [target, setTarget] = useState('')
   const [chosen, setChosen] = useState('')
   const [busy, setBusy] = useState(false)
-  const form = useRef<HTMLFormElement>(null)
-  const search = usePeopleSearch(/\p{L}/u.test(target) ? target : '')
-  const searchable = search.status !== 'off'
-  const searching = searchable && search.status !== 'idle'
+  const { form, field, search, searchable, searching, toFirstFound, onEscape } = usePeopleField(target, () => setTarget(''))
   const dialable = searching ? null : toDialTarget(target)
   const run = (fn: (target: string) => Promise<unknown>) => (e: SyntheticEvent) => {
     e.preventDefault()
@@ -678,17 +675,22 @@ const TransferForm = ({ call, onClose, onError }: { call: SoftCall; onClose: () 
       }
     })()
   }
-  // As in the dialer: Enter goes to the first person found, and transfers to nobody. On the key: a browser submits no
-  // form whose submit button is disabled, as it is during a search.
-  const toFirstFound = (e: KeyboardEvent<HTMLElement>) => {
+  // The people found push the two ways to transfer out of the window on a low screen.
+  const { length: found } = search.people
+  useEffect(() => {
+    if (found) form.current?.scrollIntoView({ block: 'nearest' })
+  }, [found, form])
+  // On the key: a browser submits no form whose submit button is disabled, as it is during a search.
+  const onEnter = (e: KeyboardEvent<HTMLElement>) => {
     if (e.key !== 'Enter' || !searching) return
     e.preventDefault()
-    form.current?.querySelector<HTMLElement>('li [role="button"]')?.focus()
+    toFirstFound()
   }
   return (
-    <form ref={form} tabIndex={-1} id={`transfer-form-${call.id}`} onSubmit={run(to => call.transfer(to))} data-testid="transfer-form">
+    <form ref={form} tabIndex={-1} id={`transfer-form-${call.id}`} onSubmit={run(to => call.transfer(to))} onKeyDown={onEscape} data-testid="transfer-form">
       <TextField
         id={`transfer-${call.id}`}
+        inputRef={field}
         label={t(searchable ? 'call.transferWho' : 'call.transferTarget')}
         type={searchable ? 'text' : 'tel'}
         fullWidth
@@ -700,7 +702,7 @@ const TransferForm = ({ call, onClose, onError }: { call: SoftCall; onClose: () 
           setTarget(e.target.value)
           setChosen('')
         }}
-        onKeyDown={toFirstFound}
+        onKeyDown={onEnter}
         disabled={busy}
       />
       {searching ? (
