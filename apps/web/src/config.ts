@@ -11,8 +11,6 @@ export interface AppConfig {
   contactsUrl?: string
   /** The Twake Workplaces the top bar may read, as CSP sources: `https://*.workplace.example.org`. */
   platformOrigins?: string[]
-  /** The origins of the Workplace app that frames this one (`isWorkplaceApp`): `https://*-phone.example.org`. */
-  workplaceApps?: string[]
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null
@@ -33,7 +31,6 @@ export const parseConfig = (raw: unknown): AppConfig => {
   if (typeof oidc.clientId !== 'string' || !oidc.clientId) throw new Error('config.json: oidc.clientId is required')
   if (contactsUrl !== undefined && (typeof contactsUrl !== 'string' || !/^https?:\/\//.test(contactsUrl))) throw new Error('config.json: contactsUrl must be an http(s) URL')
   const platformOrigins = httpsOrigins('platformOrigins', raw.platformOrigins)
-  const workplaceApps = httpsOrigins('workplaceApps', raw.workplaceApps)
   return {
     gatewayUrl: gatewayUrl.replace(/\/+$/, ''),
     oidc: {
@@ -42,8 +39,7 @@ export const parseConfig = (raw: unknown): AppConfig => {
       ...(typeof oidc.scope === 'string' ? { scope: oidc.scope } : {})
     },
     ...(contactsUrl ? { contactsUrl } : {}),
-    ...(platformOrigins ? { platformOrigins } : {}),
-    ...(workplaceApps ? { workplaceApps } : {})
+    ...(platformOrigins ? { platformOrigins } : {})
   }
 }
 

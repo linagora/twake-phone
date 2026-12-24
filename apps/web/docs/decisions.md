@@ -80,3 +80,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Crash-- (CTO), 2026-12-24
 - Why: one address for everyone and no frame, as for Twake Mail, Space and Chat.
 - Scope: `manifest`, `apps/web`. The platform needs its `apps.enable-standalone-apps` flag; without it, the menu of apps opens the address of the app on the person's workplace, which is empty.
+
+## 2026-12-24, [Product] The Workplace app that framed the phone is removed
+
+- Decision: `apps/workplace`, its `CALL` intent and its calls widget go away, with `packages/phone-widget` and `packages/phone-link`. Twake Phone no longer exchanges messages with a page around it: `WORKPLACE_APP_ORIGINS` does nothing, and the web server says so when it is still set. `FRAME_ANCESTORS` stays, for nobody by default: framed, the app has its own top bar, and signs in with a button that opens a popup. A widget may come back later, served by `apps/web`. Replaces "In the Workplace, the page around the app goes to sign in" and "The deployment names the Workplace app that frames the phone", and "Framed, the app shows no bar" of "The app has the top bar of the Twake apps" (all same date).
+- Decided by: Crash-- (CTO), 2026-12-24
+- Why: Twake Workplace opens the phone at its own address, so nothing frames it.
+- Scope: `apps/web`, `packages`, `.github/workflows/ci.yml`. Another app opens the phone on a number with a `?dial=` link (ADR 0031), which calls nobody. The rule of the log removed with `apps/workplace` stays (Quentin Valmori, 2026-12-24): the phone does not ask for `io.cozy.contacts` nor reads the address book to name a number; until Common Contacts has a search by number, a number that is not in the directory shows as a number.

@@ -3,8 +3,6 @@ import { createSdk, type Sdk } from '@linagora/twake-sdk'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { platformOf, retryPlatform } from './platform.js'
 
-const { framed } = vi.hoisted(() => ({ framed: vi.fn(() => false) }))
-vi.mock('../embedded.js', () => ({ isFramed: framed }))
 vi.mock('@linagora/twake-sdk', () => ({ createSdk: vi.fn(() => ({ status: 'waiting' })) }))
 
 const login = (userinfo: object, id_token: string | undefined = 'id-token') => ({ tokenSet: { access_token: 'a', id_token }, userinfo: { sub: 'alice', ...userinfo } }) as unknown as SignInResult
@@ -12,7 +10,6 @@ const login = (userinfo: object, id_token: string | undefined = 'id-token') => (
 describe('platformOf', () => {
   beforeEach(() => {
     vi.mocked(createSdk).mockClear()
-    framed.mockReturnValue(false)
   })
 
   const origins = ['https://*.example.org', 'https://workplace.example.com:8443']
@@ -33,12 +30,6 @@ describe('platformOf', () => {
     expect(platformOf(login({ workplaceFqdn: 'alice.example.org' }))).toBeNull()
     expect(createSdk).not.toHaveBeenCalled()
     for (const workplaceFqdn of ['a.b.example.org', 'Alice.Example.org', 'workplace.example.com:8443']) expect(platformOf(login({ workplaceFqdn }), origins), workplaceFqdn).not.toBeNull()
-  })
-
-  it('asks for none when the page around the app has the bar', () => {
-    framed.mockReturnValue(true)
-    expect(platformOf(login({ workplaceFqdn: 'alice.example.org' }), origins)).toBeNull()
-    expect(createSdk).not.toHaveBeenCalled()
   })
 })
 

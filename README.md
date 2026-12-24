@@ -37,7 +37,7 @@
 | Wazo | Messagerie vocale transcrite (LinTO) avec avis dans Twake Chat, SVI, files, groupes séquentiels, enregistrement et supervision |
 | Visio | Rejoindre une salle Meet par téléphone, appeler un numéro depuis une salle, passer un appel à deux en conférence |
 | Administration | Trunks, numéros, routes, droits, plafonds, webhooks, sans console |
-| Intégration | Webhooks signés (HMAC), CDR rapprochés avec OVHcloud, historique unifié, TwakePhone dans Twake Workplace (intent CALL, widget sans pile SIP) |
+| Intégration | Webhooks signés (HMAC), CDR rapprochés avec OVHcloud, historique unifié, TwakePhone dans la grille d'apps de Twake Workplace, liens `?dial=` depuis les autres apps |
 
 En partie : SaaS multi-tenant ([ADR 0036](docs/adr/0036-saas-pile-partagee.md) ; restent les trunks, Wazo et Meet par organisation) et haute disponibilité (OpenSIPS en actif/secours, [ADR 0037](docs/adr/0037-opensips-actif-secours.md), et plusieurs passerelles sur une base ; basculement réel non essayé).
 
@@ -115,7 +115,7 @@ Le développement avance par étapes, chacune fermée par des tests verts et une
 | 6 | Trunk, anti-fraude, plafonds, urgences par site | ✅ |
 | 7 | Administration sans console | ✅ |
 | 8 | Meet par téléphone, conférence, passage en visio | ✅ |
-| 9 | TwakePhone dans Twake Workplace : liens `tel:`, intent CALL, widget | 🟡 reste la présence dans Chat et la publication sur le registre Cozy |
+| 9 | TwakePhone dans Twake Chat et Twake Workplace : liens `tel:`, grille d'apps | 🟡 reste la présence dans Chat et la publication sur le registre Cozy |
 | 10 | Webhooks signés et OVHcloud *(fin du MVP web)* | ✅ contre un faux OVH, à essayer contre le vrai |
 | 11 | Wazo : messagerie transcrite, SVI, files, enregistrement, supervision, click-to-call | ✅ |
 
@@ -158,14 +158,14 @@ Toutes les variables (comptes, téléphonie, webhooks, OVHcloud, messagerie, par
 | `node apps/web/test/trunk.sip.mjs` | le trunk, l'anti-fraude et les urgences, sans navigateur, sur la même stack |
 | `yarn e2e:pilot` | un kit pilote déployé, depuis un navigateur |
 
-La CI joue `yarn test`, `yarn e2e:web`, l'e2e de Twake Workplace et le kit pilote à chaque PR ; `yarn e2e:sip` (trois navigateurs) et `trunk.sip.mjs` tournent sur main, chaque nuit, et sur une PR qui porte le label `e2e-sip`. Détail de chaque commande : [docs/TESTS.md](docs/TESTS.md).
+La CI joue `yarn test`, `yarn e2e:web` et le kit pilote à chaque PR ; `yarn e2e:sip` (trois navigateurs) et `trunk.sip.mjs` tournent sur main, chaque nuit, et sur une PR qui porte le label `e2e-sip`. Détail de chaque commande : [docs/TESTS.md](docs/TESTS.md).
 
 ## Organisation du dépôt
 
 ```
 apps/web                     l'app TwakePhone (React, twake-mui, OIDC, softphone)
 apps/gateway                 la Twake Telephony Gateway (Fastify, PostgreSQL, OpenAPI sur /docs)
-apps/workplace               la coquille Cozy dans Twake Workplace (intent CALL)
+manifest/                    l'entrée de TwakePhone dans la grille d'apps de Twake Workplace
 packages/telephony-types     modèle neutre : Call, Presence, Capabilities, MediaSession
 packages/provider-sdk        le contrat que chaque fournisseur implémente
 packages/telephony-client    SDK front : REST, WebSocket, E.164, conférences
@@ -175,8 +175,6 @@ packages/provider-wazo       Wazo : messagerie, lignes, enregistrement, supervis
 packages/provider-ovh        OVHcloud : renvoi de repli, CDR
 packages/conference-livekit  Meet et LiveKit SIP
 packages/transcription-linto transcription des messages par LinTO STT
-packages/phone-link          numéro cliquable (intent CALL) pour Twake Workplace
-packages/phone-widget        widget d'appel pour les autres apps Twake Workplace
 docker/                      stack SIP de dev : OpenSIPS, rtpengine, PostgreSQL, LiveKit, Wazo, LinTO, Synapse
 docker/pilot/                kit pilote : tout le MVP sur une machine, HTTPS par Caddy
 docs/                        architecture, configuration, tests, plan ; docs/adr/ : une décision par fichier

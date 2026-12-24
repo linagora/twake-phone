@@ -1,6 +1,6 @@
 # ADR 0006 : application web autonome, Twake Chat l'affiche sans pile SIP
 
-Date : 2026-10-13. Révisé : 2026-11-14. État : acceptée. Remplacé par : aucun. Décidé dans le fil de discussion du projet du 13 octobre 2026.
+Date : 2026-10-13. Révisé : 2026-12-24. État : acceptée. Remplacé par : aucun. Décidé dans le fil de discussion du projet du 13 octobre 2026.
 
 ## Contexte
 
@@ -11,9 +11,9 @@ Le POC est une app Cozy dans Twake Workplace. Le besoin vise Twake Chat (Matrix)
 - TwakePhone est une application web React autonome (`apps/web`), sur son propre domaine, authentifiée par OIDC (PKCE) sur LemonLDAP::NG (`apps/web/src/auth/oidc.ts`).
 - Twake Chat l'intègre plus tard (étape 9) par la grille d'apps, un widget Matrix, les liens `tel:`, une carte d'appel to-device et la présence. Le code de Twake Chat reste sans SIP.
 - L'app Phone du POC (`apps/phone`, Cozy) est remplacée par `apps/web` à l'étape 2 et retirée du dépôt à la PR 3c.
-- `phone-link` et `phone-widget` restent utilisables pour Twake Workplace.
+- Twake Workplace ouvre l'app à son adresse (`manifest/`). `phone-link` et `phone-widget` sont retirés le 2026-12-24 ([décision](../../apps/web/docs/decisions.md)).
 - CSP (`frame-ancestors`, `connect-src` vers la passerelle et le WSS) réglée à l'étape 2.
-- Suite : ADR 0031 (lien `tel:`), 0032 (coquille Cozy dans Workplace), 0034 (widget télécommande).
+- Suite : ADR 0031 (lien `tel:`), 0032 (coquille Cozy dans Workplace) et 0034 (widget télécommande), toutes deux remplacées.
 
 ## Compromis
 
@@ -27,4 +27,4 @@ Le POC est une app Cozy dans Twake Workplace. Le besoin vise Twake Chat (Matrix)
 
 ## Code
 
-`apps/web`, `packages/phone-link`, `packages/phone-widget`.
+`apps/web`, `manifest/`.

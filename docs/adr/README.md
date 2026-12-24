@@ -17,7 +17,6 @@ Une décision, un fichier, numéroté dans l'ordre où elle a été prise. Un AD
 | Caddy (pilote) | TLS et routage par chemin d'un domaine unique | une machine, un nom, WSS par le port 443 | pilote seulement, une machine | Apache-2.0 ([source](https://github.com/caddyserver/caddy)) | [0012](0012-pilote-un-domaine.md) |
 | LinTO | transcription des messages vocaux | solution libre de Linagora | message transcrit, texte lu par le titulaire seul | AGPL-3.0 ([source](https://github.com/linto-ai/linto-stt)) | [0023](0023-transcription-linto-bot-matrix.md) |
 | API OVH | renvoi de repli des lignes, relevé des CDR | l'opérateur du pilote | non vérifié contre le vrai OVH | service commercial, sans objet | [0021](0021-provider-ovh.md) |
-| Coquille Cozy | TwakePhone dans Twake Workplace | l'app tourne dans Workplace sans second écran | encadrée dans un cadre, connexion par fenêtre | AGPL-3.0 du dépôt ; cozy-stack non vérifié | [0032](0032-twakephone-dans-twake-workplace.md) |
 
 Limites communes aujourd'hui : le chemin d'appel sépare les organisations par domaine SIP (`use_domain 1`, ADR 0036), mais une base OpenSIPS ne tient les trunks que d'un tenant et un seul tenant est créé chez Wazo. Redondance : un OpenSIPS actif et un secours (ADR 0037), un seul à la fois ; un rtpengine ou une liste, une ou plusieurs passerelles, une base ; les enregistrements `usrloc` sont en mémoire. Pas de mesure de charge : aucune capacité n'est annoncée.
 
@@ -54,9 +53,9 @@ Limites communes aujourd'hui : le chemin d'appel sépare les organisations par d
 | [0029](0029-enregistrement-supervision-wazo.md) | Enregistrement et supervision des appels qui ont un canal Wazo, par l'AMI (`MixMonitor`, `ChanSpy`) | proposée |
 | [0030](0030-deux-interfaces-rtpengine.md) | Deux interfaces rtpengine, `internal` et `external`, choisies à chaque offre | proposée |
 | [0031](0031-integration-twake-chat-liens-tel.md) | Twake Chat ouvre TwakePhone sur `/?dial=` : numéro rempli, jamais composé par le lien seul | proposée |
-| [0032](0032-twakephone-dans-twake-workplace.md) | TwakePhone dans Workplace par une coquille Cozy ; intent `CALL` qui remplit le clavier | proposée |
+| [0032](0032-twakephone-dans-twake-workplace.md) | TwakePhone dans Workplace par une coquille Cozy ; intent `CALL` qui remplit le clavier | remplacée par les [décisions de l'app web](../../apps/web/docs/decisions.md) |
 | [0033](0033-click-to-call-par-wazo.md) | Click-to-call : Wazo sonne la ligne (`Originate`), puis `Dial` vers la cible sous l'autorisation d'OpenSIPS | acceptée |
-| [0034](0034-widget-telecommande.md) | Le widget est une télécommande de la fenêtre Twake Phone, relayée par la coquille ; pas de softphone | acceptée |
+| [0034](0034-widget-telecommande.md) | Le widget est une télécommande de la fenêtre Twake Phone, relayée par la coquille ; pas de softphone | remplacée par les [décisions de l'app web](../../apps/web/docs/decisions.md) |
 | [0035](0035-cluster-de-dev.md) | Clusters de la dev : images publiées sur Harbor par la CI ; pile SIP et média en réseau de l'hôte sur le cluster média, TLS et liens entre clusters à confirmer | proposée |
 | [0036](0036-saas-pile-partagee.md) | SaaS : une pile partagée, un domaine SIP et un tenant Wazo par organisation, clés `(tenant, poste)` ; restent les trunks, Wazo et Meet par organisation | acceptée, code aligné en partie |
 | [0037](0037-opensips-actif-secours.md) | OpenSIPS en actif/secours : un seul actif, `usrloc` en mémoire, navigateurs réenregistrés, dialogues relus en base, enregistrement du trunk sur l'actif seul | acceptée |

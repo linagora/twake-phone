@@ -313,9 +313,6 @@ modparam("dispatcher", "ds_ping_from", "sip:keepalive@${SIP_DOMAIN}")
 modparam("dispatcher", "ds_probing_sock", "udp:${TRUNK_LISTEN_IP}:${TRUNK_PORT}")
 modparam("dispatcher", "options_reply_codes", "401,403,404,405,407,500,501,503")
 modparam("dispatcher", "persistent_state", 0)
-# The set of the trunk server a request on the trunk socket came from (ds_is_in_list without a set): whose trunk it is
-# (route[trunk_in]).
-modparam("dispatcher", "setid_pvar", "$var(ds_set)")
 loadmodule "dialplan.so"
 modparam("dialplan", "db_url", "${OPENSIPS_DB_URL}")
 # The trunk's credentials, read with it for each outbound call (route[trunk_out]): uac_auth() answers the operator's
@@ -624,6 +621,9 @@ route {
 			$avp(tenant) = $dlg_val(tenant);
 			$avp(domain) = $dlg_val(domain);
 		}
+		# Declared by the trunk of another organisation only: a stranger to this call.
+		if ($socket_in(ip) == "${TRUNK_LISTEN_IP}" && $socket_in(port) == ${TRUNK_PORT} && $avp(tenant) != NULL && !ds_is_in_list("$si", 0, -1, "default", 0, "tenant=$avp(tenant)"))
+			$var(stranger) = 1;
 		# From an address the trunk does not declare: only the operator's side of one of its calls, and only what a
 		# media gateway or SBC sends in it (hang up, renegotiate the media, acknowledge).
 		if ($var(stranger) == 1) {
@@ -2336,27 +2336,75 @@ route[trunk_in] {
 			$var(from_number) = "anonymous";
 		}
 	}
-	# Whose direct numbers (ADR 0036): the organisation of the trunk whose server sent the call, that the Gateway names in
-	# each of its rows of `dispatcher` (attrs tenant=<id>), by its domain; cached 60 s.
-	$var(ds_set) = "";
-	$var(tt_dom) = "";
-	if (ds_is_in_list("$si", 0) && $var(ds_set) =~ "^[0-9]{1,9}$") {
-		$var(tt_key) = "trunk_dom:" + $var(ds_set);
-		if (!cache_fetch("local", "$var(tt_key)", $var(tt_dom))) {
-			$var(tt_dom) = "";
-			# The last answer kept without expiry, read only while the database does not answer (as in route[tenant]).
-			if (sql_query_one("SELECT sd.domain FROM dispatcher d JOIN sip_domains sd ON sd.tenant_id = substr(d.attrs, 8) WHERE d.setid = $var(ds_set) AND d.attrs LIKE 'tenant=%' ORDER BY sd.domain LIMIT 1", "$var(tt_dom)")) {
-				cache_store("local", "$var(tt_key)", "$var(tt_dom)", 60);
-				cache_store("local", "last$var(tt_key)", "$var(tt_dom)", 0);
-			} else if ($rc == -2) {
-				cache_remove("local", "last$var(tt_key)");
-			} else if (!cache_fetch("local", "last$var(tt_key)", $var(tt_dom))) {
-				$var(tt_dom) = "";
+	# Whose call this is (ADR 0036): the organisation that has the number called among its direct numbers, provided one of
+	# its own trunks declares the address the call comes from (`attrs` of `dispatcher`, tenant=<id>). Never the address
+	# alone: two organisations may have the same operator. While the database does not answer, as last read. The second
+	# number is for a first that nobody has: an owner whose trunks do not declare the address ends the search.
+	$var(tt_found) = 0;
+	$var(tt_unread) = 0;
+	$var(tt_i) = 0;
+	# The Request-URI's number first, unless it is the user a trunk of the To's organisation registers (the binding the
+	# operator calls): it may read as the number of another organisation. Below, did_query orders them the same way.
+	$var(ru_user) = "";
+	if ($rU =~ "^[A-Za-z0-9._+-]{1,64}$")
+		$var(ru_user) = $rU;
+	$var(tt_login) = "0";
+	if ($var(ru_user) != "" && $var(n1) != "" && $var(n2) != "" && $var(n1) != $var(n2)) {
+		$var(tt_key) = "did_org:" + $var(ru_user) + ">" + $var(n2);
+		if (!cache_fetch("local", "$var(tt_key)", $var(tt_login))) {
+			if (sql_query_one("SELECT CASE WHEN EXISTS (SELECT 1 FROM sip_domains sd JOIN trunks b ON b.tenant_id = sd.tenant_id JOIN dids d ON d.tenant_id = sd.tenant_id WHERE b.reg_aor <> '' AND b.auth_username = '$var(ru_user)' AND length(d.first_number) = length('$var(n2)') AND '$var(n2)' BETWEEN d.first_number AND d.last_number) THEN '1' ELSE '0' END", "$var(tt_login)"))
+				cache_store("local", "$var(tt_key)", "$var(tt_login)", 60);
+			else {
+				$var(tt_unread) = 1;
+				$var(tt_i) = 2;
 			}
 		}
 	}
-	if (!route(tenant, $var(tt_dom))) {
-		xlog("L_WARN", "trunk: call $ci from $si:$sp refused, its trunk is no organisation's (dispatcher attrs)\n");
+	while ($var(tt_i) < 2 && $var(tt_found) == 0) {
+		$var(tt_num) = $var(n1);
+		if (($var(tt_i) == 0 && $var(tt_login) == "1") || ($var(tt_i) == 1 && $var(tt_login) != "1"))
+			$var(tt_num) = $var(n2);
+		$var(tt_i) = $var(tt_i) + 1;
+		if ($var(tt_num) != "") {
+			$var(tt_key) = "did_org:" + $var(tt_num);
+			$var(tt_org) = "";
+			if (!cache_fetch("local", "$var(tt_key)", $var(tt_org))) {
+				$var(tt_org) = "";
+				if (sql_query_one("SELECT d.tenant_id, sd.domain FROM dids d JOIN sip_domains sd ON sd.tenant_id = d.tenant_id WHERE length(d.first_number) = length('$var(tt_num)') AND '$var(tt_num)' BETWEEN d.first_number AND d.last_number ORDER BY d.suffix_digits, sd.domain LIMIT 1", "$var(tt_id);$var(tt_dom)")) {
+					$var(tt_org) = $var(tt_id) + "|" + $var(tt_dom);
+					cache_store("local", "$var(tt_key)", "$var(tt_org)", 60);
+					cache_store("local", "last$var(tt_key)", "$var(tt_org)", 0);
+				} else if ($rc == -2) {
+					cache_store("local", "$var(tt_key)", "|", 10);
+					cache_remove("local", "last$var(tt_key)");
+				} else if (!cache_fetch("local", "last$var(tt_key)", $var(tt_org))) {
+					# The other number never decides for one that was not read: it may be another organisation's.
+					$var(tt_org) = "";
+					$var(tt_unread) = 1;
+					$var(tt_i) = 2;
+				}
+			}
+			$var(tt_id) = $(var(tt_org){s.select,0,|});
+			$var(tt_dom) = $(var(tt_org){s.select,1,|});
+			if ($var(tt_id) =~ "^[A-Za-z0-9._:-]{1,128}$") {
+				$var(tt_i) = 2;
+				if (ds_is_in_list("$si", 0, -1, "default", 0, "tenant=$var(tt_id)")) {
+					if (route(tenant, $var(tt_dom)))
+						$var(tt_found) = 1;
+					else
+						$var(tt_unread) = 1;
+				}
+			}
+		}
+	}
+	# Not a 404, which tells the operator that the number does not exist.
+	if ($var(tt_found) == 0 && $var(tt_unread) == 1) {
+		xlog("L_WARN", "trunk: call $ci from $si:$sp refused, whose direct number it is could not be read\n");
+		send_reply(503, "Service Unavailable");
+		exit;
+	}
+	if ($var(tt_found) == 0) {
+		xlog("L_WARN", "trunk: call $ci from $si:$sp refused, to no direct number of an organisation whose trunk declares this address\n");
 		send_reply(404, "Not Found");
 		exit;
 	}
@@ -2390,10 +2438,6 @@ route[trunk_in] {
 		sl_reply_error();
 		exit;
 	}
-	# The Request-URI's number first, unless it is the user a trunk registers (the binding it calls): the To's then.
-	$var(ru_user) = "";
-	if ($rU =~ "^[A-Za-z0-9._+-]{1,64}$")
-		$var(ru_user) = $rU;
 	# With the number's target: its fallback (step 6b, the direct number's own, else its trunk's), what it is (an
 	# extension not in "do not disturb", else a ring group, else nothing), the members of the group not in "do not
 	# disturb" (in their order, separated by |), and whether the target is anyone's (an account or a group: a number
@@ -2431,8 +2475,11 @@ route[trunk_in_loaded] {
 		sql_query_one("$avp(did_query)", "$avp(did_target);$avp(t_codecs);$avp(fb_target);$avp(fb_kind);$avp(fb_members);$avp(did_assigned)");
 		$var(did_rc) = $rc;
 	}
-	if ($var(did_rc) < 0 && $var(did_rc) != -2)
+	if ($var(did_rc) < 0 && $var(did_rc) != -2) {
 		xlog("L_WARN", "call $ci: direct numbers not read ($var(did_rc))\n");
+		t_reply(503, "Service Unavailable");
+		exit;
+	}
 	if ($var(did_rc) < 0 || $avp(did_target) == NULL || !($avp(did_target) =~ "^[A-Za-z0-9._+-]{1,64}$")) {
 		t_reply(404, "Not Found");
 		exit;
