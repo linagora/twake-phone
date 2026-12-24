@@ -453,6 +453,13 @@ export interface TrunkStatus {
   servers: { address: string; state: TrunkServerState }[]
 }
 
+/** A trunk that is saved but that the SIP server's provider refuses: it carries no call until it is corrected. `code` is stable, `message` is in English. */
+export interface TrunkRefusal {
+  id: string
+  code?: string
+  message: string
+}
+
 /**
  * Direct numbers (SDA/DID): one E.164 number or a range of them (same length, at most 10 000) and where their calls
  * go: an extension or a group (`target`), or the extension that ends with the last `suffixDigits` digits of the number
