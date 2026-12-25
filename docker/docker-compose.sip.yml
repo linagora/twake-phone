@@ -551,10 +551,10 @@ services:
       # The database connections of each SIP process for its asynchronous reads (1 to 32): PostgreSQL's max_connections
       # must hold ten times as many and more (above). trunk.sip.mjs lowers it a moment to play what happens past them.
       DB_MAX_ASYNC_CONNECTIONS: ${DB_MAX_ASYNC_CONNECTIONS:-8}
-      # The requests a phone may send in 2 s before its next ones are dropped (ADR 0036): each phone is counted by the
-      # address and port it sends from. A phone of the e2e or of trunk.sip.mjs places its calls in bursts that pass 60.
+      # The requests a phone may send in 2 to 3 s before its next ones are dropped (ADR 0036): each phone is counted by
+      # the address and port it sends from. A phone of the e2e or of trunk.sip.mjs places its calls in bursts that pass 60.
       PHONE_DENSITY: ${PHONE_DENSITY:-1000}
-      # The new requests one address may send in 2 s (0: not counted). Every phone of the tests sends from 127.0.0.1.
+      # The new requests one address may send in 2 to 3 s (0: not counted). Every phone of the tests sends from 127.0.0.1.
       PHONE_ADDRESS_DENSITY: ${PHONE_ADDRESS_DENSITY:-0}
       # The same on the trunk socket (60 to 100000).
       TRUNK_DENSITY: ${TRUNK_DENSITY:-600}
