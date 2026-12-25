@@ -1,8 +1,8 @@
 import { Alert, Button, List, Stack, Typography } from '@linagora/twake-mui'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import type { AdminUser, EmergencySite, Trunk } from '@twake/telephony-client'
-import { CheckGroup, ConfirmDelete, NoteLine, ProblemSummary, Section, SelectField, TextField, useFocusLater, useProblem, type Note } from '../../admin/ui.js'
-import { SITE_FIELDS, checkSite, emptySite, refusalStatus, siteForm, siteRefusal, type Problems, type SiteField, type SiteForm } from '../../admin/validate.js'
+import { CheckGroup, ConfirmDelete, NoteLine, ProblemSummary, ReadState, Section, SelectField, TextField, useFocusLater, useProblem, type Note } from '../../admin/ui.js'
+import { SITE_FIELDS, checkSite, emptySite, readProblem, refusalStatus, siteForm, siteRefusal, type Problem, type Problems, type SiteField, type SiteForm } from '../../admin/validate.js'
 import { EntityRow, Fact, Facts } from '../../ds/EntityRow/EntityRow.js'
 import { formatNumber } from '../../format.js'
 import { useGateway } from '../../gateway.js'
@@ -21,6 +21,7 @@ export const Sites = () => {
   const focusLater = useFocusLater()
   const { client } = useGateway()
   const [sites, setSites] = useState<EmergencySite[] | null>(null)
+  const [unread, setUnread] = useState<Problem | null>(null)
   const [trunks, setTrunks] = useState<Trunk[]>([])
   const [users, setUsers] = useState<AdminUser[]>([])
   const [unavailable, setUnavailable] = useState(false)
@@ -37,16 +38,21 @@ export const Sites = () => {
         setSites(s.items)
         setTrunks(tr.items)
         setUsers(u.items)
+        setUnread(null)
         // A new site is on the first trunk, unless another one is chosen.
         setForm(f => (f.trunkId || !tr.items[0] ? f : { ...f, trunkId: tr.items[0].id }))
       },
       (err: unknown) => {
         if (statusOf(err) === 501 || statusOf(err) === 404) setUnavailable(true)
-        else setNote({ kind: 'error', text: t('admin.loadError') })
+        else setUnread(readProblem(err))
       }
     )
-  }, [client, t])
+  }, [client])
   useEffect(load, [load])
+  const retry = () => {
+    setUnread(null)
+    load()
+  }
 
   const set =
     <K extends keyof SiteForm>(key: K) =>
@@ -161,6 +167,7 @@ export const Sites = () => {
         <Typography component="p" gutterBottom>
           {t('admin.site.help')}
         </Typography>
+        <ReadState ready={sites !== null} problem={unread} onRetry={retry} />
         {sites === null ? null : sites.length ? (
           <List aria-label={t('admin.site.list')}>
             {sites.map(site => (
@@ -194,8 +201,8 @@ export const Sites = () => {
           </Typography>
         )}
       </Section>
-      <Section id="site-form" title={editing ? t('admin.site.edit', { id: editing.id }) : t('admin.site.new')}>
-        {sites !== null && !trunks.length ? (
+      <Section id="site-form" ready={sites !== null} title={editing ? t('admin.site.edit', { id: editing.id }) : t('admin.site.new')}>
+        {!trunks.length ? (
           <Alert severity="info" role="status">{t('admin.site.noTrunk')}</Alert>
         ) : (
           <form onSubmit={e => void save(e)} noValidate aria-labelledby="site-form">

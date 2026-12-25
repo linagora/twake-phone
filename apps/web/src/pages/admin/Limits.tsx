@@ -2,7 +2,7 @@ import { Alert, Button, FormControl, FormHelperText, FormLabel, Grid, Stack, Tex
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { FRAUD_PARAMS, OUTBOUND_CAPS, type FraudRule, type OutboundSettings } from '@twake/telephony-client'
 import { CapFields } from '../../admin/CapFields.js'
-import { FieldError, NoteLine, useLatest, ProblemSummary, Section, useFocusLater, useProblem, type Note } from '../../admin/ui.js'
+import { FieldError, NoteLine, ProblemSummary, ReadState, Section, useFocusLater, useProblem, type Note } from '../../admin/ui.js'
 import {
   LIMITS_FIELDS,
   capsForm,
@@ -10,6 +10,7 @@ import {
   checkFraud,
   fraudForm,
   limitsRefusal,
+  readProblem,
   refusalCode,
   sameValue,
   type CapForm,
@@ -174,8 +175,8 @@ export const Limits = () => {
   const say = useProblem()
   const focusLater = useFocusLater()
   const { client } = useGateway()
-  const words = useLatest(t)
   const [settings, setSettings] = useState<OutboundSettings | null>(null)
+  const [unread, setUnread] = useState<Problem | null>(null)
   const [form, setForm] = useState<LimitsForm | null>(null)
   const [unavailable, setUnavailable] = useState(false)
   const [problems, setProblems] = useState<Partial<Record<LimitsField, Problem>>>({})
@@ -185,14 +186,19 @@ export const Limits = () => {
   const show = useCallback((s: OutboundSettings) => {
     setSettings(s)
     setForm(limitsForm(s))
+    setUnread(null)
   }, [])
   const read = useCallback(() => {
     client.getOutbound().then(show, (err: unknown) => {
       if (statusOf(err) === 501 || statusOf(err) === 404) setUnavailable(true)
-      else setNote({ kind: 'error', text: words.current('admin.loadError') })
+      else setUnread(readProblem(err, 'admin.loadError'))
     })
-  }, [client, show, words])
+  }, [client, show])
   useEffect(read, [read])
+  const retry = () => {
+    setUnread(null)
+    read()
+  }
   /** What was typed for a cap, or for a threshold, in words. */
   const capText = (c: CapForm) => (c.mode === 'value' ? c.value : t(c.mode === 'none' ? 'admin.cap.none' : 'admin.limits.typedDefault'))
   const thresholdText = (x: ThresholdForm) =>
@@ -280,7 +286,10 @@ export const Limits = () => {
   if (!settings || !form)
     return (
       <Section id="limits" title={t('admin.nav.limits')}>
-        <NoteLine note={note ?? { kind: 'ok', text: t('admin.loading') }} />
+        <Typography component="p" gutterBottom>
+          {t('admin.limits.help')}
+        </Typography>
+        <ReadState ready={false} problem={unread} onRetry={retry} />
       </Section>
     )
   return (
@@ -288,6 +297,7 @@ export const Limits = () => {
       <Typography component="p" gutterBottom>
         {t('admin.limits.help')}
       </Typography>
+      <ReadState ready problem={unread} onRetry={retry} />
       <form onSubmit={e => void save(e)} noValidate aria-labelledby="limits">
         <ProblemSummary count={Object.keys(problems).length} />
         <CapFields

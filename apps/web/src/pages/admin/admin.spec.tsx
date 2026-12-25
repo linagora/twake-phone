@@ -181,6 +181,48 @@ describe('the administration screens (step 7)', () => {
     expect($('nav a[aria-current="page"]')?.textContent).toBe('Alertes')
   })
 
+  it.each([
+    ['trunks', 'listTrunks', <Trunks />, 'La liste', 'Aucun trunk', 'trunk-form'],
+    ['numbers', 'listDids', <Numbers />, 'La liste', 'Aucun numéro direct', 'did-form'],
+    ['sites', 'listSites', <Sites />, 'La liste', 'Aucun site', 'site-form'],
+    ['groups', 'listGroups', <RingGroups />, 'La liste', 'Aucun groupe', 'group-form'],
+    ['flows', 'listFlows', <CallFlows />, 'La liste', 'Aucun parcours', 'flow-form'],
+    ['alerts', 'listAlerts', <Alerts />, 'La liste', 'Aucune alerte', null],
+    ['webhooks', 'listWebhooks', <Webhooks />, 'La liste', 'Aucun abonnement', 'webhook-form'],
+    ['limits', 'getOutbound', <Limits />, 'Les informations', "Enregistrer les plafonds et les seuils", null],
+    ['rights', 'getOutbound', <Rights />, 'Les informations', 'Nouveau profil', null]
+  ])('says that %s are being read, then that they could not be, in their place, and reads them again when asked', async (path, method, element, what, shown, form) => {
+    let fail: (err: Error) => void = () => undefined
+    const answer = method === 'getOutbound' ? outbound() : { items: [] }
+    const read = vi
+      .fn(async (): Promise<unknown> => answer)
+      .mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)))
+    gateway = {
+      client: client({ getWebhookDomains: vi.fn(async () => ({ domains: [] })), listWebhooks: vi.fn(async () => ({ items: [] })), [method]: read }),
+      me: { id: 'alice', displayName: 'Alice', features: { admin: true } },
+      meError: null
+    }
+    await render(`/admin/${path}`, element)
+    expect([...host.querySelectorAll('[role="status"]')].map(s => s.textContent)).toContain('Chargement…')
+    expect(text()).not.toContain(shown)
+    await act(async () => fail(new Error('network down')))
+    await flush()
+    const alert = $('[role="alert"]')
+    expect(alert?.textContent).toContain(`${what} n'`)
+    const section = alert?.closest('section')
+    expect(section).toBeTruthy()
+    expect(text()).not.toContain("L'enregistrement a échoué")
+    expect(text()).not.toContain('Chargement…')
+    if (form) expect($(`[aria-labelledby="${form}"]`)).toBeNull()
+    click(button(alert!, 'Réessayer'))
+    await flush()
+    expect(read).toHaveBeenCalledTimes(2)
+    expect($('[role="alert"]')).toBeNull()
+    expect(text()).toContain(shown)
+    if (form) expect($(`[aria-labelledby="${form}"]`)).not.toBeNull()
+    expect(document.activeElement?.closest('section')).toBe(section)
+  })
+
   it('says what is wrong next to each field before sending, the focus on the first one', async () => {
     const setTrunk = vi.fn()
     gateway = { client: client({ setTrunk }), me: { id: 'alice', displayName: 'Alice', features: { admin: true } }, meError: null }

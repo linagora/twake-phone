@@ -1,8 +1,8 @@
 import { Button, List, Stack, Typography } from '@linagora/twake-mui'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { FRAUD_PARAMS, OUTBOUND_CAPS, TRUNK_OUTBOUND_CLASSES, type AdminAlert, type AdminUser, type AlertFilter } from '@twake/telephony-client'
-import { CheckBox, NoteLine, Section, SelectField, useLatest, useProblem, useRefresh, type Note } from '../../admin/ui.js'
-import { refusalCode, refusalOf, refusalStatus } from '../../admin/validate.js'
+import { CheckBox, NoteLine, ReadState, Section, SelectField, useProblem, useRefresh, type Note } from '../../admin/ui.js'
+import { readProblem, refusalCode, refusalOf, refusalStatus, type Problem } from '../../admin/validate.js'
 import { EntityRow, Fact, Facts } from '../../ds/EntityRow/EntityRow.js'
 import { useGateway } from '../../gateway.js'
 import type { Key } from '../../i18n/index.js'
@@ -116,6 +116,8 @@ export const Alerts = () => {
   }>(INITIAL)
   const [shown, setShown] = useState(filter)
   const [items, setItems] = useState<AdminAlert[] | null>(null)
+  // The read that failed, with the filter it was for: "try again" asks the same.
+  const [unread, setUnread] = useState<{ problem: Problem; of: typeof filter } | null>(null)
   const [next, setNext] = useState<string | undefined>()
   const [users, setUsers] = useState<AdminUser[]>([])
   const [busy, setBusy] = useState(false)
@@ -128,7 +130,6 @@ export const Alerts = () => {
   const [extended, setExtended] = useState(false)
   // Read again on its own unless asked not to (RGAA 13.8, review 7 bis n°5).
   const [auto, setAuto] = useState(true)
-  const words = useLatest(say)
   // Each read is numbered: only the answer of the last one asked is shown, a page, a filter or a read of the screen
   // answered late never replaces what was asked after it (review 7 bis, n°4).
   const reads = useRef(0)
@@ -155,6 +156,7 @@ export const Alerts = () => {
       return client.listAlerts(query(f)).then(
         r => {
           if (mine !== reads.current) return
+          setUnread(null)
           // Read on its own, and the focus went into the list meanwhile: nothing moves under it (review 7 ter, n°8).
           if (onItsOwn && list.current?.contains(document.activeElement)) return
           setItems(r.items)
@@ -163,15 +165,11 @@ export const Alerts = () => {
           setExtended(false)
         },
         (err: unknown) => {
-          if (mine === reads.current)
-            setNote({
-              kind: 'error',
-              text: words.current(refusalOf(err, () => undefined).problem)!
-            })
+          if (mine === reads.current) setUnread({ problem: readProblem(err), of: f })
         }
       )
     },
-    [client, query, words]
+    [client, query]
   )
   useEffect(() => {
     void read(INITIAL)
@@ -181,6 +179,7 @@ export const Alerts = () => {
   const asking = <T,>(run: () => Promise<T>) => {
     asked.current++
     setBusy(true)
+    setUnread(null)
     return run().finally(() => {
       asked.current--
       setBusy(false)
@@ -227,11 +226,7 @@ export const Alerts = () => {
           setFocusAt({ at: from })
         },
         (err: unknown) => {
-          if (mine === reads.current)
-            setNote({
-              kind: 'error',
-              text: say(refusalOf(err, () => undefined).problem)!
-            })
+          if (mine === reads.current) setNote({ kind: 'error', text: say(readProblem(err))! })
         }
       )
     )
@@ -321,6 +316,7 @@ export const Alerts = () => {
           </Button>
         </Stack>
       </form>
+      <ReadState ready={items !== null} problem={unread?.problem ?? null} onRetry={() => void asking(() => read(unread?.of ?? shown))} />
       {items === null ? null : items.length ? (
         <List aria-label={t('admin.alert.list')} ref={list}>
           {items.map((a, i) => (
@@ -364,9 +360,11 @@ export const Alerts = () => {
             {t('admin.alert.more')}
           </Button>
         ) : null}
-        <Button variant="outlined" onClick={refresh} disabled={busy}>
-          {t('admin.alert.refresh')}
-        </Button>
+        {items ? (
+          <Button variant="outlined" onClick={refresh} disabled={busy}>
+            {t('admin.alert.refresh')}
+          </Button>
+        ) : null}
       </Stack>
       <CheckBox id="alerts-auto" label={t('admin.alert.auto', { seconds: ALERTS_REFRESH_MS / 1000 })} hint={t('admin.alert.autoHint')} checked={auto} onChange={setAuto} />
       <NoteLine note={note} />

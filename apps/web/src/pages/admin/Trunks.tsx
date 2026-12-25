@@ -19,8 +19,8 @@ import {
 } from '@twake/telephony-client'
 import { TargetList } from '../../admin/TargetList.js'
 import { targetLabel, useTargets } from '../../admin/targets.js'
-import { CheckBox, CheckGroup, ConfirmDelete, NoteLine, ProblemSummary, Section, SelectField, TextField, useFocusLater, useProblem, useRefresh, type Note } from '../../admin/ui.js'
-import { TRUNK_FIELDS, checkTrunk, droppedOperatorLines, emptyTrunk, newOperatorLines, passwordNeededAgain, refusalStatus, refusalWords, trunkForm, trunkRefusal, type Problems, type TrunkField, type TrunkForm } from '../../admin/validate.js'
+import { CheckBox, CheckGroup, ConfirmDelete, NoteLine, ProblemSummary, ReadState, Section, SelectField, TextField, useFocusLater, useProblem, useRefresh, type Note } from '../../admin/ui.js'
+import { TRUNK_FIELDS, checkTrunk, droppedOperatorLines, emptyTrunk, newOperatorLines, passwordNeededAgain, readProblem, refusalStatus, refusalWords, trunkForm, trunkRefusal, type Problem, type Problems, type TrunkField, type TrunkForm } from '../../admin/validate.js'
 import { EntityRow, Fact, Facts } from '../../ds/EntityRow/EntityRow.js'
 import { useGateway } from '../../gateway.js'
 import type { Key } from '../../i18n/index.js'
@@ -350,6 +350,7 @@ export const Trunks = () => {
   const { client } = useGateway()
   const targets = useTargets(client)
   const [trunks, setTrunks] = useState<Trunk[] | null>(null)
+  const [unread, setUnread] = useState<Problem | null>(null)
   const [status, setStatus] = useState<TrunksStatus>({ available: false, items: [] })
   const [unavailable, setUnavailable] = useState(false)
   const [form, setForm] = useState<TrunkForm>(emptyTrunk)
@@ -387,14 +388,21 @@ export const Trunks = () => {
   }, [client])
   const load = useCallback(() => {
     client.listTrunks().then(
-      r => setTrunks(r.items),
+      r => {
+        setTrunks(r.items)
+        setUnread(null)
+      },
       (err: unknown) => {
         if (statusOf(err) === 501 || statusOf(err) === 404) setUnavailable(true)
-        else setNote({ kind: 'error', text: t('admin.loadError') })
+        else setUnread(readProblem(err))
       }
     )
-  }, [client, t])
+  }, [client])
   useEffect(load, [load])
+  const retry = () => {
+    setUnread(null)
+    load()
+  }
   // The state of the trunks: read at once, then again after each answer while shown.
   useRefresh(readStatus, STATUS_POLL_MS, !unavailable, true)
 
@@ -655,6 +663,7 @@ export const Trunks = () => {
         <Typography component="p" gutterBottom>
           {t('admin.trunk.help')}
         </Typography>
+        <ReadState ready={trunks !== null} problem={unread} onRetry={retry} />
         {trunks === null ? null : trunks.length ? (
           <List disablePadding data-testid="admin-list" aria-label={t('admin.trunk.list')}>
             {trunks.map(trunk => (
@@ -712,11 +721,13 @@ export const Trunks = () => {
             {t('admin.trunk.none')}
           </Typography>
         )}
-        <Button variant="outlined" className="u-mt-1" onClick={() => void readStatus()}>
-          {t('admin.trunk.refresh')}
-        </Button>
+        {trunks?.length ? (
+          <Button variant="outlined" className="u-mt-1" onClick={() => void readStatus()}>
+            {t('admin.trunk.refresh')}
+          </Button>
+        ) : null}
       </Section>
-      <Section id="trunk-form" title={editing ? t('admin.trunk.edit', { id: editing.id }) : t('admin.trunk.new')}>
+      <Section id="trunk-form" ready={trunks !== null} title={editing ? t('admin.trunk.edit', { id: editing.id }) : t('admin.trunk.new')}>
         <form onSubmit={e => void save(e)} noValidate aria-labelledby="trunk-form">
           <ProblemSummary count={count} />
           <TextField id="trunk-id" label={t('admin.trunk.id')} hint={t('admin.slugHint')} value={form.id} onChange={set('id')} error={field('id')} required disabled={busy || !!editing} maxLength={32} />

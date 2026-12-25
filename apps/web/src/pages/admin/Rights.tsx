@@ -2,8 +2,8 @@ import { Alert, Button, List, Stack, TextField as MuiTextField, Typography } fro
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { OUTBOUND_CAPS, TRUNK_OUTBOUND_CLASSES, type AdminUser, type OutboundProfile, type OutboundSettings } from '@twake/telephony-client'
 import { CapFields } from '../../admin/CapFields.js'
-import { CheckGroup, ConfirmDelete, NoteLine, useLatest, ProblemSummary, Section, SelectField, TextField, useFocusLater, useProblem, type Note } from '../../admin/ui.js'
-import { PROFILE_FIELDS, checkProfile, emptyProfile, profileForm, profileRefusal, refusalCode, refusalOf, sameValue, type ProfileField, type ProfileForm, type Problems } from '../../admin/validate.js'
+import { CheckGroup, ConfirmDelete, NoteLine, useLatest, ProblemSummary, ReadState, Section, SelectField, TextField, useFocusLater, useProblem, type Note } from '../../admin/ui.js'
+import { PROFILE_FIELDS, checkProfile, emptyProfile, profileForm, profileRefusal, readProblem, refusalCode, refusalOf, sameValue, type ProfileField, type ProfileForm, type Problem, type Problems } from '../../admin/validate.js'
 import { EntityRow, Fact, Facts } from '../../ds/EntityRow/EntityRow.js'
 import { useGateway } from '../../gateway.js'
 import type { Key } from '../../i18n/index.js'
@@ -22,8 +22,8 @@ export const Rights = () => {
   const say = useProblem()
   const focusLater = useFocusLater()
   const { client } = useGateway()
-  const words = useLatest(t)
   const [settings, setSettings] = useState<OutboundSettings | null>(null)
+  const [unread, setUnread] = useState<Problem | null>(null)
   const [users, setUsers] = useState<AdminUser[]>([])
   const [unavailable, setUnavailable] = useState(false)
   const [form, setForm] = useState<ProfileForm>(emptyProfile)
@@ -45,6 +45,7 @@ export const Rights = () => {
    */
   const show = (s: OutboundSettings, deleting?: string) => {
     setSettings(s)
+    setUnread(null)
     setDefaultProfile(s.policy.defaultProfile ?? NONE)
     setChosen(Object.fromEntries(s.assignments.map(a => [a.userId, a.profileId])))
     if (!editing) return
@@ -77,15 +78,19 @@ export const Rights = () => {
       s => latestShow.current(s),
       (err: unknown) => {
         if (statusOf(err) === 501 || statusOf(err) === 404) setUnavailable(true)
-        else setNote({ kind: 'error', text: words.current('admin.loadError') })
+        else setUnread(readProblem(err, 'admin.loadError'))
       }
     )
     client.listAdminUsers().then(
       r => setUsers(r.items),
       () => setUsers([])
     )
-  }, [client, latestShow, words])
+  }, [client, latestShow])
   useEffect(load, [load])
+  const retry = () => {
+    setUnread(null)
+    load()
+  }
 
   const reset = () => {
     setEditing(null)
@@ -268,7 +273,10 @@ export const Rights = () => {
   if (!settings)
     return (
       <Section id="rights" title={t('admin.nav.rights')}>
-        <NoteLine note={note ?? { kind: 'ok', text: t('admin.loading') }} />
+        <Typography component="p" gutterBottom>
+          {t('admin.rights.help')}
+        </Typography>
+        <ReadState ready={false} problem={unread} onRetry={retry} />
       </Section>
     )
 
@@ -293,6 +301,7 @@ export const Rights = () => {
         <Typography component="p" gutterBottom>
           {t('admin.rights.help')}
         </Typography>
+        <ReadState ready problem={unread} onRetry={retry} />
         {settings.profiles.length ? (
           <List aria-label={t('admin.rights.list')}>
             {settings.profiles.map(pr => (

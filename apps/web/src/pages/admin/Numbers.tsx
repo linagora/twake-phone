@@ -3,8 +3,8 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import type { DidRange, HeldDid, Trunk } from '@twake/telephony-client'
 import { TargetList } from '../../admin/TargetList.js'
 import { targetLabel, useTargets } from '../../admin/targets.js'
-import { ConfirmDelete, NoteLine, ProblemSummary, Section, SelectField, TextField, useFocusLater, useProblem, type Note } from '../../admin/ui.js'
-import { DID_FIELDS, checkDid, didForm, didRefusal, emptyDid, refusalStatus, type DidField, type DidForm, type Problems } from '../../admin/validate.js'
+import { ConfirmDelete, NoteLine, ProblemSummary, ReadState, Section, SelectField, TextField, useFocusLater, useProblem, type Note } from '../../admin/ui.js'
+import { DID_FIELDS, checkDid, didForm, didRefusal, emptyDid, readProblem, refusalStatus, type DidField, type DidForm, type Problem, type Problems } from '../../admin/validate.js'
 import { EntityRow, Fact, Facts } from '../../ds/EntityRow/EntityRow.js'
 import { useGateway } from '../../gateway.js'
 import { useT } from '../../i18n/useT.js'
@@ -22,6 +22,7 @@ export const Numbers = () => {
   const { client } = useGateway()
   const targets = useTargets(client)
   const [dids, setDids] = useState<DidRange[] | null>(null)
+  const [unread, setUnread] = useState<Problem | null>(null)
   const [held, setHeld] = useState<HeldDid[]>([])
   const [trunks, setTrunks] = useState<Trunk[]>([])
   const [unavailable, setUnavailable] = useState(false)
@@ -36,20 +37,25 @@ export const Numbers = () => {
       ([d, tr]) => {
         setDids(d.items)
         setTrunks(tr.items)
+        setUnread(null)
         // A new range comes in by the first trunk, unless another one is chosen.
         setForm(f => (f.trunkId || !tr.items[0] ? f : { ...f, trunkId: tr.items[0].id }))
       },
       (err: unknown) => {
         if (statusOf(err) === 501 || statusOf(err) === 404) setUnavailable(true)
-        else setNote({ kind: 'error', text: t('admin.loadError') })
+        else setUnread(readProblem(err))
       }
     )
     client.getTrunkStatus().then(
       s => setHeld(s.heldDids ?? []),
       () => setHeld([])
     )
-  }, [client, t])
+  }, [client])
   useEffect(load, [load])
+  const retry = () => {
+    setUnread(null)
+    load()
+  }
 
   const set =
     <K extends keyof DidForm>(key: K) =>
@@ -157,6 +163,7 @@ export const Numbers = () => {
         <Typography component="p" gutterBottom>
           {t('admin.did.help')}
         </Typography>
+        <ReadState ready={dids !== null} problem={unread} onRetry={retry} />
         {dids === null ? null : dids.length ? (
           <List aria-label={t('admin.did.list')}>
             {dids.map(range => (
@@ -188,8 +195,8 @@ export const Numbers = () => {
           </Typography>
         )}
       </Section>
-      <Section id="did-form" title={editing ? t('admin.did.edit', { id: editing.id }) : t('admin.did.new')}>
-        {dids !== null && !trunks.length ? (
+      <Section id="did-form" ready={dids !== null} title={editing ? t('admin.did.edit', { id: editing.id }) : t('admin.did.new')}>
+        {!trunks.length ? (
           <Alert severity="info" role="status">{t('admin.did.noTrunk')}</Alert>
         ) : (
           <form onSubmit={e => void save(e)} noValidate aria-labelledby="did-form">

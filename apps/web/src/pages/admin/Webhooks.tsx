@@ -1,8 +1,8 @@
 import { Alert, Button, CardContent, Chip, FormHelperText, List, Stack, TextField as MuiTextField, Typography } from '@linagora/twake-mui'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { WEBHOOK_EVENT_TYPES, type WebhookDelivery, type WebhookSubscription } from '@twake/telephony-client'
-import { CheckBox, CheckGroup, ConfirmDelete, FieldError, NoteLine, ProblemSummary, Section, TextField, useFocusLater, useLatest, useProblem, type Note } from '../../admin/ui.js'
-import { WEBHOOK_FIELDS, checkWebhook, checkWebhookDomains, emptyWebhook, refusalOf, refusalStatus, webhookRefusal, type Problem, type Problems, type WebhookField, type WebhookForm } from '../../admin/validate.js'
+import { CheckBox, CheckGroup, ConfirmDelete, FieldError, NoteLine, ProblemSummary, ReadState, Section, TextField, useFocusLater, useProblem, type Note } from '../../admin/ui.js'
+import { WEBHOOK_FIELDS, checkWebhook, checkWebhookDomains, emptyWebhook, readProblem, refusalOf, refusalStatus, webhookRefusal, type Problem, type Problems, type WebhookField, type WebhookForm } from '../../admin/validate.js'
 import { EntityRow, Fact, Facts } from '../../ds/EntityRow/EntityRow.js'
 import { OpenCard } from '../../ds/OpenCard/OpenCard.js'
 import { useGateway } from '../../gateway.js'
@@ -31,13 +31,14 @@ export const Webhooks = () => {
   const say = useProblem()
   const focusLater = useFocusLater()
   const { client } = useGateway()
-  const words = useLatest(say)
   const [unavailable, setUnavailable] = useState(false)
   const [domains, setDomains] = useState<string[] | null>(null)
+  const [domainsUnread, setDomainsUnread] = useState<Problem | null>(null)
   const [domainsText, setDomainsText] = useState('')
   const [domainsProblem, setDomainsProblem] = useState<Problem | undefined>()
   const [domainsNote, setDomainsNote] = useState<Note>(null)
   const [items, setItems] = useState<WebhookSubscription[] | null>(null)
+  const [unread, setUnread] = useState<Problem | null>(null)
   const [form, setForm] = useState<WebhookForm>(emptyWebhook)
   const [editing, setEditing] = useState<string | null>(null)
   const [problems, setProblems] = useState<Problems<WebhookField>>({})
@@ -53,27 +54,38 @@ export const Webhooks = () => {
   const [logNote, setLogNote] = useState<Note>(null)
   const logHeading = useRef<HTMLHeadingElement>(null)
 
-  const failed = useCallback(
-    (err: unknown) => {
-      // 501: no SECRETS_KEY on this platform, no webhooks.
-      if (refusalStatus(err) === 501) setUnavailable(true)
-      return words.current(refusalOf(err, () => undefined).problem)!
-    },
-    [words]
+  const unreadable = useCallback((err: unknown) => {
+    // 501: no SECRETS_KEY on this platform, no webhooks.
+    if (refusalStatus(err) === 501) setUnavailable(true)
+    return readProblem(err)
+  }, [])
+  const loadDomains = useCallback(
+    () =>
+      client.getWebhookDomains().then(
+        r => {
+          setDomains(r.domains)
+          setDomainsText(r.domains.join('\n'))
+          setDomainsUnread(null)
+        },
+        (err: unknown) => setDomainsUnread(unreadable(err))
+      ),
+    [client, unreadable]
+  )
+  const loadItems = useCallback(
+    () =>
+      client.listWebhooks().then(
+        r => {
+          setItems(r.items)
+          setUnread(null)
+        },
+        (err: unknown) => setUnread(unreadable(err))
+      ),
+    [client, unreadable]
   )
   const load = useCallback(() => {
-    client.getWebhookDomains().then(
-      r => {
-        setDomains(r.domains)
-        setDomainsText(r.domains.join('\n'))
-      },
-      (err: unknown) => setDomainsNote({ kind: 'error', text: failed(err) })
-    )
-    client.listWebhooks().then(
-      r => setItems(r.items),
-      (err: unknown) => setNote({ kind: 'error', text: failed(err) })
-    )
-  }, [client, failed])
+    void loadDomains()
+    void loadItems()
+  }, [loadDomains, loadItems])
   useEffect(load, [load])
   useEffect(() => {
     if (secret) secretRef.current?.focus()
@@ -103,7 +115,7 @@ export const Webhooks = () => {
         () => undefined
       )
     } catch (err) {
-      setDomainsNote({ kind: 'error', text: failed(err) })
+      setDomainsNote({ kind: 'error', text: say(refusalOf(err, () => undefined).problem)! })
     } finally {
       setBusy(false)
     }
@@ -249,7 +261,7 @@ export const Webhooks = () => {
           setLog(list => (before ? [...(list ?? []), ...r.items] : r.items))
           setNext(r.next)
         },
-        (err: unknown) => setLogNote({ kind: 'error', text: failed(err) })
+        (err: unknown) => setLogNote({ kind: 'error', text: say(readProblem(err))! })
       )
   const showLog = (w: WebhookSubscription) => {
     setLogNote(null)
@@ -328,10 +340,18 @@ export const Webhooks = () => {
         <Typography component="p" gutterBottom>
           {t('admin.webhooks.help')}
         </Typography>
-        <form onSubmit={e => void saveDomains(e)} noValidate aria-labelledby="webhooks-domains-title">
-          <Typography variant="h6" component="h3" id="webhooks-domains-title" gutterBottom>
-            {t('admin.webhooks.domains')}
-          </Typography>
+        <Typography variant="h6" component="h3" id="webhooks-domains-title" className="u-mb-1">
+          {t('admin.webhooks.domains')}
+        </Typography>
+        <ReadState
+          ready={domains !== null}
+          problem={domainsUnread}
+          onRetry={() => {
+            setDomainsUnread(null)
+            void loadDomains()
+          }}
+        />
+        <form onSubmit={e => void saveDomains(e)} noValidate aria-labelledby="webhooks-domains-title" hidden={domains === null}>
           <div className="u-mb-1">
             <MuiTextField
               id="webhook-domains"
@@ -341,7 +361,7 @@ export const Webhooks = () => {
               fullWidth
               value={domainsText}
               onChange={e => setDomainsText(e.target.value)}
-              disabled={busy || domains === null}
+              disabled={busy}
               error={Boolean(domainsProblem)}
               slotProps={{
                 htmlInput: {
@@ -357,7 +377,7 @@ export const Webhooks = () => {
             <FieldError id="webhook-domains" error={say(domainsProblem)} />
           </div>
           <Stack direction="row" spacing={1} useFlexGap className="u-flex-wrap u-mb-1">
-            <Button type="submit" variant="outlined" disabled={busy || domains === null}>
+            <Button type="submit" variant="outlined" disabled={busy}>
               {t('admin.webhooks.domainsSave')}
             </Button>
           </Stack>
@@ -409,6 +429,14 @@ export const Webhooks = () => {
       ) : null}
 
       <Section id="webhook-list" title={t('admin.webhooks.list')}>
+        <ReadState
+          ready={items !== null}
+          problem={unread}
+          onRetry={() => {
+            setUnread(null)
+            void loadItems()
+          }}
+        />
         {items === null ? null : items.length ? (
           <List disablePadding data-testid="admin-list" aria-label={t('admin.webhooks.list')}>
             {items.map(w => (
@@ -462,7 +490,7 @@ export const Webhooks = () => {
         <NoteLine note={note} />
       </Section>
 
-      <Section id="webhook-form" title={editing ? t('admin.webhooks.editTitle') : t('admin.webhooks.new')}>
+      <Section id="webhook-form" ready={items !== null && domains !== null} title={editing ? t('admin.webhooks.editTitle') : t('admin.webhooks.new')}>
         <form onSubmit={e => void save(e)} noValidate aria-labelledby="webhook-form">
           <ProblemSummary count={count} />
           <TextField id="webhook-url" label={t('admin.webhooks.url')} hint={t('admin.webhooks.urlHint')} value={form.url} onChange={v => setForm(f => ({ ...f, url: v }))} error={say(problems.url)} required disabled={busy} maxLength={2048} placeholder="https://crm.example.org/twakephone" />
