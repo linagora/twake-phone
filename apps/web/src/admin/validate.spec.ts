@@ -10,6 +10,7 @@ import {
   capsForm,
   checkCaps,
   checkDid,
+  checkFlow,
   checkFraud,
   checkGroup,
   checkProfile,
@@ -17,8 +18,10 @@ import {
   didRefusal,
   droppedOperatorLines,
   emptyDid,
+  emptyFlow,
   emptyProfile,
   emptyTrunk,
+  flowRefusal,
   fraudForm,
   groupRefusal,
   limitsRefusal,
@@ -47,6 +50,16 @@ const operator: TrunkForm = {
   defaultNumber: '01 99 00 01 00'
 }
 const kept: Trunk = { id: 'operator', auth: 'register', domain: 'sip.operator.example', username: 'login', hasPassword: true, codecs: ['PCMA'], numberFormat: 'e164', defaultNumber: '+33199000100' }
+
+describe('the keys of a menu', () => {
+  const menu = { ...emptyFlow(), kind: 'menu' as const, number: '500', name: 'Accueil' }
+
+  it('quotes the key that is wrong, and none when none is given', () => {
+    expect(checkFlow({ ...menu, choices: '1=201, 2' }).problems.choices).toEqual({ key: 'admin.flowChoicesInvalid', params: { choice: '2' } })
+    expect(checkFlow({ ...menu, choices: ' ' }).problems.choices).toEqual({ key: 'admin.flowChoicesNone' })
+    expect(flowRefusal(refused(400, 'FLOW_CHOICES', 'choices'))).toEqual({ field: 'choices', problem: { key: 'admin.flowChoicesNone' } })
+  })
+})
 
 describe('the trunk form (step 7)', () => {
   it('takes numbers as an administrator types them, in E.164', () => {
