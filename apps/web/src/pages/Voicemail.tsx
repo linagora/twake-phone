@@ -5,6 +5,7 @@ import { formatNumber, type Voicemail } from '@twake/telephony-client'
 import type { TelephonyEvent } from '@twake/telephony-types'
 import { CallAction, CopyAction } from '../components/RowActions.js'
 import { Appear } from '../ds/Appear/Appear.js'
+import { Loading } from '../components/Loading.js'
 import { PersonAvatar } from '../components/PersonAvatar.js'
 import { HoverActions } from '../ds/HoverActions/HoverActions.js'
 import { RowAvatar } from '../ds/RowAvatar/RowAvatar.js'
@@ -335,7 +336,7 @@ export const VoicemailPage = () => {
       </>
     )
   }
-  if (!items) return heading
+  if (!items) return <>{heading}<Loading /></>
   const when = new Intl.DateTimeFormat(lang, { dateStyle: 'medium', timeStyle: 'short' })
   const unread = items.filter(i => i.unread).length
   return (

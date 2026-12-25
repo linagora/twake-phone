@@ -59,9 +59,9 @@ describe('the Récents page', () => {
     await act(() => vi.advanceTimersByTimeAsync(0))
   }
 
-  const render = async (items: HistoryItem[]) => {
+  const render = async (items: HistoryItem[], getHistory: () => Promise<{ items: HistoryItem[] }> = async () => ({ items })) => {
     gateway = {
-      client: { getHistory: async () => ({ items }) } as unknown as Gateway['client'],
+      client: { getHistory } as unknown as Gateway['client'],
       me: { extension: '101' } as Gateway['me'],
       onEvent: () => () => undefined,
       onConnected: listener => {
@@ -163,6 +163,19 @@ describe('the Récents page', () => {
     await act(async () => button(/^recents\.missedFilter$/)!.click())
     expect([...host.querySelectorAll('[data-testid="recent-number"]')].map(n => n.textContent)).toEqual(['104'])
     expect([...host.querySelectorAll('h2')].map(h => h.textContent)).toEqual(['recents.yesterday'])
+  })
+
+  it('says it is loading once the answer takes a while, in a region that was there before', async () => {
+    let answer = (_: { items: HistoryItem[] }) => {}
+    await render([], () => new Promise(resolve => (answer = resolve)))
+    const region = host.querySelector('[role="status"]')
+    expect(region?.textContent).toBe('')
+    await act(() => vi.advanceTimersByTimeAsync(500))
+    expect(host.querySelector('[role="status"]')).toBe(region)
+    expect(region?.textContent).toBe('app.loading')
+    await act(async () => answer({ items: [item('a', '103')] }))
+    expect(rows()).toHaveLength(1)
+    expect(host.textContent).not.toContain('app.loading')
   })
 
   it('keeps the calls on screen through an outage, says they may be out of date, until the next good read', async () => {
