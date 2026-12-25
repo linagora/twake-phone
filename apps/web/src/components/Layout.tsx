@@ -42,7 +42,9 @@ export const Layout = () => {
   // The administration link shows only to administrators; the Gateway refuses the others anyway.
   // The supervision (step 11d) shows to supervisors, whom the Gateway says in /me (and refuses the others anyway).
   const links = LINKS.filter(([to]) => (to !== '/admin' || me?.features?.admin) && (to !== '/supervision' || me?.features?.supervision) && (to !== '/voicemail' || (voicemail.on && me?.extension)))
-  const { pathname, search } = useLocation()
+  const location = useLocation()
+  const { pathname, search } = location
+  const keepFocus = (location.state as { keepFocus?: boolean } | null)?.keepFocus === true
   // Opened by the notification of a call: signed in, the softphone registers and the call rings here. The address
   // keeps no trace of it (a reload is no reason to do anything about that call).
   useEffect(() => {
@@ -88,9 +90,10 @@ export const Layout = () => {
     if (firstRender.current) firstRender.current = false
     else if (main) {
       main.scrollTop = 0
-      main.focus()
+      // Picked in a select with the arrow keys: the focus stays there, to go on to the next one.
+      if (!keepFocus) main.focus()
     }
-  }, [pathname, t])
+  }, [pathname, keepFocus, t])
   const home = pathname === '/'
   const PageContainer = home ? FillContainer : Container
   return (

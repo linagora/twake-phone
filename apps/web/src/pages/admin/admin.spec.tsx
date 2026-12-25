@@ -168,6 +168,19 @@ describe('the administration screens (step 7)', () => {
     expect(text()).toContain('enregistré (jamais affiché)')
   })
 
+  it('names the current part in the select of a small screen, which opens the one picked', async () => {
+    gateway = { client: client(), me: { id: 'alice', displayName: 'Alice', features: { admin: true } }, meError: null }
+    await render('/admin/trunks', <p>page</p>)
+    const select = $('nav select') as HTMLSelectElement
+    expect($(`label[for="${select.id}"]`)?.textContent).toBe("Rubriques de l'administration")
+    expect([...select.options].map(o => o.textContent)).toEqual([...host.querySelectorAll('nav a')].map(a => a.textContent))
+    expect(select.selectedOptions[0]?.textContent).toBe('Trunks')
+    choose(select, '/admin/alerts')
+    await flush()
+    expect(select.selectedOptions[0]?.textContent).toBe('Alertes')
+    expect($('nav a[aria-current="page"]')?.textContent).toBe('Alertes')
+  })
+
   it('says what is wrong next to each field before sending, the focus on the first one', async () => {
     const setTrunk = vi.fn()
     gateway = { client: client({ setTrunk }), me: { id: 'alice', displayName: 'Alice', features: { admin: true } }, meError: null }

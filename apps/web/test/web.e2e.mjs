@@ -619,9 +619,13 @@ try {
     try {
       for (const width of [320, 390]) {
         await page.setViewportSize({ width, height: 720 })
-        for (const link of await subnav.getByRole('link').all()) {
-          const name = await link.textContent()
-          await link.click()
+        const select = subnav.getByRole('combobox', { name: "Rubriques de l'administration" })
+        const names = await select.locator('option').allTextContents()
+        expectEqual(names.length, 9, `sections in the select at ${width} px`)
+        for (const name of names) {
+          await select.selectOption({ label: name })
+          await page.getByRole('heading', { level: 2, name, exact: true }).first().waitFor()
+          expectEqual(await page.evaluate(() => document.activeElement?.id), 'admin-section', `focus kept on the select at ${name}`)
           const section = page.locator('#main section').first()
           // What the section reads can replace it: measured once its answers are in.
           await page.waitForTimeout(300)
