@@ -105,21 +105,23 @@ const FraudFields = ({
         const error = say(problems[k])
         const name = t(`admin.fraud.${k}` as Key)
         const def = defaults[k]
-        const input = (key: 'warning' | 'critical', fieldId: string, label: Key, placeholder: Key) => (
+        const input = (key: 'warning' | 'critical', fieldId: string, fullName: Key) => (
           <TextField
             id={fieldId}
+            label={t(`admin.fraud.${key}`)}
             value={f[key]}
             onChange={e => set(k, { [key]: e.target.value })}
             disabled={disabled}
             error={Boolean(error)}
-            placeholder={t(placeholder)}
+            placeholder={t('admin.fraud.noLevel')}
             fullWidth
             slotProps={{
+              inputLabel: { shrink: true },
               htmlInput: {
                 inputMode: 'numeric',
                 autoComplete: 'off',
                 maxLength: 7,
-                'aria-label': t(label, { name }),
+                'aria-label': t(fullName, { name }),
                 'aria-invalid': error ? true : undefined,
                 'aria-describedby': error ? `${id}-error` : undefined
               }
@@ -154,8 +156,8 @@ const FraudFields = ({
               </Grid>
               {f.mode === 'custom' ? (
                 <Grid container size={{ xs: 12, sm: 6 }} spacing={1}>
-                  <Grid size={6}>{input('warning', id, 'admin.fraud.warningOf', 'admin.fraud.warning')}</Grid>
-                  <Grid size={6}>{input('critical', `${id}-critical`, 'admin.fraud.criticalOf', 'admin.fraud.critical')}</Grid>
+                  <Grid size={6}>{input('warning', id, 'admin.fraud.warningOf')}</Grid>
+                  <Grid size={6}>{input('critical', `${id}-critical`, 'admin.fraud.criticalOf')}</Grid>
                 </Grid>
               ) : null}
             </Grid>

@@ -365,3 +365,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: the push of a missed call can arrive up to twelve hours after the call. "Appel terminé" reads as a call that took place.
 - Scope: `apps/web` (`public/sw.js`), `apps/gateway` (`push.ts`, `app.ts`: the field `at` of the push of a missed call). The day is chosen when the notification shows: one left on screen overnight keeps the time alone.
+
+## 2026-12-25, [UI] The two thresholds of a limit carry their name
+
+- Decision: the fields "Alerte" and "Refus" have a visible label, and say "aucun" when they are empty. The default reads "Défaut (alerte : 7200, refus : 14400)", which fits at 360 px.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: a placeholder goes away with the first digit, and two bare numbers side by side do not say which one refuses the call.
+- Scope: `apps/web` (`pages/admin/Limits.tsx`).
