@@ -277,7 +277,7 @@ const retryable = (err: unknown) => {
  */
 export const SYSTEM_METHODS = {
   /** Start and periodic jobs. */
-  jobs: ['tenantsWithState', 'listProviders','listTenantIntegrations', 'purgeAlerts', 'purgeErasures', 'purgeOperatorCdrs', 'purgeSupervisionLog', 'purgeWebhookDeliveries', 'deletePurgedRecordings', 'listRecordingsUnderWay', 'listRecordingsToErase'],
+  jobs: ['tenantsWithState', 'listProviders', 'listTenantIntegrations', 'purgeAlerts', 'purgeErasures', 'purgeOperatorCdrs', 'purgeSupervisionLog', 'purgeWebhookDeliveries', 'deletePurgedRecordings', 'listRecordingsUnderWay', 'listRecordingsToErase'],
   /** The queue every Gateway shares. */
   queue: ['claimWebhookDeliveries', 'sweepWebhookDeliveries', 'completeWebhookDelivery'],
   /** Rows found by a key of their own, unique in the deployment. */
@@ -642,67 +642,65 @@ export class PgStore implements ReplicaStore {
   }
 
   private async deleteHistoryIn(client: pg.PoolClient, tenantId: string, userId: string, numbers: readonly string[], calls: ErasedCallsKept | undefined) {
-    {
-      // When, kept with the erasure: an orphan settled meanwhile waits for it, and sees it (settleOperatorCdrs).
-      await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [historyLock(tenantId, userId)])
-      // The operator's records it changes, locked first, all in one order (third review 10b, n°13: as settleOperatorCdrs
-      // locks them): never two transactions holding one each of two records.
-      await client.query(
-        `SELECT 1 FROM operator_cdrs c WHERE c.tenant_id = $1 AND (
-            c.user_id = $2 OR c.call_id IN (SELECT call_id FROM call_history WHERE tenant_id = $1 AND user_id = $2)
-            OR (c.started_at < now() AND (c.calling = ANY($3::text[]) OR c.called = ANY($3::text[])))
-            OR (c.outcome IS NULL AND EXISTS (
-              SELECT 1 FROM call_history h WHERE h.tenant_id = $1 AND h.user_id = $2 AND h.direction = c.direction
-                AND h.remote_e164 = e164_of(CASE WHEN c.direction = 'inbound' THEN c.calling ELSE c.called END) AND ${NEAR_WINDOW})))
-          ORDER BY c.operator, c.id FOR UPDATE OF c`,
-        [tenantId, userId, [...numbers]]
-      )
-      await client.query(
-        `INSERT INTO history_erasures (tenant_id, user_id, erased_at, numbers) VALUES ($1, $2, now(), $3::text[])
-         ON CONFLICT (tenant_id, user_id) DO UPDATE SET erased_at = EXCLUDED.erased_at, numbers = EXCLUDED.numbers`,
-        [tenantId, userId, [...numbers]]
-      )
-      // The operator's records of their calls keep no number of them (kept as read, never read again): reconciled with
-      // their entries; to or from their direct numbers before now; not reconciled yet, one of their entries would take
-      // (second review 10b, n°2: an outbound call presented with a trunk's number). Those not reconciled: `erased`.
-      await client.query(
-        `UPDATE operator_cdrs SET calling = NULL, called = NULL WHERE tenant_id = $1 AND (user_id = $2 OR call_id IN (SELECT call_id FROM call_history WHERE tenant_id = $1 AND user_id = $2))`,
-        [tenantId, userId]
-      )
-      if (numbers.length)
-        await client.query(
-          `UPDATE operator_cdrs SET calling = NULL, called = NULL, outcome = coalesce(outcome, 'erased')
-            WHERE tenant_id = $1 AND started_at < now() AND (calling = ANY($2::text[]) OR called = ANY($2::text[]))`,
-          [tenantId, [...numbers]]
-        )
-      await client.query(
-        `UPDATE operator_cdrs c SET calling = NULL, called = NULL, outcome = 'erased'
-          WHERE c.tenant_id = $1 AND c.outcome IS NULL AND EXISTS (
+    // When, kept with the erasure: an orphan settled meanwhile waits for it, and sees it (settleOperatorCdrs).
+    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [historyLock(tenantId, userId)])
+    // The operator's records it changes, locked first, all in one order (third review 10b, n°13: as settleOperatorCdrs
+    // locks them): never two transactions holding one each of two records.
+    await client.query(
+      `SELECT 1 FROM operator_cdrs c WHERE c.tenant_id = $1 AND (
+          c.user_id = $2 OR c.call_id IN (SELECT call_id FROM call_history WHERE tenant_id = $1 AND user_id = $2)
+          OR (c.started_at < now() AND (c.calling = ANY($3::text[]) OR c.called = ANY($3::text[])))
+          OR (c.outcome IS NULL AND EXISTS (
             SELECT 1 FROM call_history h WHERE h.tenant_id = $1 AND h.user_id = $2 AND h.direction = c.direction
-              AND h.remote_e164 = e164_of(CASE WHEN c.direction = 'inbound' THEN c.calling ELSE c.called END) AND ${NEAR_WINDOW})`,
-        [tenantId, userId]
+              AND h.remote_e164 = e164_of(CASE WHEN c.direction = 'inbound' THEN c.calling ELSE c.called END) AND ${NEAR_WINDOW})))
+        ORDER BY c.operator, c.id FOR UPDATE OF c`,
+      [tenantId, userId, [...numbers]]
+    )
+    await client.query(
+      `INSERT INTO history_erasures (tenant_id, user_id, erased_at, numbers) VALUES ($1, $2, now(), $3::text[])
+       ON CONFLICT (tenant_id, user_id) DO UPDATE SET erased_at = EXCLUDED.erased_at, numbers = EXCLUDED.numbers`,
+      [tenantId, userId, [...numbers]]
+    )
+    // The operator's records of their calls keep no number of them (kept as read, never read again): reconciled with
+    // their entries; to or from their direct numbers before now; not reconciled yet, one of their entries would take
+    // (second review 10b, n°2: an outbound call presented with a trunk's number). Those not reconciled: `erased`.
+    await client.query(
+      `UPDATE operator_cdrs SET calling = NULL, called = NULL WHERE tenant_id = $1 AND (user_id = $2 OR call_id IN (SELECT call_id FROM call_history WHERE tenant_id = $1 AND user_id = $2))`,
+      [tenantId, userId]
+    )
+    if (numbers.length)
+      await client.query(
+        `UPDATE operator_cdrs SET calling = NULL, called = NULL, outcome = coalesce(outcome, 'erased')
+          WHERE tenant_id = $1 AND started_at < now() AND (calling = ANY($2::text[]) OR called = ANY($2::text[]))`,
+        [tenantId, [...numbers]]
       )
-      // When they were, without a number but a keyed print of it (third review n°5): a record read later that no other
-      // entry takes is erased too. Only as asked (n°3): an organisation with an operator, the entries a record read
-      // later may be of.
-      if (calls) {
-        const { rows: remotes } = await client.query<{ e164: string }>('SELECT DISTINCT remote_e164 AS e164 FROM call_history WHERE tenant_id = $1 AND user_id = $2 AND started_at >= $3 AND remote_e164 IS NOT NULL', [
-          tenantId,
-          userId,
-          calls.since
-        ])
-        const keys = calls.keyOf ? remotes.map(r => ({ e164: r.e164, key: calls.keyOf!(r.e164) })) : []
-        await client.query(
-          `INSERT INTO history_erased_calls (tenant_id, direction, started_at, ended_at, remote_key)
-           SELECT h.tenant_id, h.direction, h.started_at, coalesce(h.ended_at, h.started_at), k.key
-             FROM call_history h LEFT JOIN jsonb_to_recordset($4::jsonb) AS k(e164 text, key text) ON k.e164 = h.remote_e164
-            WHERE h.tenant_id = $1 AND h.user_id = $2 AND h.started_at >= $3`,
-          [tenantId, userId, calls.since, JSON.stringify(keys)]
-        )
-      }
-      const r = await client.query('DELETE FROM call_history WHERE tenant_id = $1 AND user_id = $2', [tenantId, userId])
-      return r.rowCount ?? 0
+    await client.query(
+      `UPDATE operator_cdrs c SET calling = NULL, called = NULL, outcome = 'erased'
+        WHERE c.tenant_id = $1 AND c.outcome IS NULL AND EXISTS (
+          SELECT 1 FROM call_history h WHERE h.tenant_id = $1 AND h.user_id = $2 AND h.direction = c.direction
+            AND h.remote_e164 = e164_of(CASE WHEN c.direction = 'inbound' THEN c.calling ELSE c.called END) AND ${NEAR_WINDOW})`,
+      [tenantId, userId]
+    )
+    // When they were, without a number but a keyed print of it (third review n°5): a record read later that no other
+    // entry takes is erased too. Only as asked (n°3): an organisation with an operator, the entries a record read
+    // later may be of.
+    if (calls) {
+      const { rows: remotes } = await client.query<{ e164: string }>('SELECT DISTINCT remote_e164 AS e164 FROM call_history WHERE tenant_id = $1 AND user_id = $2 AND started_at >= $3 AND remote_e164 IS NOT NULL', [
+        tenantId,
+        userId,
+        calls.since
+      ])
+      const keys = calls.keyOf ? remotes.map(r => ({ e164: r.e164, key: calls.keyOf!(r.e164) })) : []
+      await client.query(
+        `INSERT INTO history_erased_calls (tenant_id, direction, started_at, ended_at, remote_key)
+         SELECT h.tenant_id, h.direction, h.started_at, coalesce(h.ended_at, h.started_at), k.key
+           FROM call_history h LEFT JOIN jsonb_to_recordset($4::jsonb) AS k(e164 text, key text) ON k.e164 = h.remote_e164
+          WHERE h.tenant_id = $1 AND h.user_id = $2 AND h.started_at >= $3`,
+        [tenantId, userId, calls.since, JSON.stringify(keys)]
+      )
     }
+    const r = await client.query('DELETE FROM call_history WHERE tenant_id = $1 AND user_id = $2', [tenantId, userId])
+    return r.rowCount ?? 0
   }
 
   async historyErasedAt(tenantId: string, userId: string) {

@@ -597,3 +597,11 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: a deleted member cannot ask for their own erasure any more, and a deletion made by mistake must be undoable for a while.
 - Scope: `apps/gateway` (`member-erasure.ts`, `store`, `app.ts`, `main.ts`), `docs/CONFIGURATION.md`.
+
+## 2026-12-25, [Architecture] A member an erasure round could not finish goes after the others
+
+- Decision: the 20 members of a round are taken among all the organisations together. Those a round of this Gateway could not finish (a failure, a room still under way) come after the others at its next rounds, the oldest deletion first within each group.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: twenty members whose erasure never ends would otherwise take every round, and nobody else would be erased.
+- Limit: each Gateway remembers them in memory. After a restart, or on another Gateway, they are tried first once more.
+- Scope: `apps/gateway` (`member-erasure.ts`).
