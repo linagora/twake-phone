@@ -3778,7 +3778,7 @@ try {
         }
         await bob2.page.getByTestId('incoming-call').getByRole('button', { name: 'Répondre' }).click()
         expectEqual((await ended).response, 'Success', 'the answer of Wazo to its call')
-        await bob.page.getByText(/pris sur un autre poste/).waitFor({ timeout: 20_000 })
+        await bob.page.getByText(/pris sur un autre appareil/).waitFor({ timeout: 20_000 })
         for (const who of [bob, bob2]) await ringerPlaying(who.page, false)
         // Asterisk's Echo gives back what the window sends: RTP flows both ways.
         await rtpBothWays(bob2)
@@ -4125,9 +4125,9 @@ try {
       await openAdmin(alice.page, "Groupes d'appel")
       await openAdmin(alice.page, "Parcours d'appel")
       const list = alice.page.getByRole('list', { name: 'Parcours existants' })
-      await list.getByText(/— en service$/).first().waitFor()
-      expectEqual(await list.getByText(/— en cours de mise en service$/).count(), 0, 'flows said to be set up still')
-      expectEqual(await list.getByText(/— en service$/).count(), 5, 'flows said to run')
+      await list.getByText(/· en service$/).first().waitFor()
+      expectEqual(await list.getByText(/· en cours de mise en service$/).count(), 0, 'flows said to be set up still')
+      expectEqual(await list.getByText(/· en service$/).count(), 5, 'flows said to run')
     })
     await step('step 11c-2, the demo: Alice dials the sequential group 810; Jean\'s windows ring and he lets them, then Bob\'s ring and he answers on one: Alice and Bob hear each other, the other window is told it was answered elsewhere; the CDR says the call went to a flow', async () => {
       const after = await lastId('acc')
@@ -4141,7 +4141,7 @@ try {
       for (const w of [jean, jeanW]) await ringing(w).waitFor({ state: 'hidden', timeout: 20_000 })
       await ringing(bobW).getByRole('button', { name: 'Répondre' }).click()
       await alice.page.getByText(/^En communication avec/).waitFor({ timeout: 20_000 })
-      await bob.page.getByText(/pris sur un autre poste/).waitFor({ timeout: 20_000 })
+      await bob.page.getByText(/pris sur un autre appareil/).waitFor({ timeout: 20_000 })
       await bothHearEachOther(alice, bobW)
       await alice.page.getByRole('button', { name: 'Raccrocher' }).click()
       await bobW.page.getByText(/terminé\./).waitFor({ timeout: 20_000 })
@@ -4199,7 +4199,7 @@ try {
       // The digit leads to the sequential group: Jean first.
       for (const w of [jean, jeanW]) await ringing(w).getByText(/^Appel entrant de .*101/).waitFor({ timeout: 30_000 })
       await ringing(jeanW).getByRole('button', { name: 'Répondre' }).click()
-      await jean.page.getByText(/pris sur un autre poste/).waitFor({ timeout: 20_000 })
+      await jean.page.getByText(/pris sur un autre appareil/).waitFor({ timeout: 20_000 })
       await bothHearEachOther(alice, jeanW)
       await alice.page.getByRole('button', { name: 'Raccrocher' }).click()
       await jeanW.page.getByText(/terminé\./).waitFor({ timeout: 20_000 })
