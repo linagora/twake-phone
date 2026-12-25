@@ -62,8 +62,10 @@ export interface TelephonyProvider {
    * Who holds each extension of the tenant now, handed when the provider starts and after any change of the
    * mappings: what a provider keeps per extension for its holder (forwards, "do not disturb") does not pass to the
    * next one. `displayName` is the holder's name in the directory: what the SIP server shows the people they call.
+   * `known`: the people the platform itself spoke of, holders or not. For them the list is what the platform said;
+   * for anyone else, an extension missing from it may only be a listing that answered short.
    */
-  syncExtensions?(holders: { extension: string; userId: string; displayName?: string }[]): Promise<void>
+  syncExtensions?(holders: { extension: string; userId: string; displayName?: string }[], known?: readonly string[]): Promise<void>
   /**
    * Who of the tenant can be woken for a call (capability `push`): the people with a browser subscribed to
    * notifications, with the extension they hold. Replaces the tenant's list; a call to one of them while nothing of

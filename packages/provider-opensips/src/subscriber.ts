@@ -486,36 +486,36 @@ export class SubscriberProvisioner implements SecretProvisioner {
    * before the column) is never touched. An empty mapping removes nothing (a directory that answered nothing is not
    * everybody leaving), nor does one that would remove more than the bound (see ACCOUNTS_REMOVED_MIN): both logged.
    * One statement: an account written meanwhile for its holder stays. Returns the extensions removed.
+   * `known`: the people the platform spoke of. For them the mapping is what it said, so their accounts go whatever
+   * their number, on an empty mapping too; the two guards are for the accounts of the others.
    */
-  async reconcileAccounts(holders: { extension: string; userId: string }[]): Promise<string[]> {
+  async reconcileAccounts(holders: { extension: string; userId: string }[], known: readonly string[] = []): Promise<string[]> {
     if (!this.holderColumn) return []
-    if (holders.length === 0) {
+    if (holders.length === 0 && known.length === 0) {
       this.log.warn('OpenSIPS accounts: the mapping is empty, no account removed')
       return []
     }
     const { rows } = (await this.pool.query(
       `WITH stale AS (
-         SELECT s.id FROM subscriber s
+         SELECT s.id, s.holder = ANY($6::text[]) AS known FROM subscriber s
          WHERE s.domain = $3 AND s.holder IS NOT NULL
            AND NOT EXISTS (SELECT 1 FROM unnest($1::text[], $2::text[]) AS m(extension, holder) WHERE m.extension = s.username AND m.holder = s.holder)
        ), bound AS (
          SELECT greatest($4::int, floor(count(*) * $5::float8)::int) AS n FROM subscriber WHERE domain = $3 AND holder IS NOT NULL
        ), gone AS (
          DELETE FROM subscriber s
-         WHERE s.id IN (SELECT id FROM stale) AND (SELECT count(*) FROM stale) <= (SELECT n FROM bound)
+         WHERE s.id IN (SELECT id FROM stale WHERE known OR (cardinality($1::text[]) > 0 AND (SELECT count(*) FROM stale WHERE NOT known) <= (SELECT n FROM bound)))
            AND s.domain = $3 AND s.holder IS NOT NULL
            AND NOT EXISTS (SELECT 1 FROM unnest($1::text[], $2::text[]) AS m(extension, holder) WHERE m.extension = s.username AND m.holder = s.holder)
          RETURNING s.username
        )
-       SELECT (SELECT count(*) FROM stale)::int AS stale, (SELECT n FROM bound) AS bound, coalesce((SELECT array_agg(username ORDER BY username) FROM gone), '{}') AS removed`,
-      [holders.map(h => h.extension), holders.map(h => h.userId), this.domain, this.removedBound.min, this.removedBound.ratio]
+       SELECT (SELECT count(*) FROM stale WHERE NOT known)::int AS stale, (SELECT n FROM bound) AS bound, coalesce((SELECT array_agg(username ORDER BY username) FROM gone), '{}') AS removed`,
+      [holders.map(h => h.extension), holders.map(h => h.userId), this.domain, this.removedBound.min, this.removedBound.ratio, [...known]]
     )) as { rows: { stale: number; bound: number; removed: string[] }[] }
     const { stale, bound, removed } = rows[0]!
-    if (stale > bound) {
-      this.log.warn(`OpenSIPS accounts: ${stale} accounts no longer held, more than ${bound} at once: none removed (a directory that answered short?)`)
-      return []
-    }
     if (removed.length) this.log.warn(`OpenSIPS accounts: ${removed.length} removed, no longer held (${removed.join(', ')})`)
+    if (stale && holders.length === 0) this.log.warn(`OpenSIPS accounts: the mapping is empty, ${stale} account${stale > 1 ? 's' : ''} of people the platform said nothing of kept`)
+    else if (stale > bound) this.log.warn(`OpenSIPS accounts: ${stale} accounts no longer held, more than ${bound} at once: none removed (a directory that answered short?)`)
     return removed
   }
 

@@ -175,7 +175,7 @@ export interface OpensipsConfig {
    * wrote for a user who no longer holds the extension, and returns their extensions (SubscriberProvisioner's
    * reconcileAccounts). Without it, an account outlives its holder's mapping.
    */
-  accounts?: { reconcile(holders: { extension: string; userId: string }[]): Promise<string[]> }
+  accounts?: { reconcile(holders: { extension: string; userId: string }[], known?: readonly string[]): Promise<string[]> }
   /** What is wrong with OpenSIPS's tables (SubscriberProvisioner's schemaProblem): the provider is DEGRADED while so. */
   schemaProblem?: () => string | undefined
   logger?: EventsLogger
@@ -407,11 +407,11 @@ export class OpensipsProvider implements TelephonyProvider, MediaProvider {
    * for. Its windows go from OpenSIPS's location table at once (MI `ul_rm`): a call to the number finds nobody
    * there, and the number is free for a group. The presences follow with `restorePresences`.
    */
-  async syncExtensions(holders: { extension: string; userId: string; displayName?: string }[]) {
+  async syncExtensions(holders: { extension: string; userId: string; displayName?: string }[], known: readonly string[] = []) {
     await this.config.callRules?.reconcile(holders)
     await this.config.callGroups?.reconcile(holders)
     await this.config.pushTargets?.reconcile(holders)
-    const removed = (await this.config.accounts?.reconcile(holders.map(({ extension, userId }) => ({ extension, userId })))) ?? []
+    const removed = (await this.config.accounts?.reconcile(holders.map(({ extension, userId }) => ({ extension, userId })), known)) ?? []
     for (const extension of removed) {
       // Without the MI (no events, OpenSIPS down), the windows go when their registration ends: it can no longer be renewed.
       if (!this.events) break

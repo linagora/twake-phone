@@ -201,9 +201,9 @@ export const storedOpensipsFactory = ({ store, key, env = process.env, provision
         trunks: provisioner.trunkTables({ ready: ensureSchema, tenantId, socket: config.trunkSocket ?? (env.OPENSIPS_TRUNK_SOCKET || DEFAULT_TRUNK_SOCKET), ...((config.trunkAdvertise ?? env.OPENSIPS_TRUNK_ADVERTISE) ? { advertise: (config.trunkAdvertise ?? env.OPENSIPS_TRUNK_ADVERTISE)! } : {}) }),
         // The SIP accounts follow the mappings: one written for a user who no longer holds the extension goes (ADR 0014).
         accounts: {
-          async reconcile(holders) {
+          async reconcile(holders, known) {
             await ensureSchema()
-            return provisioner.reconcileAccounts(holders)
+            return provisioner.reconcileAccounts(holders, known)
           }
         },
         // Its tables lacking what the CDRs and the caps need: DEGRADED, and said why.

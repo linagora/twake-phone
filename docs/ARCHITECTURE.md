@@ -160,7 +160,7 @@ Le provider de référence du POC (`provider-asterisk`, ARI, avec son pont d'app
 
 | Table | Écrite par la passerelle quand | Lue par OpenSIPS pour |
 |---|---|---|
-| `subscriber` | une personne reçoit ou change de secret (la ligne porte son titulaire, `holder`) ; à la réconciliation, un compte écrit pour quelqu'un qui ne tient plus le poste est supprimé, et ses fenêtres retirées d'OpenSIPS (MI `ul_rm`) ; jamais une ligne sans titulaire, rien sur une liste de correspondances vide ni au-delà de max(10, un quart des comptes écrits) | l'authentification digest (`ha1`), et savoir qu'un numéro est un poste |
+| `subscriber` | une personne reçoit ou change de secret (la ligne porte son titulaire, `holder`) ; à la réconciliation, un compte écrit pour quelqu'un qui ne tient plus le poste est supprimé, et ses fenêtres retirées d'OpenSIPS (MI `ul_rm`) ; jamais une ligne sans titulaire ; pour les comptes de personnes dont la plateforme n'a rien dit, rien sur une liste de correspondances vide ni au-delà de max(10, un quart des comptes écrits) ; le compte d'un membre connu par ses événements part toujours | l'authentification digest (`ha1`), et savoir qu'un numéro est un poste |
 | `call_rules` | une personne règle ses renvois ou son « ne pas déranger » (ADR 0013) | renvoyer ou refuser l'appel |
 | `call_groups` | un administrateur crée, change ou supprime un groupe (un poste que plus personne ne tient reste membre) | faire sonner les membres d'un groupe (ADR 0014) |
 | `display_names` | chaque réconciliation (démarrage, événement de membre) | montrer à chaque partie le nom que l'annuaire donne à l'autre (ADR 0014) |

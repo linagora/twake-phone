@@ -324,6 +324,42 @@ if (process.env.TEST_DATABASE_URL) {
       await pool.query('DROP SCHEMA spec_holder CASCADE')
     })
 
+    it('removes the accounts of the people the platform spoke of whatever their number, on an empty mapping too, and keeps the others as before', async () => {
+      await pool.query('DROP SCHEMA IF EXISTS spec_known CASCADE; CREATE SCHEMA spec_known')
+      const own = new pg.Pool({ connectionString: process.env.TEST_DATABASE_URL, max: 1, options: '-c search_path=spec_known' })
+      const warnings: string[] = []
+      const p = new SubscriberProvisioner({ pool: own, realm: 'sip.example.test', domain: 'spec-known', logger: { warn: m => warnings.push(m) }, accountsRemoved: { min: 2, ratio: 0.25 } })
+      await p.ensureSchema()
+      const accounts = async () => (await own.query('SELECT username FROM subscriber ORDER BY username')).rows.map(r => r.username as string)
+      try {
+        // The only holder left: nobody holds an extension, and the platform said so of alice. Not of bob.
+        await p.setSipSecret('101', 'pw', 'alice')
+        await p.setSipSecret('102', 'pw', 'bob')
+        expect(await p.reconcileAccounts([], ['alice'])).toEqual(['101'])
+        expect(warnings).toEqual(['OpenSIPS accounts: 1 removed, no longer held (101)', 'OpenSIPS accounts: the mapping is empty, 1 account of people the platform said nothing of kept'])
+        expect(await accounts()).toEqual(['102'])
+        // Neither is known: as before, nothing on an empty mapping.
+        expect(await p.reconcileAccounts([], [])).toEqual([])
+        expect(await accounts()).toEqual(['102'])
+        // Eleven people the platform removed, past the bound: eleven removals. Five it said nothing of, past the bound
+        // too (a quarter of the 17 accounts): kept.
+        const gone = Array.from({ length: 11 }, (_, i) => `2${String(i).padStart(2, '0')}`)
+        for (const extension of gone) await p.setSipSecret(extension, 'pw', `known-${extension}`)
+        for (const extension of ['301', '302', '303', '304']) await p.setSipSecret(extension, 'pw', `other-${extension}`)
+        await p.setSipSecret('400', 'pw', 'zoe')
+        warnings.length = 0
+        expect(await p.reconcileAccounts([{ extension: '400', userId: 'zoe' }], gone.map(e => `known-${e}`))).toEqual(gone)
+        expect(warnings.at(-1)).toBe('OpenSIPS accounts: 5 accounts no longer held, more than 4 at once: none removed (a directory that answered short?)')
+        expect(await accounts()).toEqual(['102', '301', '302', '303', '304', '400'])
+        // Someone the platform spoke of who holds their extension keeps their account.
+        expect(await p.reconcileAccounts([{ extension: '400', userId: 'zoe' }], ['zoe'])).toEqual([])
+        expect(await accounts()).toContain('400')
+      } finally {
+        await own.end()
+        await pool.query('DROP SCHEMA spec_known CASCADE')
+      }
+    })
+
     it('adds caller, callee and dialled to an acc table OpenSIPS created without them', async () => {
       await pool.query('DROP TABLE IF EXISTS acc; CREATE TABLE acc (id SERIAL PRIMARY KEY NOT NULL, callid VARCHAR(64) DEFAULT \'\' NOT NULL, time TIMESTAMP WITHOUT TIME ZONE NOT NULL)')
       await new SubscriberProvisioner({ pool, realm: 'sip.example.test' }).ensureSchema()

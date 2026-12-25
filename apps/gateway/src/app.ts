@@ -891,7 +891,11 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
   const restoring = new Map<string, { again: boolean }>()
   const restoreOnce = (tenantId: string, provider: TelephonyProvider) =>
     inTurn(tenantId, async () => {
-      if (provider.syncExtensions) await provider.syncExtensions((await store.listMappings(tenantId)).map(m => ({ extension: m.extension, userId: m.userId, ...(m.displayName ? { displayName: m.displayName } : {}) })))
+      if (provider.syncExtensions) {
+        // Read before the mappings: someone the platform speaks of meanwhile is not yet known, and keeps their account this round.
+        const known = (await store.listOperatorState(tenantId, MEMBER)).map(({ key }) => key.slice(MEMBER.length))
+        await provider.syncExtensions((await store.listMappings(tenantId)).map(m => ({ extension: m.extension, userId: m.userId, ...(m.displayName ? { displayName: m.displayName } : {}) })), known)
+      }
       await purgeLeavers(tenantId)
       await wakeable(tenantId, provider)
       const entries = await Promise.all(

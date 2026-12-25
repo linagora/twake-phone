@@ -120,12 +120,14 @@ describe('storedOpensipsFactory', () => {
     expect(values[insert]![1]).toBe('sip.test')
     expect(values[insert]!.at(-1)).toBe('alice')
     const reconciles = () => queries.flatMap((q, i) => (/WITH stale AS/.test(q) ? [values[i]] : []))
-    await provider.syncExtensions!([{ extension: '101', userId: 'carol' }, { extension: '102', userId: 'bob' }])
-    // The extensions and their holders, the domain the provisioner writes, the bound of the removals.
-    expect(reconciles()).toEqual([[['101', '102'], ['carol', 'bob'], 'sip.test', 10, 0.25]])
-    // An empty mapping removes nothing: no query.
+    await provider.syncExtensions!([{ extension: '101', userId: 'carol' }, { extension: '102', userId: 'bob' }], ['alice'])
+    // The extensions and their holders, the domain the provisioner writes, the bound of the removals, whom the platform spoke of.
+    expect(reconciles()).toEqual([[['101', '102'], ['carol', 'bob'], 'sip.test', 10, 0.25, ['alice']]])
+    // An empty mapping with nobody the platform spoke of removes nothing: no query.
     await provider.syncExtensions!([])
     expect(reconciles()).toHaveLength(1)
+    await provider.syncExtensions!([], ['alice'])
+    expect(reconciles()).toHaveLength(2)
     expect(queries.some(q => /DELETE FROM subscriber/.test(q) && !/WITH stale AS/.test(q))).toBe(false)
   })
 

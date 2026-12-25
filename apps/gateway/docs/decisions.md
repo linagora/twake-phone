@@ -478,3 +478,12 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: the operator can give these lines to another customer. The forwards set there before the deletion stay, as the entry above says.
 - Scope: `apps/gateway` (`app.ts`, `operator.ts`, `organisation-phones.ts`).
+
+## 2026-12-25, [Architecture] The SIP account of a member follows what the platform said of them
+
+- Decision: with who holds each extension, the Gateway hands the provider the people the platform spoke of (those it keeps a member record of, deleted ones included). The SIP account of such a person goes as soon as they no longer hold the extension, when they were the only holder too, and however many leave at once.
+- The two guards of the account removal (nothing on an empty list, nothing past max(10, a quarter of the accounts)) stay for the accounts of people the platform said nothing of: for them a short list can be a listing that answered short.
+- The list is read from the store at each reconciliation (a provider that starts, a change of the mappings), so a Gateway that starts after the change reaches the same result as the one that heard the event.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: for a member known by their events, the mapping is what the platform said, not a listing that can be incomplete.
+- Scope: `apps/gateway` (`app.ts`, `providers.ts`), `packages/provider-sdk` (`syncExtensions`), `packages/provider-opensips` (`subscriber.ts`, `index.ts`).
