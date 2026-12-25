@@ -129,8 +129,8 @@ describe('opensips.cfg.tpl serves several organisations, each on its SIP domain 
     }
   })
 
-  it('bounds the request rate of each source with pike', () => {
-    expect(lines(/^loadmodule "pike\.so"/)).toEqual(['loadmodule "pike.so"'])
-    expect(lines(/\bpike_check_req\(\)/).length, 'pike_check_req() called').toBeGreaterThan(0)
+  it('bounds the request rate of each phone, counted by the address and port it sends from', () => {
+    expect(lines(/cache_add\("local", "phone_rate:\$si:\$sp", 1, 2, /)).toHaveLength(1)
+    expect(lines(/\bpike/)).toEqual([])
   })
 })

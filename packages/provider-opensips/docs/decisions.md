@@ -128,3 +128,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: a closed window stays listed for up to 5 minutes otherwise, and calls are sent to it. The softphone waits at most 30 seconds between two attempts to reconnect. One that comes back later registers as a new window, and a call that waits for a window rings it.
 - Scope: the main route, `event_route[E_CORE_TCP_DISCONNECT]` and `timer_route[gone]` (`docker/opensips/opensips.cfg.tpl`). Past some 300 closed connections in 30 seconds, the others leave when their registration expires.
+
+## 2026-12-25, [Architecture] The request limit counts each phone
+
+- Decision: on the phones' sockets, a phone that sends more than `PHONE_DENSITY` requests in 2 s (60 by default) has its next ones dropped until the 2 s end. A phone is the address and port its requests come from: its connection. The first one dropped is logged. The count is kept with `cachedb_local`, as the trunk socket's is, and the `pike` module is no longer loaded. `PHONE_DENSITY` replaces `PIKE_DENSITY`.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: behind a proxy every phone comes from the proxy's address, each from a port of its own, and OpenSIPS 3.6 reads neither the handshake's headers nor the PROXY protocol. An office that reconnects at once has one count per phone.
+- Scope: the main route, `entrypoint.sh`. The number of counts is the number of connections, which OpenSIPS bounds with `tcp_max_connections` (its default here); how many connections one client address may open is for the proxy in front, which knows that address.

@@ -18,6 +18,7 @@
 //   TRUNK_MAX_CALL_SEC   its TRUNK_MAX_CALL_SEC (default 14400)
 //   RTPENGINE_NG         rtpengine's control socket (default 127.0.0.1:22222): whether a call's media is freed
 //   TRUNK_MIN_CALL_SEC   its TRUNK_MIN_CALL_SEC (default 60): the shortest call the minutes left allow
+//   PHONE_DENSITY        its PHONE_DENSITY (default 1000, the stack's): the requests a phone may send in 2 s
 //   OPENSIPS_RESTART     a shell command that kills OpenSIPS (SIGKILL) and starts it again; unset, the step of the
 //                        restart is skipped
 //   SIP_MEET             its socket for LiveKit SIP (step 8, default 127.0.0.1:5090), which these steps play from the
@@ -75,6 +76,7 @@ const MEET_PIN_TRIES = Number(process.env.MEET_PIN_TRIES ?? 10)
 const MEET_PIN_TRIES_ALL = Number(process.env.MEET_PIN_TRIES_ALL ?? 300)
 const MEET_CALLS_PER_CALLER = Number(process.env.MEET_CALLS_PER_CALLER ?? 2)
 const MEET_CALLS_ALL = Number(process.env.MEET_CALLS_ALL ?? 100)
+const PHONE_DENSITY = Number(process.env.PHONE_DENSITY ?? 1000)
 const TENANT = 'trunk-sip'
 const LOGIN = '0033199000300'
 const PASSWORD = 'not-a-real-password'
@@ -1771,6 +1773,50 @@ try {
   }
   // What the 15 s timer kept of the sites goes with the next read: the steps after are as before.
   await sleep(16_000)
+
+  await step(`the request limit counts each phone: one past ${PHONE_DENSITY} requests in 2 s gets no answer until it slows down, another at the same address is answered, and 80 that register at once all are`, async () => {
+    const [host, port] = SIP_UDP.split(':')
+    const phone = async () => {
+      const socket = createSocket('udp4')
+      const state = { socket, answers: 0 }
+      socket.on('message', () => state.answers++)
+      await new Promise(resolve => socket.bind(0, '127.0.0.1', resolve))
+      return state
+    }
+    const register = (from, count) => {
+      from.answers = 0
+      const { port: own } = from.socket.address()
+      for (let i = 0; i < count; i++) {
+        const id = randomBytes(6).toString('hex')
+        from.socket.send(`REGISTER sip:${SIP_DOMAIN} SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:${own};branch=z9hG4bK${id}\r\nMax-Forwards: 70\r\nFrom: <sip:390@${SIP_DOMAIN}>;tag=${id}\r\nTo: <sip:390@${SIP_DOMAIN}>\r\nCall-ID: ${id}\r\nCSeq: 1 REGISTER\r\nContact: <sip:390@127.0.0.1:${own}>\r\nExpires: 60\r\nContent-Length: 0\r\n\r\n`, Number(port), host)
+      }
+    }
+    const phones = await Promise.all(Array.from({ length: 82 }, phone))
+    const [busy, other, ...office] = phones
+    try {
+      // cachedb_local creates a counter outside its lock: the first requests, read at once by several processes, can count as one.
+      for (let sent = 0; sent < PHONE_DENSITY + 200; sent += 50) {
+        register(busy, 50)
+        await sleep(5)
+      }
+      await sleep(200)
+      register(busy, 20)
+      register(other, 20)
+      await sleep(300)
+      expect('the answers to the phone past the limit, just after', busy.answers === 0, `${busy.answers}`)
+      expect('the answers to another phone at the same address', other.answers === 20, `${other.answers}`)
+      for (const p of office) register(p, 1)
+      await sleep(500)
+      const answered = office.filter(p => p.answers === 1).length
+      expect('the phones answered out of 80 that register at once', answered === 80, `${answered}`)
+      await sleep(2_500)
+      register(busy, 20)
+      await sleep(300)
+      expect('the answers to the first phone once slowed down', busy.answers === 20, `${busy.answers}`)
+    } finally {
+      for (const p of phones) p.socket.close()
+    }
+  })
 
   await step(`review 6b, n°5, second review n°4, n°10: OpenSIPS killed and started again (OPENSIPS_RESTART) with calls to the public network in progress: they are still counted, a BYE ends them on both sides with their CDR, and the minutes allotted still end the one they bound; the minutes reserved for a call that was ringing (lost) are released, an emergency call restored ends within ${EMERGENCY_RESTORED_SEC} s`, async () => {
     if (!RESTART) {

@@ -1990,6 +1990,19 @@ describe.skipIf(!hasEnvsubst)('docker/opensips', () => {
     for (const v of ['', '59', '100001', '1e3', 'x']) expect(render({ TRUNK_DENSITY: v }).status, v).toBe(v ? 1 : 0)
   })
 
+  it('counts the requests of each phone by the address and port it sends from, before it answers any, and never those of the other sockets', () => {
+    const { cfg } = render({ PHONE_DENSITY: '40' })
+    const main = cfg.slice(cfg.indexOf('\nroute {'))
+    const count = main.indexOf('cache_add("local", "phone_rate:$si:$sp", 1, 2, $var(rate));')
+    expect(count).toBeGreaterThan(0)
+    expect(main.slice(0, count)).toMatch(/if \(\$var\(meet\) == 0 && \$var\(wazo\) == 0 && \$var\(wline\) == 0 && !\(\$socket_in\(ip\) == "127\.0\.0\.1" && \$socket_in\(port\) == 5070\)\) \{\s*$/)
+    expect(main.slice(count)).toMatch(/^[^\n]+\n\t\tif \(\$var\(rate\) > 40\) \{[^}]*exit;\n\t\t\}/)
+    expect(count).toBeLessThan(main.indexOf('loose_route()'))
+    expect(render().cfg).toContain('if ($var(rate) > 60) {')
+    expect(cfg).not.toContain('pike')
+    for (const v of ['', '9', '10001', '1e3', 'x']) expect(render({ PHONE_DENSITY: v }).status, v).toBe(v ? 1 : 0)
+  })
+
   it('refuses a PUSH_WAIT_SEC that is no number of seconds from 5 to 120', () => {
     for (const v of ['4', '121', 'abc', '10s', '-5']) {
       const { status, stderr } = render({ PUSH_WAIT_SEC: v })
