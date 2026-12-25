@@ -719,9 +719,8 @@ const windowsOf = async ext => {
 /**
  * Forgets every window OpenSIPS keeps for `ext` (MI ul_rm, as for an account that goes), to be called once no page of that
  * person is open any more. A window closed without a clean unregister leaves its registration on a dead connection, which
- * OpenSIPS drops only when it expires (300 s after its last REGISTER, at the next sweep of the table): left to expire, it
- * is gone for a slow run and still there for a quick one, so that a later count of windows or a call to the extension
- * depended on the speed of the runner.
+ * OpenSIPS drops 30 s after that connection closed: without this, it is gone for a slow run and still there for a quick one,
+ * so that a later count of windows or a call to the extension depended on the speed of the runner.
  */
 const forgetWindows = async ext => {
   // Nothing to forget is not an error to us (OpenSIPS may say so): what counts is that nothing is left.
@@ -2430,14 +2429,15 @@ try {
     await until('the subscription removed', async () => (await store.listPushSubscriptions(TENANT, 'jdupont')).length === 0)
     await until('102 out of push_targets', async () => (await db.query("SELECT 1 FROM push_targets WHERE extension = '102'")).rows.length === 0)
     // Alice gives up while the call waits: it ends at once (487), not at the end of the wait, a missed call for Jean.
-    // The windows Jean closed are registered on dead connections (leaveApp): the path of route[past_dead_branches].
     await alice.page.getByRole('button', { name: 'Raccrocher' }).click()
     await until('the call given up in missed_calls', async () => ((await missedSince(missedFrom)).length ? true : null), { timeout: 5_000 })
     expectEqual(await missedSince(missedFrom), ['101>102 487'], 'missed_calls rows of the call given up while it waited')
+    // OpenSIPS drops a closed window 30 s after its connection closed (gone_wait), checked every 5 s.
+    await until('the windows Jean closed out of OpenSIPS', async () => (await windowsOf('102')).length === 0, { timeout: 45_000 })
     const dialled = Date.now()
     const ended = await dialUntilEnded(alice.page, '102')
-    // 477: the registrations his closed windows left (leaveApp) cannot be reached, and nobody can be woken.
-    expectEqual(`${ended.endStatus} ${ended.endReason}`, '477 unavailable', 'how the call to 102 ended once nobody can be woken')
+    // 404: no window of his is left, and nobody can be woken.
+    expectEqual(`${ended.endStatus} ${ended.endReason}`, '404 unavailable', 'how the call to 102 ended once nobody can be woken')
     if (Date.now() - dialled > 5_000) throw new Error('the call to 102 waited: nobody can be woken any more')
   })
   await step('Jean opens TwakePhone again for what follows', async () => {
