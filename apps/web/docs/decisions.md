@@ -329,3 +329,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: a screen reader reads what changes in a live region it already knows, and may say nothing for a region that arrives with its words. "Unmute, pressed" says the opposite of what is true.
 - Scope: `apps/web` (`components/CallPanel.tsx`, `ds/CallButton`).
+
+## 2026-12-25, [UI] A field's label fits at 360 px
+
+- Decision: the label of a field is short enough to be read whole in the empty field at 360 px, in French and in English. What it adds goes in the help text under the field or in the title of its group.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: the label sits in the field while it is empty, and a cut label does not say what to write.
+- Scope: `apps/web` (`i18n/fr.json`, `i18n/en.json`): call forwarding, status message, delay of the operator's forward.

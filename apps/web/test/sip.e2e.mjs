@@ -815,9 +815,9 @@ const transferTarget = page => page.getByLabel('Transférer à (poste ou numéro
 const setForwarding = async (who, { always = '', busy = '', noAnswer = '', delay = '20' } = {}) => {
   await who.page.getByRole('link', { name: 'Réglages' }).click()
   await who.page.getByRole('heading', { level: 2, name: "Renvois d'appel" }).waitFor()
-  await who.page.getByLabel('Renvoyer tous les appels vers le poste').fill(always)
-  await who.page.getByLabel("Si vous êtes en communication ou refusez l'appel, renvoyer vers le poste").fill(busy)
-  await who.page.getByLabel('Si vous ne répondez pas, renvoyer vers le poste').fill(noAnswer)
+  await who.page.getByLabel('Tous les appels', { exact: true }).fill(always)
+  await who.page.getByLabel('Occupé ou appel refusé').fill(busy)
+  await who.page.getByLabel('Renvoyer vers le poste').fill(noAnswer)
   await who.page.getByLabel('Secondes de sonnerie avant le renvoi').fill(delay)
   await who.page.getByRole('button', { name: 'Enregistrer les renvois' }).click()
   await who.page.getByRole('status').filter({ hasText: 'Renvois enregistrés.' }).waitFor()
@@ -836,7 +836,7 @@ const setStatus = async (who, label, { inMinutes, message = '' } = {}) => {
         }, inMinutes)
       : ''
     await who.page.getByLabel("Jusqu'au (facultatif)").fill(until)
-    await who.page.getByLabel('Message pour vos correspondants (facultatif)').fill(message)
+    await who.page.getByLabel('Message pour vos correspondants').fill(message)
   }
   await who.page.getByRole('button', { name: 'Enregistrer le statut' }).click()
   await who.page.getByRole('status').filter({ hasText: 'Statut enregistré.' }).waitFor()
@@ -1451,7 +1451,7 @@ try {
   await step('forwards never loop: a forward to oneself or outside is refused in words, and 102 → 103 → 102 stops at Bob, who rings', async () => {
     await jean.page.getByRole('link', { name: 'Réglages' }).click()
     for (const [target, words] of [['102', 'Un renvoi vers votre propre poste vous ferait sonner à nouveau'], ['0612345678', "Seul le poste d'un collègue peut recevoir vos appels"]]) {
-      await jean.page.getByLabel('Renvoyer tous les appels vers le poste').fill(target)
+      await jean.page.getByLabel('Tous les appels', { exact: true }).fill(target)
       await jean.page.getByRole('button', { name: 'Enregistrer les renvois' }).click()
       await jean.page.getByRole('alert').filter({ hasText: words }).waitFor()
     }
@@ -1518,10 +1518,10 @@ try {
     expectEqual((await db.query("SELECT number FROM call_groups WHERE number IN ('200', '201')")).rows.map(r => r.number), ['200'], 'groups after Bob tried')
     // A forward to the group is refused like any number that is not a colleague's extension.
     await jean.page.getByRole('link', { name: 'Réglages' }).click()
-    await jean.page.getByLabel('Renvoyer tous les appels vers le poste').fill('200')
+    await jean.page.getByLabel('Tous les appels', { exact: true }).fill('200')
     await jean.page.getByRole('button', { name: 'Enregistrer les renvois' }).click()
     await jean.page.getByRole('alert').filter({ hasText: "Seul le poste d'un collègue" }).waitFor()
-    await jean.page.getByLabel('Renvoyer tous les appels vers le poste').fill('')
+    await jean.page.getByLabel('Tous les appels', { exact: true }).fill('')
   })
   await step('the desk (104) calls 200: Alice, Jean and Bob ring at once; Jean answers, the two others stop ringing, told it was answered elsewhere; each side reads the other\'s name', async () => {
     desk = await open('accueil', 'Accueil')
