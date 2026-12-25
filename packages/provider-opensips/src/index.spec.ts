@@ -435,6 +435,59 @@ describe('OpensipsProvider call rules', () => {
     await expect(make().grantRoomCall({ extension: '101', number: '102' })).rejects.toMatchObject({ statusCode: 501 })
   })
 
+  it("takes the calls of its own organisation only when it reads OpenSIPS's state, with the same extensions in another", async () => {
+    const sips = await fakeOpensips()
+    cleanups.push(sips.close)
+    const inProgress = (callid: string, tenant: string, callee: string) => {
+      const at = `@${tenant}.example.test`
+      const dialog = { callid, state: 4, timestart: 1792002800, from_uri: `sip:101${at}`, to_uri: `sip:${callee}${at}`, caller_tag: 'tag-a' }
+      sips.state.dialogs.Dialogs.push(dialog)
+      sips.state.dialogContexts.set(callid, { ...dialog, context: { values: [{ tenant }, { callee }, { callee_tag: 'tag-b' }] } })
+    }
+    inProgress('call-of-a', 'a', '102')
+    inProgress('call-of-b', 'b', '103')
+    // Over between the list and the question about it.
+    sips.state.dialogs.Dialogs.push({ callid: 'over', state: 4, from_uri: 'sip:104', to_uri: 'sip:105' })
+    const start = async (tenantId: string) => {
+      const p = new OpensipsProvider({ websocketUrl: 'wss://sip.example.test', domain: `${tenantId}.example.test`, tenantId, sipSecretFor: async () => 's', events: { miUrl: sips.url }, logger: quiet })
+      cleanups.push(() => p.close())
+      const calls: string[] = []
+      void (async () => {
+        for await (const { extension, event } of p.subscribe()) if ('call' in event.payload) calls.push(`${extension}:${event.type}:${event.payload.call.id}`)
+      })()
+      await until('the subscription', () => p.getStatus() === 'CONNECTED')
+      return { p, calls }
+    }
+    const a = await start('a')
+    const b = await start('b')
+    await until('the calls', () => a.calls.length >= 2 && b.calls.length >= 2)
+    expect(a.calls).toEqual(['101:call.connected:call-of-a', '102:call.connected:call-of-a'])
+    expect(b.calls).toEqual(['101:call.connected:call-of-b', '103:call.connected:call-of-b'])
+    expect([...a.p.presences()].map(([ext, { status }]) => `${ext}:${status}`)).toEqual(['101:busy', '102:busy'])
+    expect([...b.p.presences()].map(([ext, { status }]) => `${ext}:${status}`)).toEqual(['101:busy', '103:busy'])
+  })
+
+  it('answers for a call by its Call-ID only when it is of its own organisation', async () => {
+    const sips = await fakeOpensips()
+    cleanups.push(sips.close)
+    const p = new OpensipsProvider({ websocketUrl: 'wss://sip.example.test', domain: 'a.example.test', tenantId: 'a', sipSecretFor: async () => 's', events: { miUrl: sips.url }, logger: quiet })
+    cleanups.push(() => p.close())
+    await until('the subscription', () => p.getStatus() === 'CONNECTED')
+    const answered = (callid: string, tenant: string, more: Record<string, string>[] = []) =>
+      sips.state.dialogContexts.set(callid, { callid, state: 4, from_uri: `sip:101@${tenant}.example.test`, caller_tag: 'tag-a', context: { values: [{ tenant }, { callee: '102' }, { callee_tag: 'tag-b' }, ...more] } })
+    answered('own', 'a')
+    answered('own-room', 'a', [{ meet: 'caller' }])
+    answered('other', 'b')
+    answered('other-room', 'b', [{ meet: 'caller' }])
+    expect(await p.callBetweenExtensions('own')).toMatchObject({ callId: 'own', callee: '102' })
+    expect(await p.callBetweenExtensions('other')).toBeUndefined()
+    expect(await p.roomCallParties('own-room')).toMatchObject({ callId: 'own-room', callee: '102' })
+    expect(await p.roomCallParties('other-room')).toBeUndefined()
+    expect(await p.endRoomCall('other-room')).toBeUndefined()
+    expect(sips.requests.some(r => r.method === 'dlg_end_dlg')).toBe(false)
+    expect(await p.endRoomCall('own-room')).toBe('answered')
+  })
+
   it('reads a call between two extensions from its dialog in OpenSIPS (MI dlg_list_ctx, step 8b): answered, its parties and tags; a call with the operator or a room is external; anything else is no such call', async () => {
     const sips = await fakeOpensips()
     cleanups.push(sips.close)

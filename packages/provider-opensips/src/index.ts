@@ -296,7 +296,27 @@ export class OpensipsProvider implements TelephonyProvider, MediaProvider {
     const registrations = parseUlDump(await this.events.call('ul_dump'))
     this.tracker.seedRegistrations(tenantId === undefined ? registrations : registrations.filter(r => eventOfTenant({ aor: r.aor }, tenantId, this.config.domain)), contacts)
     const calls = this.tracker.knownCalls()
-    this.tracker.seedDialogs(parseDlgList(await this.events.call('dlg_list')), calls)
+    const dialogs = parseDlgList(await this.events.call('dlg_list'))
+    this.tracker.seedDialogs(tenantId === undefined ? dialogs : await this.ownDialogs(dialogs, calls), calls)
+  }
+
+  /** Those of `dialogs` that are of this tenant. `dlg_list` does not say whose a dialog is: asked for each one not `known`. */
+  private async ownDialogs(dialogs: ReturnType<typeof parseDlgList>, known: Set<string>) {
+    const own: typeof dialogs = []
+    for (const dialog of dialogs) {
+      if (known.has(dialog.callid) || (await this.dialog(dialog.callid))) own.push(dialog)
+    }
+    return own
+  }
+
+  /** The dialog of `callId` (MI dlg_list_ctx). Undefined when OpenSIPS does not have it (404), or for another tenant's. */
+  private async dialog(callId: string) {
+    const dialog = await this.events!.call('dlg_list_ctx', { callid: callId }).then(parseDlgContext, (err: unknown) => {
+      if ((err as { code?: unknown }).code === 404) return undefined
+      throw err
+    })
+    if (dialog?.callid !== callId) return undefined
+    return this.config.tenantId === undefined || dialog.values.tenant === this.config.tenantId ? dialog : undefined
   }
 
   /** Ends the answered calls OpenSIPS no longer has, and releases the minutes set aside for them. */
@@ -589,13 +609,12 @@ export class OpensipsProvider implements TelephonyProvider, MediaProvider {
   async endRoomCall(callId: string): Promise<'answered' | 'ringing' | undefined> {
     const events = this.events
     if (!events) throw Object.assign(new Error('The SIP server cannot end a call'), { statusCode: 501 })
-    const none = (err: unknown) => {
+    const dialog = await this.dialog(callId)
+    if (!dialog) return undefined
+    const ended = await events.call('dlg_end_dlg', { dialog_id: callId }).then(() => true, (err: unknown) => {
       if ((err as { code?: unknown }).code !== 404) throw err
-      return undefined
-    }
-    const dialog = await events.call('dlg_list_ctx', { callid: callId }).then(parseDlgContext, none)
-    if (!dialog || dialog.callid !== callId) return undefined
-    const ended = await events.call('dlg_end_dlg', { dialog_id: callId }).then(() => true, none)
+      return false
+    })
     if (!ended) return undefined
     return dialog.state === 4 ? 'answered' : 'ringing'
   }
@@ -609,13 +628,12 @@ export class OpensipsProvider implements TelephonyProvider, MediaProvider {
    */
   async callBetweenExtensions(callId: string): Promise<CallParties | CallWithOperator | 'external' | undefined> {
     if (!this.events || !callId) return undefined
-    const dialog = await this.events.call('dlg_list_ctx', { callid: callId }).then(parseDlgContext, (err: unknown) => {
-      if ((err as { code?: unknown }).code === 404) return undefined
+    const dialog = await this.dialog(callId).catch((err: unknown) => {
       const log = this.config.logger ?? console
       log.warn(`OpenSIPS: the call ${callId} not read (${err instanceof Error ? err.message : String(err)})`)
       throw Object.assign(new Error('The SIP server did not say where the call is'), { statusCode: 503, code: 'SIP_SERVER_UNAVAILABLE' })
     })
-    if (!dialog || dialog.callid !== callId || dialog.state !== 4) return undefined
+    if (dialog?.state !== 4) return undefined
     if (dialog.values.meet !== undefined || dialog.values.voicemail === '1') return 'external'
     if (dialog.values.trunk !== undefined) {
       // With the operator (step 8c): the extension is the caller's (placed) or the one that answered (received), the
@@ -641,11 +659,10 @@ export class OpensipsProvider implements TelephonyProvider, MediaProvider {
    */
   async roomCallParties(callId: string): Promise<CallParties | undefined> {
     if (!this.events || !callId) return undefined
-    const dialog = await this.events.call('dlg_list_ctx', { callid: callId }).then(parseDlgContext, (err: unknown) => {
-      if ((err as { code?: unknown }).code === 404) return undefined
+    const dialog = await this.dialog(callId).catch(() => {
       throw Object.assign(new Error('The SIP server did not say where the call is'), { statusCode: 503, code: 'SIP_SERVER_UNAVAILABLE' })
     })
-    if (!dialog || dialog.callid !== callId || dialog.state !== 4 || dialog.values.meet !== 'caller') return undefined
+    if (dialog?.state !== 4 || dialog.values.meet !== 'caller') return undefined
     const callee = dialog.values.callee ?? ''
     const calleeTag = dialog.values.callee_tag ?? ''
     if (!EXTENSION.test(dialog.caller) || !EXTENSION.test(callee) || !TAG.test(dialog.callerTag) || !TAG.test(calleeTag)) return undefined
