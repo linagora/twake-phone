@@ -514,3 +514,11 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: at 320 px, the picture, the play button and the empty room around them took half of the line.
 - Scope: `apps/web` (`RowAvatar.tsx`, `Voicemail.tsx`, `Settings.tsx`).
+
+## 2026-12-25, [UI] A list of people fades while there is more below
+
+- Decision: the last lines of the list of people found (dialer, transfer) fade while the list can still scroll. At its end, and when everyone fits, nothing fades.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: a touch screen shows no scrollbar, and in the call window of a small screen the second person looked hidden under the buttons.
+- Limit: a browser without scroll-driven animations shows the list as before.
+- Scope: `apps/web` (`ResultList.tsx`).
