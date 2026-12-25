@@ -156,3 +156,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: a known limit, kept as it is. The call bar of another application registers 1 to 3 s after that application's page shows it (measured), and the caller is told at once.
 - Scope: the main route, `apps/web` (the call bar).
+
+## 2026-12-25, [Architecture] Wazo's Asterisk can be recognised by its network
+
+- Decision: `WAZO_SIP_NETWORK` names the one IPv4 network the requests of Wazo's Asterisk come from. Empty by default: the address of `WAZO_SIP` alone. With a network, that address is still accepted, and a request from any address of OpenSIPS's own machine is refused, whether the network holds it or not. On Asterisk's side, `WAZO_OPENSIPS_NETWORK` names the network of OpenSIPS's requests, in place of its address.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: on Kubernetes a call reaches Wazo by the fixed address of a Service, while Wazo's own requests come from its pod, whose address changes at each restart. The Service's address can still be the source of what Wazo sends within a call. A pod's network is often the whole cluster's, OpenSIPS's pod included, and another service there, a TURN relay for instance, sends from the same address as OpenSIPS. Without a network nothing changes: Wazo may be on OpenSIPS's machine, as on the development stack. The deployment's network rules let only Wazo reach that socket.
+- Scope: the sockets of Wazo in the main route and `entrypoint.sh` (`docker/opensips`), `docker/wazo/asterisk/entrypoint.sh`. With `WAZO_LINES`, the address of the lines' socket stays out of `WAZO_OPENSIPS_NETWORK`: Asterisk would take a line's requests for OpenSIPS's.

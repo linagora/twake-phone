@@ -572,11 +572,12 @@ route {
 		$var(meet) = 1;
 	}
 
-	# The socket of Wazo's Asterisk (step 11a, ADR 0022) hears that Asterisk only (WAZO_SIP), any port, and nothing when
-	# Wazo is off. It never places a call (below); in a call to a mailbox, only its side speaks from there.
+	# The socket of Wazo's Asterisk (step 11a, ADR 0022) hears that Asterisk only (WAZO_SIP, or WAZO_SIP_NETWORK), any
+	# port, and nothing when Wazo is off. It never places a call (below); in a call to a mailbox, only its side speaks
+	# from there.
 	$var(wazo) = 0;
 	if ($socket_in(ip) == "${WAZO_LISTEN_IP}" && $socket_in(port) == ${WAZO_PORT}) {
-		if ($shv(wazo_on) != 1 || $si != "${WAZO_SIP_IP}") {
+		if ($shv(wazo_on) != 1 || ${NOT_WAZO}) {
 			xlog("L_NOTICE", "wazo: $rm from $si:$sp refused, not Wazo's Asterisk\n");
 			if (!is_method("ACK"))
 				send_reply(403, "Forbidden");
@@ -593,7 +594,7 @@ route {
 	# requests are what comes from there; nothing registers there.
 	$var(wline) = 0;
 	if ($socket_in(ip) == "${WAZO_LINES_LISTEN_IP}" && $socket_in(port) == ${WAZO_LINES_PORT}) {
-		if ($shv(wazo_lines_on) != 1 || $si != "${WAZO_SIP_IP}") {
+		if ($shv(wazo_lines_on) != 1 || ${NOT_WAZO}) {
 			xlog("L_NOTICE", "wazo: $rm from $si:$sp refused on the lines socket, not Wazo's Asterisk\n");
 			if (!is_method("ACK"))
 				send_reply(403, "Forbidden");

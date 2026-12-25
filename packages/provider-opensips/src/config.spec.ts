@@ -33,7 +33,8 @@ if [ "$2" = "\${SHORT:-}" ] && [ -z "\${LOCALDOMAIN-unset}" ]; then exit 2; fi
 `
 )
 writeFileSync(join(bin, 'sleep'), '#!/bin/sh\n')
-for (const command of ['getent', 'sleep']) chmodSync(join(bin, command), 0o755)
+writeFileSync(join(bin, 'hostname'), '#!/bin/sh\necho "${OWN:-192.0.2.200}"\n')
+for (const command of ['getent', 'sleep', 'hostname']) chmodSync(join(bin, command), 0o755)
 
 const renderWhole = (env: Record<string, string> = {}) => {
   const out = join(tmp, `opensips-${Math.random().toString(36).slice(2)}.cfg`)
@@ -426,6 +427,29 @@ describe.skipIf(!hasEnvsubst)('docker/opensips', () => {
       const { status, stderr } = render(env)
       expect(status, JSON.stringify(env)).toBe(1)
       expect(stderr).toMatch(message)
+    }
+  })
+
+  it("hears Wazo's Asterisk from a network too when told one, never from an address of its own machine", () => {
+    const lines = { WAZO_LINES: '1', WAZO_LINE_KEY: 'twake-wazo-line-test-key-0123456789abcdef' }
+    const { status, stderr, cfg } = renderWhole({ WAZO_SIP: '192.0.2.30:5100', LISTEN_IP: '10.42.1.8', WAZO_LISTEN_IP: '10.42.1.9', WAZO_SIP_NETWORK: '10.42.0.0/16', OWN: '203.0.113.7 2001:db8::9', ...lines })
+    expect(status, stderr).toBe(0)
+    const notWazo = '($si != "192.0.2.30" && $(si{ip.matches,10.42.0.0/16}) != 1) || $si == "10.42.1.8" || $si == "10.42.1.9" || $si == "203.0.113.7"'
+    expect(cfg).toContain(`if ($shv(wazo_on) != 1 || ${notWazo}) {`)
+    expect(cfg).toContain(`if ($shv(wazo_lines_on) != 1 || ${notWazo}) {`)
+    expect(cfg).toContain('$ru = "sip:" + $avp(dialled) + "@192.0.2.30:5100";')
+    for (const [env, message] of [
+      [{ WAZO_SIP_NETWORK: '10.42.2.0' }, /WAZO_SIP_NETWORK must be/],
+      [{ WAZO_SIP_NETWORK: '10.42.2.0/0' }, /WAZO_SIP_NETWORK must be/],
+      [{ WAZO_SIP_NETWORK: '10.42.2.0/33' }, /WAZO_SIP_NETWORK must be/],
+      [{ WAZO_SIP_NETWORK: '10.42.2.0/024' }, /WAZO_SIP_NETWORK must be/],
+      [{ WAZO_SIP_NETWORK: '10.042.2.0/24' }, /WAZO_SIP_NETWORK must be/],
+      [{ WAZO_SIP_NETWORK: 'wazo/24' }, /WAZO_SIP_NETWORK must be/],
+      [{ WAZO_SIP_NETWORK: '10.42.2.0/24,10.42.3.0/24' }, /WAZO_SIP_NETWORK must be/]
+    ] as [Record<string, string>, RegExp][]) {
+      const refused = render({ WAZO_SIP: '192.0.2.30:5100', ...env })
+      expect(refused.status, JSON.stringify(env)).toBe(1)
+      expect(refused.stderr).toMatch(message)
     }
   })
 
