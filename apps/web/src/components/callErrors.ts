@@ -91,9 +91,9 @@ export const describeConferenceError = (err: unknown, t: T, { making = false, wh
 const NO_ANSWER = /^(Failed to fetch|Load failed|NetworkError\b.*)$/
 
 /** Why a request failed, in the person's language where the reason is known (the status stays, for whoever reports it); anything else as it came. */
-export const describeReason = (err: unknown, t: T): string => {
+export const describeReason = (err: unknown, t: T, noAnswer: Key = 'error.noAnswer'): string => {
   const reason = err instanceof Error ? err.message : String(err)
-  if (NO_ANSWER.test(reason)) return t('error.noAnswer')
+  if (NO_ANSWER.test(reason)) return t(noAnswer)
   const [, status, detail] = /^Gateway (\d+) on [^\s:]+(?:: (.+))?$/.exec(reason) ?? []
   if (!status) return reason
   return `${t('error.gatewayStatus', { status })}${detail ? ` (${detail})` : ''}`

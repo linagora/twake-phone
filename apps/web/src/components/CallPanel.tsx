@@ -218,7 +218,7 @@ const Incoming = ({ call, compact, keepFocus }: { call: SoftCall; compact: boole
 /** A click made with the keyboard: what it opens takes the focus. After a tap, a field would open the keyboard of the phone. */
 const byKeyboard = (e: MouseEvent) => e.detail === 0
 
-/** Escape closes what is open in a call. The call screen, which it would make smaller, does not see the key. */
+/** The key is prevented: the call screen would get smaller on the same Escape. */
 const closeOnEscape = (e: KeyboardEvent<HTMLElement>, close: () => void) => {
   if (e.key !== 'Escape' || e.defaultPrevented) return
   e.preventDefault()
@@ -861,7 +861,14 @@ const Active = ({ call, tones, original, hasOther, waits, compact, onError }: { 
       ) : null}
       {keypad && connected ? (
         <Appear>
-        <div id={`dtmf-${call.id}`} onKeyDown={e => closeOnEscape(e, closeKeypad)}>
+        <div
+          id={`dtmf-${call.id}`}
+          onKeyDown={e => {
+            // Enter held down on the button that opened the keypad goes on here, and would send tones.
+            if (e.key === 'Enter' && e.repeat) e.preventDefault()
+            closeOnEscape(e, closeKeypad)
+          }}
+        >
           <SmallKeypad className="u-mb-1" role="group" aria-label={t('call.keypad')}>
             {TONES.map((k, i) => (
               <KeypadKey key={k} type="button" autoFocus={typing && !i} onClick={guard(() => {
@@ -878,7 +885,8 @@ const Active = ({ call, tones, original, hasOther, waits, compact, onError }: { 
       ) : null}
       {form ? (
         <Appear>
-          <div>
+          {/* The focus is taken once: a form comes back by itself after a hold, when the person may be typing elsewhere. */}
+          <div onFocus={() => setTyping(false)}>
             {form === 'transfer' ? (
               <TransferForm call={call} autoFocus={typing} onClose={closeTransfer} onError={onError} />
             ) : (

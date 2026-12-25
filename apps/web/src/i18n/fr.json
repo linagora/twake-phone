@@ -10,6 +10,7 @@
   "auth.signin": "Se connecter",
   "auth.welcome": "Bienvenue sur TwakePhone. Connectez-vous avec votre compte Twake pour passer et recevoir des appels.",
   "auth.error": "La connexion a échoué : {reason}",
+  "auth.noAnswer": "le serveur de connexion ne répond pas",
   "auth.extension": "Poste {extension}",
   "auth.noExtension": "Aucun poste attribué pour l'instant",
   "dialer.title": "Clavier",

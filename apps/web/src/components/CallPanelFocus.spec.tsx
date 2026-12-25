@@ -125,6 +125,30 @@ describe('CallPanel, with the keyboard', () => {
     expect(document.activeElement).toBe(button(name))
   })
 
+  it('takes the focus once: a form that comes back leaves it where the person went meanwhile', async () => {
+    await show('connected')
+    await press('call.addParticipant')
+    await act(async () => link.focus())
+    await show('connected', { remoteHold: true })
+    expect(host.querySelector('#add-c1-target')).toBeNull()
+    await show('connected')
+    expect(host.querySelector('#add-c1-target')).not.toBeNull()
+    expect(document.activeElement).toBe(link)
+  })
+
+  it('sends no tone for the key held down on the button that opened the keypad', async () => {
+    await show('connected')
+    await press('call.keypad')
+    const down = (repeat: boolean) => {
+      const event = new KeyboardEvent('keydown', { key: 'Enter', repeat, bubbles: true, cancelable: true })
+      act(() => void document.activeElement!.dispatchEvent(event))
+      return event.defaultPrevented
+    }
+    // A browser clicks the button on each Enter that nothing prevents.
+    expect(down(true)).toBe(true)
+    expect(down(false)).toBe(false)
+  })
+
   it.each([['call.transfer'], ['call.addParticipant']])('leaves the focus on the button after a tap, which would open the keyboard of the phone (%s)', async name => {
     await show('connected')
     await tap(name)

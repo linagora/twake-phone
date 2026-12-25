@@ -49,6 +49,7 @@ describe('describeReason', () => {
     expect(describeReason('Gateway 503 on /supervision/calls', t)).toBe('error.gatewayStatus {"status":"503"}')
     expect(describeReason('Gateway 403 on /me: no such tenant', t)).toBe('error.gatewayStatus {"status":"403"} (no such tenant)')
     for (const lost of ['Failed to fetch', 'Load failed', 'NetworkError when attempting to fetch resource.']) expect(describeReason(lost, t)).toBe('error.noAnswer')
+    expect(describeReason('Failed to fetch', t, 'auth.noAnswer')).toBe('auth.noAnswer')
     expect(describeReason('login_required', t)).toBe('login_required')
   })
 })

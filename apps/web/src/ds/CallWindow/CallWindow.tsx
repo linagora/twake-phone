@@ -99,7 +99,7 @@ const Body = styled('div', { shouldForwardProp: prop => prop !== 'expanded' })<{
   ...(expanded ? { width: '100%', maxWidth: 480, margin: '0 auto', display: 'flex', flexDirection: 'column', justifyContent: 'safe center' } : {})
 }))
 
-/** Every call of the window. It takes the focus when the button that had it goes; the window would cut a ring around it. */
+/** Every call of the window. Its focus ring is drawn inside: the window would cut one around it. */
 export const CallSections = styled('div')({ '&:focus-visible': { outlineOffset: -4, borderRadius: 16 } })
 
 /** One call of the window. */
