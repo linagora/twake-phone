@@ -24,12 +24,13 @@ const ENDPOINT_MAX = 1024
 
 /**
  * What a notification shows, and the call it is about. Nothing else travels: no secret, no address. `until`: when
- * the call stops waiting (ms since the epoch, the Gateway's clock). `ended`: the call no longer waits for this person
- * (answered on one of their browsers, taken by `by` of the group, or over).
+ * the call stops waiting (ms since the epoch, the Gateway's clock). `at`: when the missed call came, likewise (its push
+ * may arrive hours later). `ended`: the call no longer waits for this person (answered on one of their browsers, taken
+ * by `by` of the group, or over).
  */
 export type PushMessage =
   | { type: 'call'; callId: string; number: string; name?: string; group?: { number: string; name?: string }; until: number }
-  | { type: 'missed'; callId: string; number: string; name?: string; group?: { number: string; name?: string } }
+  | { type: 'missed'; callId: string; number: string; name?: string; group?: { number: string; name?: string }; at?: number }
   | { type: 'ended'; callId: string; number: string; name?: string; group?: { number: string; name?: string }; reason: 'answered' | 'taken' | 'over'; by?: { number: string; name?: string } }
 
 export interface PushLogger {

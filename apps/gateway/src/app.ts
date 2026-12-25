@@ -1716,14 +1716,14 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
    * provider says so, before anything is read: an end that comes meanwhile is not missed.
    */
   type Shown = Omit<Extract<PushMessage, { type: 'call' }>, 'type' | 'until'>
-  const woken = new Map<string, { shown: Shown; sent: boolean; over: boolean; chain: Promise<void> }>()
+  const woken = new Map<string, { shown: Shown; at: number; sent: boolean; over: boolean; chain: Promise<void> }>()
   const wokenKey = (tenantId: string, userId: string, callId: string) => `${tenantId}\u0000${userId}\u0000${callId}`
   const nameOf = async (tenantId: string, number: string) => (await namesOf(tenantId, [number])).get(number)?.name.slice(0, 64)
   const wake = (tenantId: string, userId: string, { call, waitSec, group }: Extract<TelephonyEvent, { type: 'call.wake' }>['payload']) => {
     if (!push) return
     const k = wokenKey(tenantId, userId, call.id)
     if (woken.has(k)) return
-    const entry = { shown: { callId: call.id, number: call.remoteNumber } as Shown, sent: false, over: false, chain: Promise.resolve() }
+    const entry = { shown: { callId: call.id, number: call.remoteNumber } as Shown, at: call.startedAt ? Date.parse(call.startedAt) : Date.now(), sent: false, over: false, chain: Promise.resolve() }
     woken.set(k, entry)
     // Forgotten if its end never comes.
     setTimeout(() => woken.delete(k), (waitSec + 600) * 1000).unref()
@@ -1754,7 +1754,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
     entry.over = true
     entry.chain = entry.chain
       .then(async () => {
-        if (end.reason === 'missed') return sendPush(tenantId, userId, { type: 'missed', ...entry.shown }, MISSED_TTL_SEC)
+        if (end.reason === 'missed') return sendPush(tenantId, userId, { type: 'missed', ...entry.shown, at: entry.at }, MISSED_TTL_SEC)
         if (!entry.sent) return
         const by = end.reason === 'taken' ? { number: end.by, ...(await nameOf(tenantId, end.by).then(name => (name ? { name } : {}))) } : undefined
         return sendPush(tenantId, userId, { type: 'ended', ...entry.shown, reason: end.reason, ...(by ? { by } : {}) }, ENDED_TTL_SEC)
