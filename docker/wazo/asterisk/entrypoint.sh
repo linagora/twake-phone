@@ -9,6 +9,10 @@
 #
 #   WAZO_SIP_LISTEN    where Asterisk takes SIP (ip:port, UDP; 127.0.0.1:5100 by default)
 #   WAZO_OPENSIPS      OpenSIPS's socket for Wazo (ip:port, its WAZO_LISTEN_IP:WAZO_PORT): the only party it hears
+#   WAZO_OPENSIPS_NETWORK
+#                      the IPv4 network OpenSIPS's requests come from (10.42.1.0/24), where it is not the address of
+#                      WAZO_OPENSIPS (a Kubernetes Service); that address alone by default. The lines' socket of OpenSIPS
+#                      must stay out of it
 #   WAZO_RTP_ADDRESS   the address of its media (127.0.0.1 by default), WAZO_RTP_MIN and WAZO_RTP_MAX its UDP ports
 #   WAZO_CONFGEND      wazo-confgend (ip:port, 127.0.0.1:8669 by default)
 #   WAZO_AMI_PASSWORD  the password of wazo-amid's AMI account (this stack's own, as in wazo-amid's configuration)
@@ -60,7 +64,8 @@ for v in WAZO_AMI_PASSWORD WAZO_SYSCONFD_AMI_PASSWORD WAZO_GATEWAY_AMI_PASSWORD 
   [[ ${!v} =~ ^[A-Za-z0-9._-]{8,64}$ ]] || { echo "$v: 8 to 64 letters, digits, '.', '_' or '-'" >&2; exit 1; }
 done
 [[ $VOICEMAIL_MAX_CALL_SEC =~ ^[0-9]{2,4}$ && $VOICEMAIL_MAX_CALL_SEC -ge 30 && $VOICEMAIL_MAX_CALL_SEC -le 3600 ]] || { echo "VOICEMAIL_MAX_CALL_SEC must be 30 to 3600 seconds" >&2; exit 1; }
-opensips_ip=${WAZO_OPENSIPS%:*}
+opensips_from=${WAZO_OPENSIPS_NETWORK:-${WAZO_OPENSIPS%:*}}
+[[ $opensips_from =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}(/([1-9]|[12][0-9]|3[0-2]))?$ ]] || { echo "WAZO_OPENSIPS_NETWORK must be one IPv4 network (10.42.1.0/24)" >&2; exit 1; }
 
 # wazo-confgend's client, as Wazo's wazo-confgen does it (one request, the file in the answer), for the #exec of
 # Wazo's configuration files: the image has no Python.
@@ -141,7 +146,7 @@ contact = sip:${WAZO_OPENSIPS}
 [opensips]
 type = identify
 endpoint = opensips
-match = ${opensips_ip}
+match = ${opensips_from}
 
 [opensips]
 type = endpoint
