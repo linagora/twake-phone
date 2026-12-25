@@ -437,14 +437,15 @@ try {
         for (const [width, size] of [[320, '100%'], [320, '200%'], [768, '200%'], [1280, '200%']]) {
           await page.setViewportSize({ width, height: 720 })
           await page.evaluate(s => { document.documentElement.style.fontSize = s }, size)
-          const names = await page.locator('aside nav a').evaluateAll(links => links.map(a => {
+          // The bar takes its short names one render after the window changes size.
+          const names = () => page.locator('aside nav a').evaluateAll(links => links.map(a => {
             const text = document.createRange()
             text.selectNodeContents(a)
             const { left, right, bottom } = text.getBoundingClientRect()
             const bar = a.closest('aside').getBoundingClientRect()
             return left >= bar.left && right <= bar.right && bottom <= bar.bottom
           }))
-          expectEqual(names.join(), Array(6).fill(true).join(), `names whole in ${width} px, text at ${size}, ${lang}`)
+          await until(async () => (await names()).join() === Array(6).fill(true).join(), `names whole in ${width} px, text at ${size}, ${lang}`, 3000)
         }
       }
     } finally {
