@@ -612,3 +612,17 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: the voicemail server is an address the Gateway calls from inside the platform. On a shared platform, which servers it calls is the deployment's choice.
 - Scope: `apps/gateway` (`app.ts`), `docs/CONFIGURATION.md`.
+
+## 2026-12-25, [Architecture] OpenSIPS's shared memory has a size, and half of it is kept for the calls in progress
+
+- Decision: `OPENSIPS_SHM_MB` sizes the shared memory of OpenSIPS, 128 MB by default. Past half of it a new call is refused with 503 and `Twake-Call-Refused: overloaded`. The requests of the calls in progress and the registrations are not refused.
+- An INVITE that belongs to a call already accepted is refused past 70 % only: one that Wazo or LiveKit SIP sends on its own socket (the members of a queue, a conference), and the end of an attended transfer, when OpenSIPS knows the call it replaces. A room or a click-to-call that starts a new call has this limit too: their sockets do not tell the two apart before the grant is read.
+- An emergency call is refused past 90 % only, with `Twake-Call-Refused: emergency` (the caller is told to use another phone) and a log line for each one.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why half: a call takes about 24 KB once established, and about twice that for some seconds while it starts or ends. With half of the memory free, every call can end at the same moment.
+- Measured with 32 MB, 50 organisations and 200 phones, 40 calls at a time being placed, ended and renegotiated for 40 to 60 s after the first refusal: with the limit at 50 % every hang-up was served and the memory peaked at 69 %, at 60 % every hang-up was served with a peak of 81 %. With every new call let in up to 70 % or 80 %, too little room was left to serve them all.
+- Measured the same way with 128 MB and the limit at 50 %: 1,220 calls answered at the first refusal, a peak of 62 %, every hang-up served, 130 MB for the container.
+- Measured for the container: about 50 MB more than the shared memory in use. The documentation advises a limit of `OPENSIPS_SHM_MB` plus 100 MB.
+- A limit is passed when five readings over 8 ms all say so: while another process takes or gives back memory, OpenSIPS counts the whole free block as used, and two readings in a row did refuse a call on a nearly empty memory. Only a reading past the limit makes a call wait for the others. Once a call is refused, the new calls of the same second are read without the wait.
+- Limit: about 2,400 established calls with 128 MB. This is calculated from the size of a call, not measured.
+- Scope: `docker/opensips`, `docker/docker-compose.sip.yml`, `docker/pilot`, `packages/softphone` (the reason `overloaded`), `apps/web` (its message).

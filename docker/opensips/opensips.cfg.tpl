@@ -246,6 +246,12 @@ modparam("cfgutils", "shvset", "no5_until=i:0")
 # The BYEs of the trunk made to wait this second (the main route).
 modparam("cfgutils", "shvset", "bye_second=i:0")
 modparam("cfgutils", "shvset", "bye_waits=i:0")
+# The new calls refused for want of shared memory (the main route): said in the log once in 30 s, all counted.
+modparam("cfgutils", "shvset", "shm_quiet_until=i:0")
+# The last second the memory was found past the limit of the new calls.
+modparam("cfgutils", "shvset", "shm_full_at=i:0")
+loadmodule "statistics.so"
+modparam("statistics", "variable", "calls_refused_memory")
 # The last organisation whose numbers timer_route[default_trunk] read: the next run begins with the one after it.
 modparam("cfgutils", "shvset", "dt_last=s:0")
 # Whether the phone access of Meet's rooms is on (step 8, ADR 0018): MEET_SIP set (entrypoint.sh); and its access
@@ -838,6 +844,49 @@ route {
 
 	# Absorb retransmissions without creating a transaction.
 	t_check_trans();
+
+	# A new call past half of OPENSIPS_SHM_MB (entrypoint.sh) is refused here, before its dialog takes any: the rest is for
+	# the calls in progress (above). Up to 70 %, what belongs to a call already accepted: Wazo's and LiveKit SIP's INVITEs
+	# (their sockets, above) and a transfer whose replaced call is known here, never a header alone. Up to 90 %, the
+	# emergency calls.
+	if (is_method("INVITE") && $stat(shmem:real_used_size) > ${SHM_CALLS_MAX}) {
+		$var(num_class) = "";
+		if ($rU != NULL && !is_present_hf("Replaces"))
+			dp_translate(1, "$rU", $var(num), $var(num_class));
+		$var(shm_max) = ${SHM_CALLS_MAX};
+		if ($var(num_class) == "emergency")
+			$var(shm_max) = ${SHM_EMERGENCY_MAX};
+		else if ($var(wline) == 1 || $var(meet) == 1 || (is_present_hf("Replaces") && route(replaces_target)))
+			$var(shm_max) = ${SHM_ACCEPTED_MAX};
+		# Refused when five readings, 2 ms apart, all say so: while another process takes or gives back memory, the whole of
+		# the free memory counts as used. No wait for a new call when the memory was found past half within this second.
+		$var(shm_refused) = 1;
+		$var(shm_reads) = 0;
+		while ($var(shm_reads) < 5 && $var(shm_refused) == 1) {
+			if ($var(shm_reads) > 0 && ($var(shm_max) != ${SHM_CALLS_MAX} || $shv(shm_full_at) != $Ts))
+				usleep(2000);
+			if ($stat(shmem:real_used_size) <= $var(shm_max))
+				$var(shm_refused) = 0;
+			$var(shm_reads) = $var(shm_reads) + 1;
+		}
+		if ($var(shm_refused) == 1) {
+			$shv(shm_full_at) = $Ts;
+			update_stat("calls_refused_memory", 1);
+			if ($var(num_class) == "emergency") {
+				xlog("L_WARN", "call $ci: emergency call from $fU to $rU refused: $stat(shmem:real_used_size) bytes of shared memory in use (OPENSIPS_SHM_MB)\n");
+				append_to_reply("Twake-Call-Refused: emergency\r\n");
+				send_reply(503, "Emergency Call Failed");
+				exit;
+			}
+			if ($shv(shm_quiet_until) <= $Ts) {
+				$shv(shm_quiet_until) = $Ts + 30;
+				xlog("L_WARN", "new calls refused: $stat(shmem:real_used_size) bytes of shared memory in use (OPENSIPS_SHM_MB)\n");
+			}
+			append_to_reply("Twake-Call-Refused: overloaded\r\n");
+			send_reply(503, "Too Many Calls");
+			exit;
+		}
+	}
 
 	# The trunk socket (step 6): the operator's requests only, its calls to our direct numbers.
 	if ($socket_in(ip) == "${TRUNK_LISTEN_IP}" && $socket_in(port) == ${TRUNK_PORT}) {

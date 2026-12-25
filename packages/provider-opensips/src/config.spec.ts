@@ -17,7 +17,7 @@ const tmp = mkdtempSync(join(tmpdir(), 'twakephone-opensips-'))
 afterAll(() => rmSync(tmp, { recursive: true, force: true }))
 writeFileSync(join(tmp, 'cert.pem'), 'test')
 writeFileSync(join(tmp, 'key.pem'), 'test')
-writeFileSync(join(tmp, 'opensips'), '#!/bin/sh\nexit 0\n')
+writeFileSync(join(tmp, 'opensips'), '#!/bin/sh\necho "$*"\n')
 chmodSync(join(tmp, 'opensips'), 0o755)
 // The names of the tests, without a DNS: they resolve, but those in UNKNOWN, LATE from the third try on, and SHORT with
 // the search list only (an empty LOCALDOMAIN turns it off, resolv.conf(5)).
@@ -42,7 +42,7 @@ const renderWhole = (env: Record<string, string> = {}) => {
     env: { PATH: `${bin}:${process.env.PATH ?? '/usr/bin:/bin'}`, CFG_TEMPLATE: join(dir, 'opensips.cfg.tpl'), CFG_OUT: out, OPENSIPS_BIN: join(tmp, 'opensips'), TLS_CERT: join(tmp, 'cert.pem'), TLS_KEY: join(tmp, 'key.pem'), ...env },
     encoding: 'utf8'
   })
-  return { status: run.status, stderr: run.stderr, cfg: run.status === 0 ? readFileSync(out, 'utf8') : '' }
+  return { status: run.status, stderr: run.stderr, args: run.stdout, cfg: run.status === 0 ? readFileSync(out, 'utf8') : '' }
 }
 
 /**
@@ -792,7 +792,8 @@ describe.skipIf(!hasEnvsubst)('docker/opensips', () => {
     expect(inDialog).toContain('if ($var(age) < 2 && $var(state) < 5) {')
     expect(inDialog).toContain('if ($shv(bye_waits) > 5)\n\t\t\t\t\t\t$var(wait) = 0;')
     expect(inDialog).toContain('usleep(20000);')
-    expect(cfg.match(/usleep\(/g)).toHaveLength(1)
+    // The other wait: the readings of the shared memory, 8 ms in all.
+    expect(cfg.match(/usleep\(\d+\)/g)).toEqual(['usleep(20000)', 'usleep(2000)'])
   })
 
   it('announces a call once nothing can refuse it without a transaction: after lookup and rtpengine, just before the relay', () => {
@@ -2046,6 +2047,34 @@ describe.skipIf(!hasEnvsubst)('docker/opensips', () => {
     expect(cfg).toContain('modparam("cachedb_local", "cache_clean_period", 10)')
     for (const v of ['0', '60', '100000']) expect(render({ PHONE_ADDRESS_DENSITY: v }).status, v).toBe(0)
     for (const v of ['59', '100001', '1e3', 'x']) expect(render({ PHONE_ADDRESS_DENSITY: v }).status, v).toBe(1)
+  })
+
+  it('starts OpenSIPS with OPENSIPS_SHM_MB of shared memory, a whole number of megabytes', () => {
+    expect(render().args).toMatch(/^-F -m 128 -f \S+$/m)
+    expect(render({ OPENSIPS_SHM_MB: '16' }).args).toMatch(/^-F -m 16 -f \S+$/m)
+    for (const v of ['16', '1024']) expect(render({ OPENSIPS_SHM_MB: v }).status, v).toBe(0)
+    for (const v of ['0', '15', '1025', '64M', '1.5', '-64', 'x']) {
+      const { status, stderr } = render({ OPENSIPS_SHM_MB: v })
+      expect(status, v).toBe(1)
+      expect(stderr, v).toContain('OPENSIPS_SHM_MB')
+    }
+  })
+
+  it('refuses a new call past half of the shared memory, one of a call already accepted past 70 %, an emergency call past 90 %', () => {
+    const { cfg } = renderWhole({ OPENSIPS_SHM_MB: '100' })
+    const main = cfg.slice(cfg.indexOf('\nroute {'))
+    const check = main.indexOf('if (is_method("INVITE") && $stat(shmem:real_used_size) > 52428800) {')
+    expect(check).toBeGreaterThan(main.indexOf('t_check_trans();\n\n'))
+    for (const later of ['route(trunk_in);', '$var(ctc_call) = 1;', 'create_dialog();', 'proxy_challenge(']) expect(check, later).toBeLessThan(main.indexOf(later))
+    const refusal = main.slice(check, main.indexOf('\n\t}\n', check))
+    // By the socket of Wazo's lines or of LiveKit SIP, or a transfer whose replaced call exists: never a header alone.
+    expect(refusal).toContain('$var(shm_max) = 52428800;\n\t\tif ($var(num_class) == "emergency")\n\t\t\t$var(shm_max) = 94371840;\n\t\telse if ($var(wline) == 1 || $var(meet) == 1 || (is_present_hf("Replaces") && route(replaces_target)))\n\t\t\t$var(shm_max) = 73400320;')
+    // One reading alone may show a full memory, whatever is free: several, some time apart.
+    expect(refusal).toMatch(/while \(\$var\(shm_reads\) < 5 && \$var\(shm_refused\) == 1\) \{\n.*\n\t\t\t\tusleep\(2000\);\n\t\t\tif \(\$stat\(shmem:real_used_size\) <= \$var\(shm_max\)\)\n\t\t\t\t\$var\(shm_refused\) = 0;/)
+    expect(refusal).toContain('append_to_reply("Twake-Call-Refused: emergency\\r\\n");\n\t\t\t\tsend_reply(503, "Emergency Call Failed");\n\t\t\t\texit;')
+    expect(refusal).toContain('append_to_reply("Twake-Call-Refused: overloaded\\r\\n");\n\t\t\tsend_reply(503, "Too Many Calls");\n\t\t\texit;')
+    expect(refusal).toContain('update_stat("calls_refused_memory", 1);')
+    expect(cfg).toContain('modparam("statistics", "variable", "calls_refused_memory")')
   })
 
   it('refuses a PUSH_WAIT_SEC that is no number of seconds from 5 to 120', () => {

@@ -283,6 +283,7 @@
   "call.endedRefusedInvalid": "{who} n'est pas un numéro complet : vérifiez-le.",
   "call.endedRefusedNoTrunk": "Les appels vers l'extérieur ne sont pas disponibles pour le moment (aucun opérateur configuré ou joignable) : {who} n'a pas été appelé.",
   "call.endedRefusedNotServed": "L'appel n'est pas disponible pour le moment : {who} n'a pas été appelé.",
+  "call.endedRefusedOverloaded": "Trop d'appels sont en cours : {who} n'a pas été appelé. Réessayez dans un instant.",
   "call.endedRefusedNotAllowed": "Ce numéro n'est pas autorisé : {who} n'a pas été appelé.",
   "call.endedRefusedRights": "Vos droits d'appel ne permettent pas d'appeler ce type de numéro : {who} n'a pas été appelé. Voyez avec votre administrateur.",
   "call.endedRefusedLimit": "Le plafond d'appels vers l'extérieur est atteint (appels simultanés, du jour ou du mois) : {who} n'a pas été appelé. Les numéros d'urgence restent joignables.",

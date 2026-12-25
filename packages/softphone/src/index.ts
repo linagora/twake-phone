@@ -43,13 +43,14 @@ export const CONFERENCE_HEADER = 'Twake-Conference'
  * international or overseas one (not allowed), a number that is none (`invalid`), no trunk to reach the operator, or
  * one that does not work (`no-trunk`). Any other word: `not-allowed`. A transfer refused because the call is with the
  * public network says `transfer-external` (a CallError of that code). `not-served`: any call, the SIP server no longer
- * serves the domain of the caller (their organisation has lost the phone).
+ * serves the domain of the caller (their organisation has lost the phone). `overloaded`: any call, the SIP server has no
+ * room for one more.
  */
-export type CallRefusal = 'emergency' | 'premium' | 'international' | 'overseas' | 'invalid' | 'no-trunk' | 'rights' | 'limit' | 'fraud' | 'policy-unavailable' | 'not-served' | 'not-allowed'
+export type CallRefusal = 'emergency' | 'premium' | 'international' | 'overseas' | 'invalid' | 'no-trunk' | 'rights' | 'limit' | 'fraud' | 'policy-unavailable' | 'not-served' | 'overloaded' | 'not-allowed'
 export const REFUSED_HEADER = 'Twake-Call-Refused'
 // Step 6b: `rights` (the caller's profile does not call that kind of number), `limit` (a cap reached), `fraud` (a
 // volume threshold crossed), `policy-unavailable` (the rules could not be read in time: refused, never let through).
-const REFUSALS: readonly CallRefusal[] = ['emergency', 'premium', 'international', 'overseas', 'invalid', 'no-trunk', 'rights', 'limit', 'fraud', 'policy-unavailable', 'not-served']
+const REFUSALS: readonly CallRefusal[] = ['emergency', 'premium', 'international', 'overseas', 'invalid', 'no-trunk', 'rights', 'limit', 'fraud', 'policy-unavailable', 'not-served', 'overloaded']
 /** The refusal a response carries, if it is one of the SIP server's. */
 export const callRefusal = (status: number | undefined, header: string | undefined): CallRefusal | undefined => {
   const word = header?.trim().toLowerCase()

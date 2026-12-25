@@ -23,6 +23,7 @@
 //                        restart is skipped
 //   SIP_MEET             its socket for LiveKit SIP (step 8, default 127.0.0.1:5090), which these steps play from the
 //                        loopback (LiveKit SIP's address, MEET_SIP), and from 127.0.0.2 for an address that is not
+//   SIP_WAZO_LINES       its socket for the lines of Wazo (default 127.0.0.2:5096), played from the loopback too
 //   MEET_SIP_USER, MEET_SIP_PASSWORD, MEET_NUMBER   its MEET_* (default livekit, the stack's development password, 8000)
 //   RTPENGINE_INTERFACE_INTERNAL, RTPENGINE_INTERFACE_EXTERNAL   the stack's two rtpengine interfaces (ADR 0030), when it
 //                        has them: the steps then prove that a phone is given the internal address and the operator the
@@ -37,6 +38,7 @@ import { createSocket } from 'node:dgram'
 import { connect } from 'node:net'
 import pg from 'pg'
 import { parseDlgContext } from '../../../packages/provider-opensips/dist/events.js'
+import { OpensipsProvider } from '../../../packages/provider-opensips/dist/index.js'
 import { EMERGENCY_RESTORED_SEC } from '../../../packages/provider-opensips/dist/outbound.js'
 import { SubscriberProvisioner } from '../../../packages/provider-opensips/dist/subscriber.js'
 import { buildApp } from '../../gateway/dist/app.js'
@@ -68,6 +70,7 @@ const MAX_CALL_SEC = Number(process.env.TRUNK_MAX_CALL_SEC ?? 14400)
 const MIN_CALL_SEC = Number(process.env.TRUNK_MIN_CALL_SEC ?? 60)
 const RESTART = process.env.OPENSIPS_RESTART ?? ''
 const SIP_MEET = process.env.SIP_MEET ?? '127.0.0.1:5090'
+const SIP_WAZO_LINES = process.env.SIP_WAZO_LINES ?? '127.0.0.2:5096'
 const MEET_SIP_USER = process.env.MEET_SIP_USER ?? 'livekit'
 // The development stack's (docker/docker-compose.sip.yml), as `twake:twake` is its database's: never a real one.
 const MEET_SIP_PASSWORD = process.env.MEET_SIP_PASSWORD ?? 'twake-meet-dev-only'
@@ -2025,6 +2028,97 @@ try {
     } finally {
       socket.close()
       await restart('0')
+    }
+  })
+
+  await step('the shared memory filling up (OpenSIPS started again with 16 MB a moment): past half, a new call is refused for that reason (503, overloaded), whatever its headers say, while an attended transfer, a room\'s call and one of Wazo\'s go through; past 70 % these are refused too, 112 still goes out; past 90 % 112 is refused (503, emergency) and the calls in progress still end and leave the Gateway; calls go through again once there is room, OpenSIPS never stopped', async () => {
+    if (!RESTART) {
+      console.log('     (skipped: OPENSIPS_RESTART is not set)')
+      return
+    }
+    const restart = async megabytes => {
+      execSync(RESTART, { stdio: 'inherit', shell: '/bin/sh', env: { ...process.env, OPENSIPS_SHM_MB: megabytes } })
+      await until('OpenSIPS back (its MI)', () => mi('version').then(() => true, () => false), 60_000)
+      for (const p of [p301, p303, p115]) expect(`registration of ${p.user} again`, (await p.register()) === 200)
+    }
+    const upSince = async () => (await mi('uptime')).result['Up since']
+    const wordOf = call => header(call?.final, 'twake-call-refused')
+    const gateway = new OpensipsProvider({ websocketUrl: 'ws://127.0.0.1', domain: SIP_DOMAIN, tenantId: TENANT, sipSecretFor: async ext => secrets[ext], events: { miUrl: MI_URL } })
+    const known = async () => {
+      await gateway.resync()
+      return gateway.tracker.knownCalls()
+    }
+    // The local cache lives in the shared memory: 16 kB at a time, up to `percent` of the 16 MB.
+    let stored = 0
+    const fillTo = async percent => {
+      const under = async () => (await mi('get_statistics', { statistics: ['shmem:'] })).result['shmem:real_used_size'] < (16 * 1048576 * percent) / 100
+      // Twice, as OpenSIPS does: a single reading may show a full memory for an instant.
+      while ((await under()) || (await under())) await mi('cache_store', { system: 'local', attr: `test:fill:${stored++}`, value: 'x'.repeat(16_000) })
+    }
+    const empty = async () => {
+      while (stored > 0) await mi('cache_remove', { system: 'local', attr: `test:fill:${--stored}` })
+    }
+    const refusedAs = (what, call, word) => expect(`${what}: refused`, call.final.status === 503 && wordOf(call) === word, `${call.final.first} ${wordOf(call)}`)
+    await restart('16')
+    const since = await upSince()
+    try {
+      const lk = await room('301')
+      const wazo = await sipPhone({ proxy: SIP_WAZO_LINES, domain: SIP_WAZO_LINES, user: '301' })
+      phones.push(wazo)
+      const ends = await p301.dial('303')
+      const stays = await p301.dial('303')
+      expect('two calls answered', ends.final.status === 200 && stays.final.status === 200)
+      await until('the Gateway connected', () => gateway.getStatus() === 'CONNECTED', 15_000)
+      const before = await known()
+      expect('the Gateway has both', before.has(ends.callId) && before.has(stays.callId))
+
+      const tagOf = v => /;tag=([^;>\s]+)/.exec(v)?.[1]
+      const replaces = `Replaces: ${stays.callId};to-tag=${tagOf(header(stays.final, 'to'))};from-tag=${tagOf(stays.local)}`
+      const accepted = [
+        ['a transfer in the place of a call in progress', p115, async () => ({ extra: [replaces] })],
+        ['a room\'s call', lk, async () => ({ extra: [await grantFor('301', '303')] })],
+        ['a call Wazo places to a window', wazo, async () => ({})]
+      ]
+      const emergency = async () => {
+        const sos = await p301.dial('112')
+        expect('112 goes out', sos.final.status === 200, sos.final.first)
+        await hangupOut(p301, sos)
+      }
+
+      await fillTo(55)
+      refusedAs('a new call', await p115.dial('303'), 'overloaded')
+      refusedAs('a phone that names a call nobody has', await p115.dial('303', { extra: ['Replaces: gone@127.0.0.1;to-tag=a;from-tag=b'] }), 'overloaded')
+      refusedAs('a phone that names a call of another extension', await p115.dial('301', { extra: [replaces] }), 'overloaded')
+      refusedAs('a phone with a grant of the Gateway', await p115.dial('303', { extra: [await grantFor('115', '303')] }), 'overloaded')
+      for (const [what, from, options] of accepted) {
+        const call = await from.dial('303', await options())
+        expect(`${what}: answered`, call.final.status === 200, `${call.final.first} ${wordOf(call)}`)
+        await from.hangup(call)
+      }
+      await emergency()
+
+      await fillTo(75)
+      for (const [what, from, options] of accepted) refusedAs(what, await from.dial('303', await options()), 'overloaded')
+      await emergency()
+
+      await fillTo(92)
+      refusedAs('112', await p301.dial('112'), 'emergency')
+      const counted = (await mi('get_statistics', { statistics: ['calls_refused_memory'] })).result
+      expect('the refusals are counted', Number(Object.values(counted)[0]) >= 8, JSON.stringify(counted))
+      const bye = await p301.hangup(ends)
+      expect('a call in progress ends', bye.status === 200, bye.first)
+      const after = await known()
+      expect('the Gateway has the other one only', !after.has(ends.callId) && after.has(stays.callId))
+
+      await empty()
+      const again = await p301.dial('303')
+      expect('a call answered again', again.final.status === 200, again.final.first)
+      await p301.hangup(again)
+      expect('the call kept ends', (await p301.hangup(stays)).status === 200)
+      expect('OpenSIPS was never stopped', (await upSince()) === since)
+    } finally {
+      await gateway.close()
+      await restart('128')
     }
   })
 } finally {
