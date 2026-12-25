@@ -635,3 +635,15 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: one status for the person across the apps of the platform, without changing anything for a deployment that does not ask for it.
 - Scope: `apps/gateway` (`user-language.ts`, `app.ts`, `main.ts`), `docs/CONFIGURATION.md`.
+
+## 2026-12-25, [Architecture] A "do not disturb" chosen in Phone is sent to the common settings
+
+- Decision: with `PLATFORM_DO_NOT_DISTURB=1`, a member who turns "do not disturb" on or off with `PUT /me/presence` has it sent as `user.settings.update` on the settings exchange: their nickname, the version after the last settings read for them, and `do_not_disturb` alone. Nothing was ever read for them: nothing is sent. An end is sent only when the last value known was on; an absence is not a "do not disturb". The end of its time sends nothing.
+- The answer never waits for the broker, and a failure to send leaves Phone's status as chosen.
+- The common settings tell nobody when they refuse a version. So the change sent is kept with the member's language until settings of its version or above arrive. They hold its value: taken. They hold the value from before it: not taken, sent again at the next version, three times in all. They hold another: chosen elsewhere since, which wins and is applied. Older settings are not acted on meanwhile.
+- A value read from the settings is never sent back, and the settings that answer Phone's own change change nothing.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: the status chosen in Phone is the person's in the other apps too.
+- Limit: when no settings come after a change that was not taken, it is not sent again.
+- Limit: a member's record is read and written one at a time within a Gateway, not across Gateways. A choice made on one Gateway at the same moment as settings read on another can lose the change sent or the newer settings, until the next message for that member.
+- Scope: `apps/gateway` (`user-language.ts`, `app.ts`, `main.ts`), `docs/CONFIGURATION.md`.

@@ -2290,6 +2290,8 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
           if (status === 'available') await store.deleteUserPresence(user.tenantId, user.id)
           else await store.setUserPresence({ tenantId: user.tenantId, userId: user.id, status, since, ...(until ? { until } : {}), ...(message ? { message } : {}) })
         })
+        // Said to the common settings when the deployment follows their "do not disturb": never waited for.
+        void options.languages?.chosen(user.tenantId, user.id, status === 'dnd' ? (until ? { until } : {}) : undefined)
         // What the others see may differ (in a call, not registered): the provider's events say so.
         return presenceOf(user, provider)
       })
