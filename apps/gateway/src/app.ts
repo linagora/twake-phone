@@ -2467,8 +2467,13 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       const writeLimits = options.trunkWriteLimits ?? { trunks: 20, dids: 60 }
       const trunkWrites = new RateLimiter(writeLimits.trunks, 60_000, Date.now, store, 'trunk-writes')
       const didWrites = new RateLimiter(writeLimits.dids, 60_000, Date.now, store, 'did-writes')
+      // What a deleted organisation keeps is read, never changed: its numbers and its lines are another's to have.
+      const notDeleted = async <T extends { tenantId: string }>(user: T, what: string): Promise<T> => {
+        if (await isDeleted(store, user.tenantId)) throw Object.assign(new Error(`The organisation was deleted: its ${what} cannot be changed`), { statusCode: 409, code: 'ORGANISATION_DELETED' })
+        return user
+      }
       const trunkWriter = async (req: FastifyRequest, writes: RateLimiter) => {
-        const user = await trunkAdministrator(req)
+        const user = await notDeleted(await trunkAdministrator(req), 'trunks and direct numbers')
         if (!(await writes.allow(user.tenantId))) throw Object.assign(new Error('Too many changes to the trunks or direct numbers: wait a minute'), { statusCode: 429, code: 'TRUNK_RATE' })
         return user
       }
@@ -2628,7 +2633,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
           // The marks moved together, or not at all.
           await changeTrunks(user.tenantId, trunksOf(user.tenantId), next, dids, async () => {
             // Read just before writing: a trunk saved after the deletion would keep its numbers from the others again.
-            if (await isDeleted(store, user.tenantId)) throw Object.assign(new Error('The organisation was deleted: its trunks cannot be changed'), { statusCode: 409, code: 'ORGANISATION_DELETED' })
+            await notDeleted(user, 'trunks')
             await store.upsertTrunks([...unmarked, record])
           })
           return { record, created: !current, before: current }
@@ -2642,7 +2647,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         const dropped = before?.config.operator?.fallback ? before.config.operator.lines.filter(l => !record.config.operator?.lines.includes(l)) : []
         const pending =
           operatorSync && (record.config.operator || before?.config.operator)
-            ? await within(operatorSync.applyTrunk(user.tenantId, id, dropped), OPERATOR_APPLY_MS, 'operator').catch(async (err: unknown) => {
+            ? await within(operatorSync.applyTrunk(user.tenantId, id, dropped, !!before?.config.freed), OPERATOR_APPLY_MS, 'operator').catch(async (err: unknown) => {
                 req.log.warn({ err }, 'operator: the trunk not handed to the operator')
                 return (await operatorSync.removals(user.tenantId)).filter(r => dropped.includes(r.line))
               })
@@ -2650,12 +2655,14 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         if (pending.length) return reply.code(202).send({ ...publicTrunk(record), pending })
         return reply.code(created ? 201 : 200).send(publicTrunk(record))
       })
-      /** Removes the forwards of `lines` at the operator, and says what is owed still (all of them, past OPERATOR_APPLY_MS). */
-      const removing = async (tenantId: string, lines: readonly string[], trunkId: string, log: FastifyRequest['log']): Promise<OperatorRemoval[]> =>
-        within(operatorSync!.removeForwards(tenantId, lines, trunkId), OPERATOR_APPLY_MS, 'operator').catch(async (err: unknown) => {
+      /** Removes the forwards of the lines of a trunk at the operator, and says what is owed still (all of them, past OPERATOR_APPLY_MS). */
+      const removing = async (tenantId: string, { id, config }: TrunkRecord, log: FastifyRequest['log']): Promise<OperatorRemoval[]> => {
+        const lines = config.operator!.lines
+        return within(operatorSync!.removeForwards(tenantId, lines, id, !!config.freed), OPERATOR_APPLY_MS, 'operator').catch(async (err: unknown) => {
           log.warn({ err }, 'operator: the forwards of the trunk not removed at the operator yet')
           return (await operatorSync!.removals(tenantId)).filter(r => lines.includes(r.line))
         })
+      }
       v1.delete<{ Params: { id: string } }>('/admin/trunks/:id', async (req, reply) => {
         const user = await trunkWriter(req, trunkWrites)
         trunksOf(user.tenantId)
@@ -2678,7 +2685,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         // until done, whatever became of it (second review n°1). Not done yet: 202, and what is owed.
         if (operatorSync && gone.config.operator) {
           const pending = gone.config.operator.fallback
-            ? await removing(user.tenantId, gone.config.operator.lines, gone.id, req.log)
+            ? await removing(user.tenantId, gone, req.log)
             : await within(operatorSync.applyTrunk(user.tenantId, gone.id), OPERATOR_APPLY_MS, 'operator').then(
                 () => [],
                 (err: unknown) => (req.log.warn({ err }, 'operator: the lines of the trunk not read at the operator'), [])
@@ -2707,7 +2714,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
           await changeTrunks(user.tenantId, trunksOf(user.tenantId), records.map(t => (t.id === record.id ? record : t)), dids, () => store.upsertTrunks([record]))
           return record
         })
-        const pending = await removing(user.tenantId, record.config.operator!.lines, record.id, req.log)
+        const pending = await removing(user.tenantId, record, req.log)
         return reply.code(pending.length ? 202 : 200).send({ trunk: publicTrunk(record), pending })
       })
       // The operator of the trunks (step 10b, ADR 0021), administrators only: whether there is one, each trunk's lines
@@ -2725,7 +2732,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       for (const [kind, path, seal] of [['operator', '/admin/operator/config', sealOperator], ['voicemail', '/admin/voicemail/config', sealVoicemail]] as const) {
         v1.get(path, async req => publicIntegration(await store.getTenantIntegration((await administrator(req)).tenantId, kind)))
         v1.put(path, async req => {
-          const user = await administrator(req)
+          const user = await notDeleted(await administrator(req), 'settings')
           if (!options.secretsKey) throw Object.assign(new Error('SECRETS_KEY is not set: the keys cannot be kept encrypted'), { statusCode: 501 })
           const row = seal(user.tenantId, req.body, options.secretsKey)
           if (typeof row === 'string') throw Object.assign(new Error(row), { statusCode: 400 })
@@ -2734,7 +2741,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
           return publicIntegration(row)
         })
         v1.delete(path, async (req, reply) => {
-          const user = await administrator(req)
+          const user = await notDeleted(await administrator(req), 'settings')
           if (!(await store.deleteTenantIntegration(user.tenantId, kind))) throw notFound(`${kind} configuration`)
           await refreshIntegrations(user.tenantId)
           return reply.code(204).send()
@@ -2948,7 +2955,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         return { items: (await store.listSites(user.tenantId)).map(publicSite) }
       })
       v1.put<{ Params: { id: string } }>('/admin/sites/:id', async (req, reply) => {
-        const user = await administrator(req)
+        const user = await notDeleted(await administrator(req), 'sites')
         trunksOf(user.tenantId)
         const { site, created } = await inTurn(user.tenantId, async () => {
           const records = await store.listTrunks(user.tenantId)
@@ -2980,7 +2987,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         return reply.code(created ? 201 : 200).send(site)
       })
       v1.delete<{ Params: { id: string } }>('/admin/sites/:id', async (req, reply) => {
-        const user = await administrator(req)
+        const user = await notDeleted(await administrator(req), 'sites')
         trunksOf(user.tenantId)
         await inTurn(user.tenantId, async () => {
           const sites = (await store.listSites(user.tenantId)).map(publicSite)

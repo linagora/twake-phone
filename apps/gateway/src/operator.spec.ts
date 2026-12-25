@@ -416,6 +416,46 @@ describe('what the platform keeps in step with the operator', () => {
     expect(f.requests.filter(r => r.path.includes(LINE))).toEqual([])
   })
 
+  it('sends nothing for the lines of a freed trunk that is removed, but for those another trunk names', async () => {
+    const { f, store, sync } = await setup()
+    await store.upsertTrunks([{ tenantId: 'A', id: 'main', config: config({ operator: { lines: [LINE, LINE2], fallback: ASKED } }) }])
+    await sync.round('A')
+    await store.upsertTrunks([
+      { tenantId: 'A', id: 'main', config: config({ freed: true, operator: { lines: [LINE, LINE2] } }) },
+      { tenantId: 'A', id: 'second', config: config({ defaultNumber: '+33199000200', operator: { lines: [LINE2] } }) }
+    ])
+    const asked = f.requests.length
+    expect(await sync.removeForwards('A', [LINE, LINE2], 'main', true)).toEqual([])
+    expect(f.requests.slice(asked).filter(r => r.path.includes(LINE))).toEqual([])
+    expect([f.options(ACCOUNT, LINE)!.forwardBackup, f.options(ACCOUNT, LINE2)!.forwardBackup]).toEqual([true, false])
+    // Its record gone: said by whoever removed it.
+    await store.deleteTrunk('A', 'main')
+    expect(await sync.removeForwards('A', [LINE], 'main', true)).toEqual([])
+    expect(f.options(ACCOUNT, LINE)!.forwardBackup).toBe(true)
+    expect((await sync.status('A'))?.removals).toBeUndefined()
+  })
+
+  it.each(['its organisation is deleted', 'its trunk is freed'])('lets go of a removal owed from before when %s: nothing more is sent for its line', async why => {
+    const { f, store, sync } = await setup()
+    await store.upsertTrunks([{ tenantId: 'A', id: 'main', config: config({ operator: { lines: [LINE], fallback: ASKED } }) }])
+    await sync.round('A')
+    await store.upsertTrunks([{ tenantId: 'A', id: 'main', config: config({ operator: { lines: [LINE] } }) }])
+    f.state.down = true
+    expect(await sync.removeForwards('A', [LINE], 'main')).toHaveLength(1)
+    f.state.down = false
+    if (why === 'its trunk is freed') await store.upsertTrunks([{ tenantId: 'A', id: 'main', config: config({ freed: true, operator: { lines: [LINE] } }) }])
+    else {
+      await store.deleteTrunk('A', 'main')
+      await store.putOperatorState('A', 'organisation', { seats: 0, at: 1, deleted: true })
+    }
+    const asked = f.requests.length
+    await sync.round('A')
+    expect(f.requests.slice(asked).filter(r => r.path.includes(LINE))).toEqual([])
+    expect(f.options(ACCOUNT, LINE)!.forwardBackup).toBe(true)
+    const status = await sync.status('A')
+    expect([status?.removals, status?.closedRemovals?.map(r => r.outcome)]).toEqual([undefined, ['abandoned']])
+  })
+
   it('runs its rounds only on the Gateway that leads, and waits for the one under way when stopped (review 10b, n°25)', async () => {
     let leads = false
     const { f, store, sync } = await setup(undefined, { leading: () => leads })
@@ -1119,6 +1159,33 @@ describe('the routes of the operator', () => {
     const as = (user: string, roles?: string) => ({ 'x-dev-user': user, 'x-dev-tenant': 'A', ...(roles ? { 'x-dev-roles': roles } : {}) })
     return { app, f, store, admin: as('root', 'twakephone-admin'), as }
   }
+
+  it('sends nothing to the operator for the lines of a freed trunk that is saved again with fewer, loses its fallback or is deleted', async () => {
+    const { app, f, store, admin } = await setup()
+    const save = async (lines: string[]) => (await app.inject({ method: 'PUT', url: '/api/v1/admin/trunks/main', headers: admin, payload: { ...trunk, operator: { lines, fallback: ASKED } } })).statusCode
+    const free = async () => {
+      const [t] = await store.listTrunks('A')
+      await store.upsertTrunks([{ ...t!, config: { ...t!.config, freed: true } }])
+      return f.requests.length
+    }
+    expect(await save([LINE, LINE2])).toBe(201)
+    let asked = await free()
+    expect(await save([LINE])).toBe(200)
+    expect(f.requests.slice(asked).filter(r => r.path.includes(LINE2))).toEqual([])
+    expect(f.options(ACCOUNT, LINE2)!.forwardBackup).toBe(true)
+
+    asked = await free()
+    const removed = await app.inject({ method: 'DELETE', url: '/api/v1/admin/trunks/main/operator/fallback', headers: admin })
+    expect([removed.statusCode, removed.json().pending]).toEqual([200, []])
+    expect(f.requests.slice(asked)).toEqual([])
+
+    expect(await save([LINE])).toBe(200)
+    asked = await free()
+    expect((await app.inject({ method: 'DELETE', url: '/api/v1/admin/trunks/main', headers: admin })).statusCode).toBe(204)
+    expect(f.requests.slice(asked)).toEqual([])
+    expect(f.options(ACCOUNT, LINE)!.forwardBackup).toBe(true)
+    await app.close()
+  })
 
   it('sets the fallback at the operator when a trunk is saved, and says how it went, to administrators only', async () => {
     const { app, f, admin, as } = await setup()

@@ -469,3 +469,12 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: `reg_disable` answers before the operator does, and the operator asks for the credentials first. A reload in between drops the exchange. An operator that does not answer at all is given up by OpenSIPS after about 6 s, within the 10 s.
 - Scope: `packages/provider-opensips` (`events.ts`, `trunks.ts`), `apps/gateway` (`providers.ts`). A suspension does not reload, so it does not wait.
+
+## 2026-12-25, [Architecture] A deleted organisation's lines at the operator are left alone
+
+- Decision: this extends "The numbers of a deleted organisation are free for another one" above. While an organisation is deleted, its trunks, its direct numbers, its sites and its operator and voicemail settings are read and no longer changed (409 `ORGANISATION_DELETED`).
+- The Gateway sends nothing to the operator for the lines of a freed trunk: when the trunk is deleted, when its fallback is removed, and when it is saved again with fewer lines. A line that another trunk of the organisation, not freed, also names is handled as before.
+- A removal of forwards owed from before the deletion is let go at the deletion, where the trunks are marked, without a write at the operator, and shown as abandoned. A round does the same for one it still finds.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: the operator can give these lines to another customer. The forwards set there before the deletion stay, as the entry above says.
+- Scope: `apps/gateway` (`app.ts`, `operator.ts`, `organisation-phones.ts`).

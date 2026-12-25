@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { DidRange, OperatorFallback, OperatorForward, OperatorLineForwards, WebhookForwardTarget, WebhookTrunkFallback } from '@twake/telephony-types'
 import { OperatorError, type OperatorErrorCode, type OperatorProvider } from '@twake/telephony-provider-sdk'
 import { e164Of } from './e164.js'
+import { isDeleted } from './organisation-phones.js'
 import { RECONCILE_EARLY_MS, RECONCILE_LATE_MS, directNumbersOf, extensionOfDid, localOf, matchCdrs, remoteOf } from './reconcile.js'
 import type { ErasedCallsKept, HistoryEntry, HistoryNearQuery, OperatorCdrOutcome, OperatorCdrRecord, OperatorCdrStats, Store, TrunkRecord, UserMapping } from './store/types.js'
 import { readWorkNumbers, withWorkNumbers } from './work-numbers.js'
@@ -336,6 +337,12 @@ const linesOf = (trunks: readonly TrunkRecord[]) => {
   return lines
 }
 
+/** The lines only freed trunks name: nothing is sent to the operator for them. */
+const freedLinesOf = (trunks: readonly TrunkRecord[]) => {
+  const named = linesOf(trunks)
+  return new Set(trunks.filter(t => t.config.freed).flatMap(t => t.config.operator?.lines ?? []).filter(line => !named.has(line)))
+}
+
 /** The first `n` of each list in turn (review 10b, n°2: a line with many records leaves the others their share). */
 const inTurn = <T>(lists: readonly T[][], n: number): T[] => {
   const out: T[] = []
@@ -552,9 +559,9 @@ export class OperatorSync {
    * before; read everywhere. The lines it no longer names that kept its fallback (`dropped`, second review 10b, n°8)
    * lose it there, as with the trunk deleted. What is still owed: OperatorRemoval.
    */
-  async applyTrunk(tenantId: string, trunkId: string, dropped: readonly string[] = []): Promise<OperatorRemoval[]> {
+  async applyTrunk(tenantId: string, trunkId: string, dropped: readonly string[] = [], freed = false): Promise<OperatorRemoval[]> {
     if (!this.serves(tenantId)) return []
-    const left = dropped.length ? await this.removeForwards(tenantId, dropped, trunkId) : []
+    const left = dropped.length ? await this.removeForwards(tenantId, dropped, trunkId, freed) : []
     await this.exclusive(tenantId, async () => {
       const lines = linesOf(await this.options.store.listTrunks(tenantId))
       for (const [line, l] of lines) if (l.trunks.includes(trunkId)) await this.line(tenantId, line, [...l.asks.values()], true)
@@ -570,13 +577,17 @@ export class OperatorSync {
    * Kept as owed first (second review n°1: operator_state `remove:<line>`), whatever comes next, and replayed at each
    * round until done. Written before the turn of the tenant (a route that times out behind a round still lists it):
    * nothing lets it go but a read of the trunks made after it, and only as it was written (third review n°1). Returns
-   * the removals not done yet.
+   * the removals not done yet. Nothing for the lines of a deleted organisation, nor for those only freed trunks name
+   * (`freed`: the trunk they come from is one, its record gone or not): another organisation may have them.
    */
-  async removeForwards(tenantId: string, names: readonly string[], trunkId?: string): Promise<OperatorRemoval[]> {
+  async removeForwards(tenantId: string, names: readonly string[], trunkId?: string, freed = false): Promise<OperatorRemoval[]> {
     if (!this.serves(tenantId)) return []
     const store = this.options.store
-    const lines = linesOf(await store.listTrunks(tenantId))
-    const owed = [...new Set(names)].filter(line => !lines.get(line)?.asks.size)
+    if (await isDeleted(store, tenantId)) return []
+    const trunks = await store.listTrunks(tenantId)
+    const lines = linesOf(trunks)
+    const left = freedLinesOf(trunks)
+    const owed = [...new Set(names)].filter(line => !lines.get(line)?.asks.size && !left.has(line) && (!freed || lines.has(line)))
     for (const line of owed) await this.owe(tenantId, line, trunkId)
     return this.exclusive(tenantId, async () => {
       const left: OperatorRemoval[] = []
@@ -683,7 +694,8 @@ export class OperatorSync {
 
   /**
    * The removal owed on a line, tried (within `exclusive`), with the trunks read now. A trunk asks a fallback there
-   * again: let go, that one kept. Otherwise its forwards read: done when they are what should be left (the forwards of
+   * again: let go, that one kept. Of a deleted organisation, or named by freed trunks only: let go, nothing sent.
+   * Otherwise its forwards read: done when they are what should be left (the forwards of
    * before, when the platform can write them back, none otherwise); left as they are, and said, when they are no longer
    * what the platform set (third review 10b, n°2: changed in the manager since); written otherwise, read back, and the
    * trunks read again (n°10: a fallback asked again meanwhile is set again, never said changed at the operator). Let
@@ -695,9 +707,17 @@ export class OperatorSync {
     const store = this.options.store
     const owed = (await store.getOperatorState(tenantId, removeKey(line))) as RemovalState | undefined
     if (!owed) return undefined
-    const lines = linesOf(await store.listTrunks(tenantId))
+    const trunks = await store.listTrunks(tenantId)
+    const lines = linesOf(trunks)
     if (lines.get(line)?.asks.size) {
       await store.deleteOperatorState(tenantId, removeKey(line), owed)
+      return undefined
+    }
+    if (freedLinesOf(trunks).has(line) || (await isDeleted(store, tenantId))) {
+      if (await store.deleteOperatorState(tenantId, removeKey(line), owed)) {
+        this.options.logger?.info({ tenantId, line }, 'operator: a removal owed from before the organisation was deleted let go, the forwards of the line left as they are')
+        await this.closeRemoval(tenantId, line, owed, 'abandoned')
+      }
       return undefined
     }
     // The forwards of before, when the platform can write them and its rules let it (fourth review 10b, n°3).
