@@ -9,7 +9,7 @@ export const FocusRing = () => (
       const outline = `3px solid ${theme.vars?.palette.primary.dark ?? theme.palette.primary.dark}`
       return {
         ':focus-visible': { outline, outlineOffset: 2 },
-        // The buttons of MUI put the outline out with a class, as strong as the rule above; a box to tick has the focus on a hidden input.
+        // MUI removes the outline of its buttons with a class, as strong as the rule above; a checkbox has the focus on a hidden input.
         'a:focus-visible, button:focus-visible, .MuiButtonBase-root.Mui-focusVisible': { outline, outlineOffset: 2 },
         // The list scrolls: a ring around an item would be cut.
         '.MuiMenuItem-root.Mui-focusVisible': { outline, outlineOffset: -3 }

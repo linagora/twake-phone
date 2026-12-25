@@ -38,7 +38,7 @@ export const SignIn = () => {
       <Typography component="p" className="u-mb-1">{t('auth.welcome')}</Typography>
       {error ? (
         <Alert severity="error" role="alert" className="u-mb-1">
-          {t('auth.error', { reason: describeReason(error, t) })}
+          {t('auth.error', { reason: describeReason(error, t, 'auth.noAnswer') })}
         </Alert>
       ) : null}
       <Button onClick={start}>{t('auth.signin')}</Button>

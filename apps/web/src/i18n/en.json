@@ -10,6 +10,7 @@
   "auth.signin": "Sign in",
   "auth.welcome": "Welcome to TwakePhone. Sign in with your Twake account to make and receive calls.",
   "auth.error": "Sign-in failed: {reason}",
+  "auth.noAnswer": "the sign-in server does not answer",
   "auth.extension": "Extension {extension}",
   "auth.noExtension": "No extension assigned yet",
   "dialer.title": "Dialer",
