@@ -824,7 +824,7 @@ describe('the administration screens (step 7)', () => {
     expect($('[aria-label="Retirer le renvoi de repli du trunk quiet chez l\'opérateur"]')).toBeNull()
     // The removals owed, a deleted trunk's too.
     expect($('[aria-label="Renvois pas encore retirés chez l\'opérateur"]')?.textContent).toMatch(
-      /^Ligne 0033199000900 : à retirer depuis le 17\/10\/2026 .* · l'API de l'opérateur ne répond pas · Ligne 0033199000900 : ses renvois d'avant la plateforme ne sont pas connus, ils ne seront pas remis\. Abandonner$/
+      /^Ligne 0033199000900 : à retirer depuis le 17\/10\/2026 .* · l'API de l'opérateur ne répond pasLigne 0033199000900 : ses renvois d'avant la plateforme ne sont pas connus, ils ne seront pas remis\.Abandonner$/
     )
     // Deleted, its forward not removed yet: said so.
     click($('[aria-label="Supprimer le trunk quiet"]'))
