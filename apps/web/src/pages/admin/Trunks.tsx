@@ -273,14 +273,14 @@ const OperatorRecords = ({ status, onSync, onAbandon, busy }: { status: Operator
   const stats = cdrs?.stats
   // The share of the calls OVH recorded that the platform had too (FR-D4), over those it could have had (second review
   // 10b, n°5): those received while it was down (orphans), its forwards, those erased with a history, those not settled
-  // yet and those it could not read aside.
+  // yet and those it could not read aside. Rounded down: 100 % only when every one was matched.
   const reconcilable = stats ? stats.matched + stats.unmatchedInbound + stats.unmatchedOutbound : 0
   const rate =
     stats && reconcilable > 0
       ? new Intl.NumberFormat(lang, {
           style: 'percent',
           maximumFractionDigits: 1
-        }).format(stats.matched / reconcilable)
+        }).format(Math.floor((stats.matched * 1000) / reconcilable) / 1000)
       : '–'
   const rows: [Key, number | string][] = stats
     ? [

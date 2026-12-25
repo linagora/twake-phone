@@ -146,6 +146,7 @@ export const VoicemailPage = () => {
   const { client, onEvent, onConnected } = useGateway()
   const [items, setItems] = useState<Voicemail[] | null>(null)
   const [error, setError] = useState<'load' | 'unavailable' | null>(null)
+  const reload = useRef<() => void>(() => undefined)
   /** What an action said (a recording that would not load, the server down a moment). */
   const [notice, setNotice] = useState<string | null>(null)
   /**
@@ -187,6 +188,7 @@ export const VoicemailPage = () => {
       },
       err => setError((err as { status?: number }).status === 501 ? 'unavailable' : 'load')
     )
+    reload.current = () => reloader.request()
     const fallback = setTimeout(() => reloader.request(), WITHOUT_STREAM_MS)
     const stopConnected = onConnected(() => {
       clearTimeout(fallback)
@@ -314,7 +316,22 @@ export const VoicemailPage = () => {
     </Typography>
   )
   if (error === 'unavailable') return <>{heading}<Alert severity="info" role="status">{t('voicemail.unavailable')}</Alert></>
-  if (error) return <>{heading}<Alert severity="error" role="alert">{t('voicemail.error')}</Alert></>
+  if (error) {
+    const retry = () => {
+      // The button goes while the messages are read again.
+      title.current?.focus()
+      setError(null)
+      reload.current()
+    }
+    return (
+      <>
+        {heading}
+        <Alert severity="error" role="alert" action={<Button variant="outlined" onClick={retry}>{t('admin.retry')}</Button>}>
+          {t('voicemail.error')}
+        </Alert>
+      </>
+    )
+  }
   if (!items) return heading
   const when = new Intl.DateTimeFormat(lang, { dateStyle: 'medium', timeStyle: 'short' })
   const unread = items.filter(i => i.unread).length

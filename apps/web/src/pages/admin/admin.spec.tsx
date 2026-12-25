@@ -501,6 +501,18 @@ describe('the administration screens (step 7)', () => {
     expect(await terms({ kind: 'fraud-warning', param: 'callsPerMinute', number: '+33199000100' })).toContain('Numéro appelé')
   })
 
+  it.each([
+    [9999, 1, '99,9'],
+    [2, 1, '66,6'],
+    [1000, 0, '100']
+  ])('rounds the share of reconciled calls down: %i matched, %i not', async (matched, unmatchedInbound, share) => {
+    const stats = { total: matched + unmatchedInbound, matched, orphan: 0, unmatchedInbound, unmatchedOutbound: 0, forwarded: 0, pending: 0, invalid: 0, erased: 0 }
+    admin({ getOperatorStatus: vi.fn(async () => ({ configured: true, operator: 'ovh', trunks: [], cdrs: { since: '2026-10-10T10:00:00.000Z', stats } })) })
+    await render('/admin/trunks', <Trunks />)
+    await flush()
+    expect($('[aria-labelledby="operator"]')?.textContent).toMatch(new RegExp(`Taux de rapprochement${share}\\s%`))
+  })
+
   it('puts the focus back on the delete button when told no or Escape, and on what is said once deleted (review 7 n°3)', async () => {
     const deleteTrunk = vi.fn(async () => [])
     admin({ deleteTrunk })
