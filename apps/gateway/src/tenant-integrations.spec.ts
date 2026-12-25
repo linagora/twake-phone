@@ -93,7 +93,9 @@ const rig = async (): Promise<Rig> => ({
   vmB: fakeVoicemail('tenant-b', ['msg-b1', 'msg-b2'])
 })
 
-const gateway = async (r: Rig, over: { store?: MemoryStore; secretsKey?: Buffer | null } = {}) => {
+const PLATFORM_TOKEN = 'p'.repeat(40)
+const platform = (organization: string) => ({ authorization: `Bearer ${PLATFORM_TOKEN}`, 'x-organization-id': organization })
+const gateway = async (r: Rig, over: { store?: MemoryStore; secretsKey?: Buffer | null; shared?: boolean } = {}) => {
   process.env.AUTH_MODE = 'dev'
   const store = over.store ?? new MemoryStore()
   for (const [t, user] of [['A', 'alice'], ['B', 'bob'], ['acme', 'carol'], ['beta', 'dave']] as const) await store.upsertMapping({ tenantId: t, userId: user, extension: '101' })
@@ -104,7 +106,8 @@ const gateway = async (r: Rig, over: { store?: MemoryStore; secretsKey?: Buffer 
     bus: new EventBus(),
     directory: new StoreDirectory(store),
     tickets: new TicketStore(),
-    admin: { adminRole: 'twakephone-admin', adminUsers: new Set() },
+    admin: { adminRole: 'twakephone-admin', adminUsers: new Set(), ...(over.shared ? { platformToken: PLATFORM_TOKEN } : {}) },
+    ...(over.shared ? { sharedPlatform: true } : {}),
     ...(over.secretsKey === null ? {} : { secretsKey: over.secretsKey ?? KEY }),
     operatorSyncMs: 0,
     voicemailSyncMs: 0,
@@ -325,7 +328,28 @@ describe('the voicemail of each organisation (a Wazo tenant per tenant)', () => 
     expect((await g.app.inject({ method: 'PUT', url: '/api/v1/admin/voicemail/config', headers: g.as('bob', 'B'), payload: WAZO.B as never })).statusCode).toBe(403)
   })
 
-  const APIS = { authUrl: 'https://wazo-b.example.test:9497/0.1', confdUrl: 'https://wazo-b.example.test:9486/1.1', calldUrl: 'https://wazo-b.example.test:9500/1.0', websocketdUrl: 'wss://wazo-b.example.test:9502/' }
+  it('on a platform shared by organisations, takes the voicemail server from the platform\'s service only: administrators read it, and still set their operator', async () => {
+    const r = await rig()
+    const g = await gateway(r, { shared: true })
+    const config = '/api/v1/admin/voicemail/config'
+    for (const method of ['PUT', 'DELETE'] as const) {
+      const res = await g.app.inject({ method, url: config, headers: g.admin('B'), ...(method === 'PUT' ? { payload: WAZO.B as never } : {}) })
+      expect(res.statusCode, method).toBe(403)
+      expect(res.json().code).toBe('PLATFORM_SETTING')
+    }
+    expect(await g.store.getTenantIntegration('B', 'voicemail')).toBeUndefined()
+    expect((await g.app.inject({ method: 'PUT', url: config, headers: { ...platform('B'), authorization: 'Bearer wrong' }, payload: WAZO.B as never })).statusCode).toBe(403)
+    expect((await g.app.inject({ method: 'PUT', url: config, headers: platform('B'), payload: WAZO.B as never })).statusCode).toBe(200)
+    expect((await g.app.inject({ url: config, headers: g.admin('B') })).json()).toMatchObject({ configured: true, url: WAZO.B.url })
+    expect((await g.app.inject({ url: config, headers: g.admin('A') })).json()).toEqual({ configured: false })
+    expect((await g.app.inject({ url: config, headers: platform('B') })).json()).toMatchObject({ configured: true })
+    expect((await g.app.inject({ url: '/api/v1/voicemails', headers: g.as('bob', 'B') })).statusCode).toBe(200)
+    expect((await g.put('B', 'operator', ovhBody(OVH.B))).statusCode).toBe(200)
+    expect((await g.app.inject({ method: 'DELETE', url: config, headers: platform('B') })).statusCode).toBe(204)
+    expect(await g.store.getTenantIntegration('B', 'voicemail')).toBeUndefined()
+  })
+
+  const APIS = { authUrl:'https://wazo-b.example.test:9497/0.1', confdUrl: 'https://wazo-b.example.test:9486/1.1', calldUrl: 'https://wazo-b.example.test:9500/1.0', websocketdUrl: 'wss://wazo-b.example.test:9502/' }
   const { url: _base, ...account } = WAZO.B
 
   it('takes the URL of each Wazo API instead of one base URL, as WAZO_AUTH_URL and the others do', async () => {

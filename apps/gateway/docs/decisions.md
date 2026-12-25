@@ -605,3 +605,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Why: twenty members whose erasure never ends would otherwise take every round, and nobody else would be erased.
 - Limit: each Gateway remembers them in memory. After a restart, or on another Gateway, they are tried first once more.
 - Scope: `apps/gateway` (`member-erasure.ts`).
+
+## 2026-12-25, [Architecture] On a shared platform, the voicemail server of an organisation is set by the platform's service
+
+- Decision: with `MULTI_TENANT=1`, `PUT` and `DELETE /api/v1/admin/voicemail/config` take the platform's service only (`PLATFORM_TOKEN` and `X-Organization-Id`), for the organisation it names. The administrators of the organisation read the configuration, and get 403 `PLATFORM_SETTING` when they write it. Without `MULTI_TENANT`, the administrators set it as before. The operator's configuration stays with the administrators: it names one of three known endpoints, never an address.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: the voicemail server is an address the Gateway calls from inside the platform. On a shared platform, which servers it calls is the deployment's choice.
+- Scope: `apps/gateway` (`app.ts`), `docs/CONFIGURATION.md`.
