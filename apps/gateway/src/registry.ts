@@ -30,6 +30,11 @@ export class ProviderRegistry {
     return !!record && this.factories.has(record.type)
   }
 
+  /** Whether these records, followed or not, give the tenant a provider this Gateway can build. */
+  canBuild(tenantId: string, records: ProviderRecord[]): boolean {
+    return records.some(r => r.tenantId === tenantId && !r.suspended && this.factories.has(r.type))
+  }
+
   /** The tenants that have a provider this Gateway can build (started or not). */
   tenants(): string[] {
     return [...new Set(this.records.filter(r => !r.suspended && this.factories.has(r.type)).map(r => r.tenantId))]
