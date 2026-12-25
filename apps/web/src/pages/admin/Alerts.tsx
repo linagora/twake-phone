@@ -10,34 +10,6 @@ import type { Key } from '../../i18n/index.js'
 import { useT } from '../../i18n/useT.js'
 
 const KINDS: NonNullable<AlertFilter['kind']>[] = ['fraud-warning', 'fraud-critical', 'limit', 'rights', 'emergency', 'meet', 'webhook', 'operator', 'voicemail']
-const PARAMS = [
-  ...FRAUD_PARAMS,
-  ...OUTBOUND_CAPS,
-  ...TRUNK_OUTBOUND_CLASSES,
-  'premium',
-  'burst',
-  'pin-tries',
-  'meet-calls',
-  'call-diverted',
-  'trunk-changed',
-  'disabled',
-  'unauthorized',
-  'forbidden',
-  'reconciliation',
-  'removal-changed',
-  'removal-gone',
-  'removal-late',
-  'sync-failing',
-  'flows-failing',
-  'sync-fenced',
-  'boxes-refused',
-  'hidden-calls',
-  'hidden-hour',
-  'hidden-all',
-  'calls-all',
-  'held-back',
-  'held-back-remove'
-]
 const PAGE = 25
 /** How long after an answer the first page is read again while shown: a repeat counted meanwhile is seen (review 7 n°2). */
 export const ALERTS_REFRESH_MS = 30_000
@@ -46,62 +18,60 @@ type HeldBackCounts = NonNullable<HeldBackMailboxes['heldBack']>
 /** What the screen shows first: the alerts not yet looked at. */
 const INITIAL = { kind: ALL, param: ALL, state: 'open' }
 
-/**
- * What an alert's `param` names, in words: a threshold, a cap, a class of numbers, a burst of emergency calls, the
- * tries of a room's PIN by phone, the calls to the rooms at the same time, or a room's call that did not go where the
- * Gateway sent it (review 8b, n°3: its grant taken by another call, or LiveKit's trunk pointed elsewhere), or a webhook
- * subscription disabled after a day of failed deliveries (review 10a, n°1) or with too many waiting (second review, n°12),
- * or the operator of the trunks refusing its keys or reconciling too few calls (review 10b, n°12), or a removal of a
- * forward there left as changed, let go, or late, or the mailboxes not synchronised
- * with the voicemail server for a while, some it keeps refusing, or the callers with no
- * number at the cap of a mailbox, or the transcription of the messages or the bot's notices failing (step 11b).
- */
-const paramKey = (alert: Pick<AdminAlert, 'kind' | 'param'>): Key | undefined => {
-  if ((FRAUD_PARAMS as readonly string[]).includes(alert.param)) return `admin.fraud.${alert.param}` as Key
-  if ((OUTBOUND_CAPS as readonly string[]).includes(alert.param)) return `admin.cap.${alert.param}` as Key
-  if (alert.param === 'burst') return 'admin.alert.burst'
-  if (alert.param === 'pin-tries') return 'admin.alert.pinTries'
-  if (alert.param === 'meet-calls') return 'admin.alert.meetCalls'
-  if (alert.param === 'call-diverted') return 'admin.alert.callDiverted'
-  if (alert.param === 'trunk-changed') return 'admin.alert.trunkChanged'
-  if (alert.param === 'disabled') return 'admin.alert.webhookDisabled'
-  if (alert.param === 'backlog') return 'admin.alert.webhookBacklog'
-  // The operator of the trunks (review 10b, n°12): its keys refused round after round, too few records reconciled.
-  if (alert.param === 'unauthorized') return 'admin.alert.operatorUnauthorized'
-  if (alert.param === 'forbidden') return 'admin.alert.operatorForbidden'
-  if (alert.param === 'reconciliation') return 'admin.alert.operatorReconciliation'
-  // A removal of a forward at the operator (third review 10b, n°2 and n°4): changed there since, the line unknown, late.
-  if (alert.param === 'removal-changed') return 'admin.alert.operatorRemovalChanged'
-  if (alert.param === 'removal-gone') return 'admin.alert.operatorRemovalGone'
-  if (alert.param === 'removal-late') return 'admin.alert.operatorRemovalLate'
+/** What an alert's `param` names, in a sentence, for those that are not a threshold, a cap or a class of numbers. */
+const SENTENCES = {
+  burst: 'admin.alert.burst',
+  'pin-tries': 'admin.alert.pinTries',
+  'meet-calls': 'admin.alert.meetCalls',
+  // A room's call that did not go where the Gateway sent it: its grant taken by another call, or LiveKit's trunk pointed elsewhere.
+  'call-diverted': 'admin.alert.callDiverted',
+  'trunk-changed': 'admin.alert.trunkChanged',
+  disabled: 'admin.alert.webhookDisabled',
+  backlog: 'admin.alert.webhookBacklog',
+  // The operator of the trunks: its keys refused round after round, too few records reconciled.
+  unauthorized: 'admin.alert.operatorUnauthorized',
+  forbidden: 'admin.alert.operatorForbidden',
+  reconciliation: 'admin.alert.operatorReconciliation',
+  // A removal of a forward at the operator: changed there since, the line unknown, late.
+  'removal-changed': 'admin.alert.operatorRemovalChanged',
+  'removal-gone': 'admin.alert.operatorRemovalGone',
+  'removal-late': 'admin.alert.operatorRemovalLate',
   // The mailboxes not synchronised for a while, or their writes refused by the SIP server's database (its fence), some
   // the voicemail server keeps refusing; a cap of the calls to the mailboxes reached: by the callers with no number at
   // a mailbox or at all of them, or by all callers.
-  if (alert.param === 'sync-failing') return 'admin.alert.voicemailSyncFailing'
-  if (alert.param === 'flows-failing') return 'admin.alert.voicemailFlowsFailing'
-  if (alert.param === 'sync-fenced') return 'admin.alert.voicemailSyncFenced'
-  if (alert.param === 'boxes-refused') return 'admin.alert.voicemailBoxesRefused'
-  if (alert.param === 'hidden-calls') return 'admin.alert.voicemailHiddenCalls'
-  if (alert.param === 'hidden-hour') return 'admin.alert.voicemailHiddenHour'
-  if (alert.param === 'hidden-all') return 'admin.alert.voicemailHiddenAll'
-  if (alert.param === 'calls-all') return 'admin.alert.voicemailCallsAll'
+  'sync-failing': 'admin.alert.voicemailSyncFailing',
+  'flows-failing': 'admin.alert.voicemailFlowsFailing',
+  'sync-fenced': 'admin.alert.voicemailSyncFenced',
+  'boxes-refused': 'admin.alert.voicemailBoxesRefused',
+  'hidden-calls': 'admin.alert.voicemailHiddenCalls',
+  'hidden-hour': 'admin.alert.voicemailHiddenHour',
+  'hidden-all': 'admin.alert.voicemailHiddenAll',
+  'calls-all': 'admin.alert.voicemailCallsAll',
   // Too many mailboxes set aside or removed at once: held back until an administrator confirms.
-  if (alert.param === 'held-back') return 'admin.alert.voicemailHeldBack'
-  if (alert.param === 'held-back-remove') return 'admin.alert.voicemailHeldBackRemove'
-  // The transcription of the messages and the bot's notices (step 11b): too many waiting, a service that keeps failing.
-  if (alert.param === 'transcription-busy') return 'admin.alert.voicemailTranscriptionBusy'
-  if (alert.param === 'transcription-failed') return 'admin.alert.voicemailTranscriptionFailed'
-  if (alert.param === 'notice-failed') return 'admin.alert.voicemailNoticeFailed'
+  'held-back': 'admin.alert.voicemailHeldBack',
+  'held-back-remove': 'admin.alert.voicemailHeldBackRemove',
+  // The transcription of the messages and the bot's notices: too many waiting, a service that keeps failing.
+  'transcription-busy': 'admin.alert.voicemailTranscriptionBusy',
+  'transcription-failed': 'admin.alert.voicemailTranscriptionFailed',
+  'notice-failed': 'admin.alert.voicemailNoticeFailed',
   // Messages and notices that wait for too long, people the bot has no account of, notices left in Chat without a bot.
-  if (alert.param === 'transcription-backlog') return 'admin.alert.voicemailTranscriptionBacklog'
-  if (alert.param === 'notice-no-account') return 'admin.alert.voicemailNoticeNoAccount'
-  if (alert.param === 'notice-not-withdrawn') return 'admin.alert.voicemailNoticeNotWithdrawn'
+  'transcription-backlog': 'admin.alert.voicemailTranscriptionBacklog',
+  'notice-no-account': 'admin.alert.voicemailNoticeNoAccount',
+  'notice-not-withdrawn': 'admin.alert.voicemailNoticeNotWithdrawn',
   // The reconciliation of the mailboxes: mailboxes read empty or too many messages gone at once (nothing erased), a mailbox it cannot read.
-  if (alert.param === 'transcription-held') return 'admin.alert.voicemailTranscriptionHeld'
-  if (alert.param === 'transcription-unreadable') return 'admin.alert.voicemailTranscriptionUnreadable'
-  if ((TRUNK_OUTBOUND_CLASSES as readonly string[]).includes(alert.param) || alert.param === 'premium') return `admin.class.${alert.param}` as Key
-  return undefined
+  'transcription-held': 'admin.alert.voicemailTranscriptionHeld',
+  'transcription-unreadable': 'admin.alert.voicemailTranscriptionUnreadable'
+} satisfies Record<string, Key>
+
+const paramKey = ({ param }: Pick<AdminAlert, 'param'>): Key | undefined => {
+  if ((FRAUD_PARAMS as readonly string[]).includes(param)) return `admin.fraud.${param}` as Key
+  if ((OUTBOUND_CAPS as readonly string[]).includes(param)) return `admin.cap.${param}` as Key
+  if ((TRUNK_OUTBOUND_CLASSES as readonly string[]).includes(param) || param === 'premium') return `admin.class.${param}` as Key
+  return (SENTENCES as Partial<Record<string, Key>>)[param]
 }
+
+/** The causes of the filter, each by a short name of its own (`admin.cause.*`): the sentence of the list is cut in a closed field. */
+export const CAUSES = [...FRAUD_PARAMS, ...OUTBOUND_CAPS, ...TRUNK_OUTBOUND_CLASSES, 'premium' as const, ...(Object.keys(SENTENCES) as (keyof typeof SENTENCES)[])]
 
 /** What the value of an alert counts, for those whose sentence does not say it. */
 const COUNTED: Record<string, Key> = {
@@ -368,7 +338,7 @@ export const Alerts = () => {
           label={t('admin.alert.param')}
           value={filter.param}
           onChange={v => setFilter(f => ({ ...f, param: v }))}
-          options={[opt(ALL, t('admin.alert.all')), ...PARAMS.map(p => opt(p, t(paramKey({ kind: 'limit', param: p })!)))]}
+          options={[opt(ALL, t('admin.alert.all')), ...CAUSES.map(c => opt(c, t(`admin.cause.${c}`)))]}
         />
         <Stack direction="row" spacing={1} useFlexGap className="u-flex-wrap u-mb-1">
           <Button type="submit" variant="outlined" disabled={busy}>
