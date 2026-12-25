@@ -16,20 +16,22 @@ interface Callbacks {
 let softphoneOptions: Callbacks | undefined
 let roomCall: SoftCall | undefined
 let activeCalls: SoftCall[] = []
+let starts = 0
+let stops = 0
 vi.mock('@twake/softphone', () => ({
   Softphone: class {
     constructor(options: Callbacks) {
       softphoneOptions = options
     }
-    start = async () => undefined
-    stop = async () => undefined
+    start = async () => void starts++
+    stop = async () => void stops++
     activeCalls = () => activeCalls
     expectConference = () => 'token'
     cancelConference = () => undefined
     conferenceCall = (callId: string) => (roomCall?.conferenceOf === callId ? roomCall : undefined)
   }
 }))
-let gateway: Pick<Gateway, 'client' | 'me' | 'onEvent'>
+let gateway: Pick<Gateway, 'client' | 'me' | 'onEvent'> & { inactive?: boolean }
 let tell: Parameters<Gateway['onEvent']>[0] | undefined
 vi.mock('./gateway.js', () => ({ useGateway: () => gateway }))
 const setInCall = vi.fn()
@@ -169,5 +171,38 @@ describe('SoftphoneProvider, the conferences this window made (third review of t
     expect(phone.rooms).toEqual({})
     expect(phone.parties).toEqual({})
     expect(inviteByPhone).not.toHaveBeenCalled()
+  })
+
+  const show = () =>
+    act(async () =>
+      root.render(
+        <SoftphoneProvider>
+          <Probe />
+        </SoftphoneProvider>
+      )
+    )
+
+  it('stops for good once the member is no longer active, and never starts again', async () => {
+    const [started, stopped] = [starts, stops]
+    gateway = { ...gateway, inactive: true }
+    await show()
+    expect(stops).toBe(stopped + 1)
+    expect(phone.state).toBe('off')
+    await show()
+    expect(starts).toBe(started)
+  })
+
+  it('keeps a call under way of a member no longer active, and stops when it ends', async () => {
+    const stopped = stops
+    activeCalls = [first]
+    act(() => softphoneOptions!.onCallChange(first))
+    gateway = { ...gateway, inactive: true }
+    await show()
+    expect(stops).toBe(stopped)
+    expect(phone.calls).toEqual([first])
+    activeCalls = []
+    await act(async () => softphoneOptions!.onCallChange({ ...first, state: 'ended' }))
+    expect(stops).toBe(stopped + 1)
+    expect(phone.state).toBe('off')
   })
 })

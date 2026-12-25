@@ -93,7 +93,7 @@ const LAST_ENDED_MS = 6_000
  * the page lives. Mounted once, above the router, so navigating never drops a call.
  */
 export const SoftphoneProvider = ({ children }: { children: ReactNode }) => {
-  const { client, me, onEvent } = useGateway()
+  const { client, me, inactive, onEvent } = useGateway()
   const { state: auth, setInCall } = useAuth()
   const user = auth.status === 'signed-in' ? auth.user : null
   const displayName = displayNameFor(me, user)
@@ -144,8 +144,11 @@ export const SoftphoneProvider = ({ children }: { children: ReactNode }) => {
     return () => window.removeEventListener('beforeunload', ask)
   }, [inCall])
 
+  // A member the platform deleted or disabled: the softphone stops for good, once no call is under way. Stopping
+  // it sooner would hang the call up.
+  const gone = !!inactive && !inCall
   useEffect(() => {
-    if (!extension || !audioHost.current) {
+    if (!extension || gone || !audioHost.current) {
       setState('off')
       return
     }
@@ -221,7 +224,7 @@ export const SoftphoneProvider = ({ children }: { children: ReactNode }) => {
       setInviting({})
       setConferenceAvailable(false)
     }
-  }, [client, extension])
+  }, [client, extension, gone])
 
   const inviteToConference = useCallback(
     async (meetingId: string, number: string) => {

@@ -74,7 +74,11 @@ export interface TelephonyClientOptions {
   getToken: (refused?: string) => Promise<string>
   /** URL of the user's Cozy instance. Sent with a Cozy token so the Gateway can ask that instance who it belongs to. */
   getInstance?: () => string
+  /** The Gateway refused a request because the platform deleted or disabled this member (403 `MEMBER_INACTIVE`): the event stream has stopped. */
+  onInactive?: () => void
 }
+
+export const MEMBER_INACTIVE = 'MEMBER_INACTIVE'
 
 export interface HistoryItem {
   id: string
@@ -428,6 +432,7 @@ export class TelephonyClient {
         .then((b: { code?: unknown; message?: unknown }) => b, () => undefined)
       const code = typeof body?.code === 'string' ? body.code : undefined
       const detail = typeof body?.message === 'string' ? body.message : undefined
+      if (code === MEMBER_INACTIVE) this.options.onInactive?.()
       throw Object.assign(new Error(`Gateway ${res.status} on ${path}`), { status: res.status, ...(code ? { code } : {}), ...(detail ? { detail } : {}) })
     }
     if (res.status === 204) {
@@ -990,7 +995,9 @@ export class TelephonyClient {
         url.protocol = url.protocol.replace('http', 'ws')
         url.searchParams.set('ticket', ticket)
         ws = new WebSocket(url)
-      } catch {
+      } catch (err) {
+        // Asking again would be refused the same way until the platform says otherwise: a reload asks then.
+        if ((err as { code?: unknown } | null)?.code === MEMBER_INACTIVE) stopped = true
         return retry()
       }
       established = false

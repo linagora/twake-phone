@@ -81,4 +81,33 @@ describe('TelephonyClient.connect', () => {
     stop()
     vi.restoreAllMocks()
   })
+
+  it('stops for good when the Gateway says the member is no longer active, tells the app once, and retries any other refusal', async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('WebSocket', FakeSocket)
+    const answers = [
+      new Response(JSON.stringify({ code: 'SOMETHING_ELSE' }), { status: 403 }),
+      new Response('down', { status: 503 }),
+      new Response(JSON.stringify({ statusCode: 403, code: 'MEMBER_INACTIVE', message: 'no longer active' }), { status: 403 })
+    ]
+    let asked = 0
+    vi.stubGlobal('fetch', async () => (asked++, answers.shift() ?? new Response(JSON.stringify({ ticket: 't' }), { status: 200 })))
+    let inactive = 0
+    const client = new TelephonyClient({ baseUrl: 'https://gw.example.test', getToken: async () => 'token', onInactive: () => void inactive++ })
+    client.connect(() => undefined)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(asked).toBe(3)
+    expect(inactive).toBe(1)
+    await vi.advanceTimersByTimeAsync(3_600_000)
+    expect(asked).toBe(3)
+    expect(FakeSocket.all).toHaveLength(0)
+  })
+
+  it('tells the app when any request is refused for a member no longer active', async () => {
+    vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ statusCode: 403, code: 'MEMBER_INACTIVE' }), { status: 403 }))
+    let inactive = 0
+    const client = new TelephonyClient({ baseUrl: 'https://gw.example.test', getToken: async () => 'token', onInactive: () => void inactive++ })
+    await expect(client.getMe()).rejects.toMatchObject({ status: 403, code: 'MEMBER_INACTIVE' })
+    expect(inactive).toBe(1)
+  })
 })

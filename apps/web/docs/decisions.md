@@ -403,3 +403,13 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: an administrator of an organisation has the right to confirm, but has no way to call the API or to read the settings of the platform.
 - Scope: `apps/web` (`pages/admin/Alerts.tsx`, `admin/heldBack.ts`), `packages/telephony-client`.
+
+## 2026-12-25, [UX] A member who is no longer active gets one screen
+
+- Decision: when the Gateway answers `MEMBER_INACTIVE`, to `/me`, to the event stream or to any other request, the whole app gives way to one screen: "Votre compte n'est plus actif" / "Your account is no longer active", "Contactez l'administrateur de votre organisation." / "Contact your organisation's administrator.", and a button to sign out. No error text, no code.
+- The event stream stops and is not opened again, and the softphone stops for good. A reload asks again: a member enabled again gets the app back.
+- A call under way goes on: the screen and the stop of the softphone wait for its end.
+- The page of the call bar in the other Twake apps stops the same way and shows nothing. It says `off`, as for a person without an extension.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: the Gateway refuses every request of such a member, so nothing in the app can work, and asking again changes nothing until the platform says otherwise.
+- Scope: `packages/telephony-client` (`connect`, `onInactive`), `apps/web` (`gateway.tsx`, `softphone.tsx`, `components/Inactive.tsx`, `App.tsx`).

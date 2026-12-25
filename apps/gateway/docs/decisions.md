@@ -503,7 +503,7 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Someone the Gateway has no member record of is let in as before, and a member enabled again is let in again. The platform's own service (`PLATFORM_TOKEN`) is not a member and is not concerned.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: a token stays valid until it expires, and what the platform said of the member is already in the store of every replica.
-- Scope: `apps/gateway` (`app.ts`). Known limit: the web app shows this refusal as any other error and keeps trying to open its event stream.
+- Scope: `apps/gateway` (`app.ts`).
 
 ## 2026-12-25, [Product] What a member who is deleted or disabled keeps
 
