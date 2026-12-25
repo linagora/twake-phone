@@ -3,6 +3,7 @@ import { Alert, Button, Stack, TextField, Typography } from '@linagora/twake-mui
 import { useEffect, useState } from 'react'
 import { useAuth } from '../auth/AuthProvider.js'
 import { displayNameFor } from '../auth/oidc.js'
+import { describeReason } from '../components/callErrors.js'
 import { PersonAvatar } from '../components/PersonAvatar.js'
 import type { AppConfig } from '../config.js'
 import { SettingsSection } from '../ds/SettingsSection/SettingsSection.js'
@@ -184,7 +185,7 @@ export const Settings = ({ config }: { config: AppConfig }) => {
         </Stack>
         {meError ? (
           <Alert severity="error" role="alert" className="u-mt-1">
-            {meError}
+            {t('settings.accountError', { reason: describeReason(meError, t) })}
           </Alert>
         ) : null}
       </SettingsSection>

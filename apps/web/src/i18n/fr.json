@@ -37,6 +37,7 @@
   "recents.declined": "Refusé",
   "settings.title": "Réglages",
   "settings.account": "Compte",
+  "settings.accountError": "Votre compte n'a pas pu être chargé : {reason}",
   "settings.language": "Langue",
   "settings.languageLabel": "Langue de l'interface",
   "settings.appearance": "Apparence",

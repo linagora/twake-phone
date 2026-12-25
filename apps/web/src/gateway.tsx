@@ -1,8 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { MEMBER_INACTIVE, TelephonyClient } from '@twake/telephony-client'
+import { backoffDelay, MEMBER_INACTIVE, TelephonyClient } from '@twake/telephony-client'
 import type { TelephonyEvent } from '@twake/telephony-types'
 import { useAuth } from './auth/AuthProvider.js'
 import type { AppConfig } from './config.js'
+import { isOutage } from './reload.js'
 import type { Theme } from './theme.js'
 
 export interface Me {
@@ -43,37 +44,14 @@ export const GatewayProvider = ({ config, children }: { config: AppConfig; child
   const [me, setMe] = useState<Me | null>(null)
   const [meError, setMeError] = useState<string | null>(null)
   const signedIn = state.status === 'signed-in'
-  // The answer of the /me asked last is the one kept: an older one that comes after it says what no longer is.
-  const meAsked = useRef(0)
 
   useEffect(() => {
-    if (!signedIn) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- never under Gate (App.tsx mounts this only signed in); mounted elsewhere, a sign-out forgets the user at once
-      setMe(null)
-      setMeError(null)
-      setInactive(false)
-      return
-    }
-    let cancelled = false
-    const asked = ++meAsked.current
-    client
-      .getMe()
-      .then(m => {
-        if (!cancelled && asked === meAsked.current) {
-          setMe(m)
-          setMeError(null)
-        }
-      })
-      .catch((err: Error & { detail?: string; code?: string }) => {
-        if (cancelled) return
-        if (err.code === MEMBER_INACTIVE) setInactive(true)
-        else if (asked !== meAsked.current) return
-        else setMeError(err.detail ? `${err.message}: ${err.detail}` : err.message)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [client, signedIn])
+    if (signedIn) return
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- never under Gate (App.tsx mounts this only signed in); mounted elsewhere, a sign-out forgets the user at once
+    setMe(null)
+    setMeError(null)
+    setInactive(false)
+  }, [signedIn])
 
   // The event stream stays open while signed in; each part of the app listens to what concerns it. Closed for a
   // member no longer active, whichever request said so first.
@@ -84,17 +62,36 @@ export const GatewayProvider = ({ config, children }: { config: AppConfig; child
     if (!signedIn || inactive) return
     let stopped = false
     let opened = false
-    // What /me says of the organisation's phone, read again when the Gateway says it changed, and when the stream
-    // comes back: it may have been said meanwhile. A read that fails leaves what was known.
+    let known = false
+    // The answer of the /me asked last is the one kept: an older one that comes after it says what no longer is.
+    let meAsked = 0
+    let failures = 0
+    let retry: ReturnType<typeof setTimeout> | undefined
+    // Read as the app opens, then again when the Gateway says the organisation's phone changed, and when the stream
+    // comes back: it may have been said meanwhile. During an outage it is tried again with a backoff; a read that
+    // fails leaves what was known, and is an error only when nothing was.
     const readMe = () => {
-      const asked = ++meAsked.current
-      void client.getMe().then(
+      clearTimeout(retry)
+      const asked = ++meAsked
+      client.getMe().then(
         m => {
-          if (!stopped && asked === meAsked.current) setMe(m)
+          if (stopped || asked !== meAsked) return
+          known = true
+          failures = 0
+          setMe(m)
+          setMeError(null)
         },
-        () => undefined
+        (err: Error & { detail?: string; code?: string }) => {
+          if (stopped) return
+          if (err.code === MEMBER_INACTIVE) return setInactive(true)
+          if (asked !== meAsked) return
+          if (!known) setMeError(err.detail ? `${err.message}: ${err.detail}` : err.message)
+          if (isOutage(err)) retry = setTimeout(readMe, backoffDelay(failures))
+          failures++
+        }
       )
     }
+    readMe()
     const stop = client.connect(
       event => {
         if (event.type === 'phone.changed') readMe()
@@ -102,7 +99,7 @@ export const GatewayProvider = ({ config, children }: { config: AppConfig; child
       },
       {
         onOpen: () => {
-          if (opened) readMe()
+          if (opened || failures) readMe()
           opened = true
           established.current = true
           for (const listener of connectedListeners.current) listener()
@@ -114,6 +111,7 @@ export const GatewayProvider = ({ config, children }: { config: AppConfig; child
     )
     return () => {
       stopped = true
+      clearTimeout(retry)
       established.current = false
       stop()
     }

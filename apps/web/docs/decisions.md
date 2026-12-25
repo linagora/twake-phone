@@ -482,3 +482,12 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: an outage as the page opened left an error, or a missing section, until the page was loaded again.
 - Scope: `apps/web` (`useUntilRead.ts`, `pages/CallRulesSettings.tsx`, `pages/NotificationSettings.tsx`, `pages/Dialer.tsx`).
+
+## 2026-12-25, [UX] An app opened while the service is down completes itself
+
+- Decision: when the service does not answer as the app opens, the app asks who the person is again, by itself, until it knows. The links, the settings and the calls that depend on it then appear without a reload.
+- Meanwhile the settings say why, in the language of the person: "Votre compte n'a pas pu être chargé : le service de téléphonie ne répond pas" / "Your account could not be loaded: the phone service does not answer".
+- The wait between two tries grows up to 30 seconds and is random, so that all the open pages do not ask at once when the service is back. A refusal is not asked again, and a member who is no longer active is told so for good.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: one failed request as the app opened hid half of it until a reload.
+- Scope: `apps/web` (`gateway.tsx`, `pages/Settings.tsx`).

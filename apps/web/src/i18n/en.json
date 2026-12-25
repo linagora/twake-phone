@@ -37,6 +37,7 @@
   "recents.declined": "Declined",
   "settings.title": "Settings",
   "settings.account": "Account",
+  "settings.accountError": "Your account could not be loaded: {reason}",
   "settings.language": "Language",
   "settings.languageLabel": "Interface language",
   "settings.appearance": "Appearance",
