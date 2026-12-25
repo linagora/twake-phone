@@ -308,6 +308,9 @@ export const RING_TEST_MS = 2_500
 /** JsSIP sets no limit of its own: a gathering that never ends would hold the call for ever. */
 const ICE_GATHERING_MS = 5_000
 
+/** A relay address is enough for the sound: past it, the other addresses are waited for no longer than this. */
+const AFTER_RELAY_MS = 500
+
 /**
  * A CANCEL without a Reason sooner than this is no decline: the SIP server also sends one when the caller gave up
  * before our 180 reached it, a round trip after the call began to ring here.
@@ -346,6 +349,7 @@ class WebCall implements SoftCall {
   /** This call became a conference (its far end moved to the room, or we did): its end is that, not a hang-up. */
   becameConference = false
   private gatheringTimer?: ReturnType<typeof setTimeout>
+  private relayTimer?: ReturnType<typeof setTimeout>
   private withoutNetwork = false
 
   constructor(
@@ -425,7 +429,7 @@ class WebCall implements SoftCall {
       if (e.originator === 'remote') this.dtmf(this, e.dtmf.tone)
     })
     const end = (e: EndEvent) => {
-      clearTimeout(this.gatheringTimer)
+      this.gatheringOver()
       this.endedAt = new Date()
       this.endReason = this.transferred ? 'transferred' : this.becameConference ? 'conference' : this.withoutNetwork ? 'no-network' : toReason(e.cause)
       // A response (the far end's 404, 480, 486, 603...) carries a status; a request (a BYE) does not.
@@ -483,9 +487,12 @@ class WebCall implements SoftCall {
    */
   private limitGathering() {
     let ready: (() => void) | undefined
-    this.session.on('icecandidate', (e: { ready: () => void }) => (ready = e.ready))
+    this.session.on('icecandidate', (e: { candidate: RTCIceCandidate; ready: () => void }) => {
+      ready = e.ready
+      if (e.candidate.type === 'relay') this.relayTimer ??= setTimeout(e.ready, AFTER_RELAY_MS)
+    })
     this.session.on('sdp', (e: { originator: string }) => {
-      if (e.originator === 'local') clearTimeout(this.gatheringTimer)
+      if (e.originator === 'local') this.gatheringOver()
     })
     this.session.on('connecting', () => {
       this.gatheringTimer = setTimeout(() => {
@@ -494,6 +501,12 @@ class WebCall implements SoftCall {
         this.session.terminate()
       }, ICE_GATHERING_MS)
     })
+  }
+
+  private gatheringOver() {
+    clearTimeout(this.gatheringTimer)
+    clearTimeout(this.relayTimer)
+    this.relayTimer = undefined
   }
 
   private set(state: SoftCallState) {

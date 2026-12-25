@@ -397,6 +397,67 @@ describe('Softphone', () => {
       expect(call.state).toBe('new')
     })
 
+    it('sends the call half a second after the first relay address', async () => {
+      const { phone, ua } = await setup()
+      await phone.call('102')
+      const s = ua().lastCall!
+      const ready = vi.fn()
+      s.emit('connecting', {})
+      s.emit('icecandidate', { candidate: { type: 'host' }, ready })
+      await vi.advanceTimersByTimeAsync(1_000)
+      s.emit('icecandidate', { candidate: { type: 'relay' }, ready })
+      await vi.advanceTimersByTimeAsync(300)
+      s.emit('icecandidate', { candidate: { type: 'relay' }, ready })
+      await vi.advanceTimersByTimeAsync(199)
+      expect(ready).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(ready).toHaveBeenCalledTimes(1)
+    })
+
+    it('answers a call half a second after the first relay address', async () => {
+      const { ua, incoming } = await setup()
+      const s = new FakeSession('incoming')
+      ua().emit('newRTCSession', { originator: 'remote', session: s })
+      await incoming[0]!.answer()
+      const ready = vi.fn()
+      s.emit('sdp', { originator: 'remote' })
+      s.emit('connecting', {})
+      s.emit('icecandidate', { candidate: { type: 'relay' }, ready })
+      await vi.advanceTimersByTimeAsync(500)
+      expect(ready).toHaveBeenCalledTimes(1)
+    })
+
+    it('keeps the five seconds as the last limit when the relay answers late', async () => {
+      const { phone, ua } = await setup()
+      await phone.call('102')
+      const s = ua().lastCall!
+      const ready = vi.fn()
+      s.emit('connecting', {})
+      await vi.advanceTimersByTimeAsync(4_800)
+      s.emit('icecandidate', { candidate: { type: 'relay' }, ready })
+      await vi.advanceTimersByTimeAsync(200)
+      expect(ready).toHaveBeenCalledTimes(1)
+    })
+
+    it('waits again for each offer, and no more once the offer left or the call ended', async () => {
+      const { phone, ua } = await setup()
+      await phone.call('102')
+      const s = ua().lastCall!
+      const [first, second, third] = [vi.fn(), vi.fn(), vi.fn()]
+      s.emit('connecting', {})
+      s.emit('icecandidate', { candidate: { type: 'relay' }, ready: first })
+      s.emit('sdp', { originator: 'local' })
+      s.emit('icecandidate', { candidate: { type: 'relay' }, ready: second })
+      await vi.advanceTimersByTimeAsync(500)
+      expect(first).not.toHaveBeenCalled()
+      expect(second).toHaveBeenCalledTimes(1)
+      s.emit('sdp', { originator: 'local' })
+      s.emit('icecandidate', { candidate: { type: 'relay' }, ready: third })
+      s.emit('ended', { originator: 'remote', cause: 'Terminated' })
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(third).not.toHaveBeenCalled()
+    })
+
     it('ends the call after five seconds, saying there is no network, when no candidate was found', async () => {
       const { phone, ua } = await setup()
       const call = await phone.call('102')
