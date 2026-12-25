@@ -45,9 +45,9 @@ export const TopBar = ({ onSignOut }: { onSignOut: () => void }) => {
       {platform ? <SdkProvider client={platform}>{bar}</SdkProvider> : bar}
       {phone.soundBlocked ? (
         // The browser wants a gesture before any sound (ringtone, voice): this click is one.
-        <Stack role="status" direction="row" spacing={1} className="u-flex-items-center u-flex-justify-center u-pv-half">
+        <Stack role="status" direction="row" spacing={1} className="u-flex-items-center u-flex-justify-center u-pv-half u-ph-1">
           <Typography variant="body2">{t('phone.soundBlocked')}</Typography>
-          <Button size="small" onClick={() => void phone.unblockAudio()}>
+          <Button size="small" className="u-flex-shrink-0" onClick={() => void phone.unblockAudio()}>
             {t('phone.enableSound')}
           </Button>
         </Stack>

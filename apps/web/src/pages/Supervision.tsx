@@ -1,6 +1,7 @@
 import { Alert, Button, Chip, List, ListItem, ListItemText, Stack, Typography } from '@linagora/twake-mui'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { formatNumber, type Recording, type SupervisedCall, type SupervisionLogEntry, type SupervisionMode } from '@twake/telephony-client'
+import { describeReason } from '../components/callErrors.js'
 import { useGateway } from '../gateway.js'
 import type { Key } from '../i18n/index.js'
 import { useT } from '../i18n/useT.js'
@@ -235,7 +236,7 @@ export const SupervisionPage = () => {
         {heading}
         {meError ? (
           <Alert severity="error" role="alert">
-            {t('supervision.error', { reason: meError })}
+            {t('supervision.error', { reason: describeReason(meError, t) })}
           </Alert>
         ) : (
           loading
@@ -263,7 +264,7 @@ export const SupervisionPage = () => {
       <>
         {heading}
         <Alert severity="error" role="alert">
-          {t('supervision.error', { reason: error })}
+          {t('supervision.error', { reason: describeReason(error, t) })}
         </Alert>
       </>
     )

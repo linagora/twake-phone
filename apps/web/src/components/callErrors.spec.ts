@@ -1,6 +1,6 @@
 import { CallError } from '@twake/softphone'
 import { describe, expect, it } from 'vitest'
-import { describeCallError, describeConferenceError } from './callErrors.js'
+import { describeCallError, describeConferenceError, describeReason } from './callErrors.js'
 
 // The key and its parameters, as the person would read them once translated.
 const t = (key: string, params?: Record<string, string | number>) => (params ? `${key} ${JSON.stringify(params)}` : key)
@@ -40,6 +40,15 @@ describe('describeConferenceError', () => {
     expect(describeCallError(gateway('CLICK_TO_CALL_NO_ANSWER'), t)).toBe('dialer.errorPhoneNoAnswer')
     expect(describeCallError(gateway('CLICK_TO_CALL_UNREACHABLE'), t)).toBe('dialer.errorServerUnreachable')
     expect(describeCallError(gateway('CLICK_TO_CALL_TIMEOUT'), t)).toBe('dialer.errorServerLate')
-    expect(describeCallError(new Error('Gateway 500 on /calls'), t)).toBe('Gateway 500 on /calls')
+    expect(describeCallError(new Error('Gateway 500 on /calls'), t)).toBe('error.gatewayStatus {"status":"500"}')
+  })
+})
+
+describe('describeReason', () => {
+  it("puts the Gateway's status and a lost connection in the person's language, and leaves the rest", () => {
+    expect(describeReason('Gateway 503 on /supervision/calls', t)).toBe('error.gatewayStatus {"status":"503"}')
+    expect(describeReason('Gateway 403 on /me: no such tenant', t)).toBe('error.gatewayStatus {"status":"403"} (no such tenant)')
+    for (const lost of ['Failed to fetch', 'Load failed', 'NetworkError when attempting to fetch resource.']) expect(describeReason(lost, t)).toBe('error.noAnswer')
+    expect(describeReason('login_required', t)).toBe('login_required')
   })
 })

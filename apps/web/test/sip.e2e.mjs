@@ -734,7 +734,7 @@ const forgetWindows = async ext => {
  */
 const openAddForm = async (page, target) => {
   const button = page.getByRole('button', { name: 'Ajouter un participant' })
-  const field = page.getByLabel('Participant à ajouter (poste ou numéro)')
+  const field = page.getByLabel('Participant (poste ou numéro)')
   await until('the form to add a participant open with its target typed', async () => {
     if (!(await field.isVisible()) && (await button.getAttribute('aria-pressed', { timeout: 1_000 })) !== 'true' && (await button.isEnabled({ timeout: 1_000 }))) await button.click({ timeout: 2_000 }).catch(() => {})
     if (!(await field.isVisible())) return null
@@ -3231,7 +3231,7 @@ try {
     await operatorConference()
     const { call: second, at: at2 } = await invitedAtOperator(invite => invite.uri === OPERATED)
     await at2.callState(second, 'answered')
-    await alice.page.getByText(/La salle a rappelé \+33 6 39 98 00 06/).waitFor({ timeout: 30_000 })
+    await alice.page.getByText(/La salle a rappelé \+33\s6\s39\s98\s00\s06/).waitFor({ timeout: 30_000 })
     await sleep(1_500)
     expectEqual(first.state, 'answered', 'the first call at the operator, answered by a mailbox on the second')
     // The first call is quiet meanwhile: the operator gets packets (silence, not nothing) and no sound from Alice, and it
@@ -3276,7 +3276,7 @@ try {
     await at2.callState(second, 'answered')
     // Nothing is hung up by itself: the person is asked whether they hear their correspondent in the room, and the first
     // call is kept, quiet, meanwhile (review of the PR 31, n°1). Bob is not rung before.
-    await alice.page.getByText(/La salle a rappelé \+33 6 39 98 00 06/).waitFor({ timeout: 30_000 })
+    await alice.page.getByText(/La salle a rappelé \+33\s6\s39\s98\s00\s06/).waitFor({ timeout: 30_000 })
     await sleep(1_500)
     expectEqual(first.state, 'answered', 'the first call at the operator while the person has not confirmed')
     expectEqual((await calls(bob.page)).length, 0, 'calls on Bob\'s page before the confirmation')
@@ -3768,7 +3768,7 @@ try {
       try {
         const ended = wazoSide.originate({ channel: 'PJSIP/103', application: 'Echo', callerId: '"Standard" <0100>' })
         for (const [i, who] of [bob, bob2].entries()) {
-          await who.page.getByTestId('incoming-call').getByText(/Standard \(01 00\)/).waitFor({ timeout: 20_000 }).catch(async err => {
+          await who.page.getByTestId('incoming-call').getByText(/Standard \(01\s00\)/).waitFor({ timeout: 20_000 }).catch(async err => {
             // For whoever reads the failure: what Wazo's Asterisk, OpenSIPS and the AMI say of the call.
             const said = execFileSync('docker', ['compose', '-f', COMPOSE_FILE, 'logs', '--no-color', '--no-log-prefix', '--tail', '400', 'opensips'], { encoding: 'utf8', timeout: 30_000, maxBuffer: 64 << 20 }).split('\n').filter(l => /wazo|0100|103|INVITE|call /i.test(l) && !/from' key|failed to unregister/.test(l)).slice(-40)
             console.log(`[11c-1] window ${i} of Bob did not ring. OpenSIPS: ${said.join('\n')}\n[11c-1] contacts: ${asteriskCli('pjsip show contacts')}\n[11c-1] channels: ${asteriskCli('core show channels concise')}\n[11c-1] windows: ${JSON.stringify(await windowsOf('103'))}\n[11c-1] the page: ${(await who.page.locator('body').innerText().catch(() => '?')).slice(0, 900)}`)
@@ -3827,7 +3827,7 @@ try {
         const side = await wazoAmi()
         const ended = side.originate({ channel: 'PJSIP/103', application: 'Echo', callerId: '"Standard" <0100>' })
         ended.catch(() => undefined)
-        for (const who of [bob, bob2]) await who.page.getByTestId('incoming-call').getByText(/Standard \(01 00\)/).waitFor({ timeout: 20_000 })
+        for (const who of [bob, bob2]) await who.page.getByTestId('incoming-call').getByText(/Standard \(01\s00\)/).waitFor({ timeout: 20_000 })
         await bob2.page.getByTestId('incoming-call').getByRole('button', { name: 'Répondre' }).click()
         expectEqual((await ended).response, 'Success', 'the answer of Wazo to its call')
         await rtpBothWays(bob2)
@@ -3857,7 +3857,7 @@ try {
         await page.getByRole('link', { name: 'Supervision' }).click()
         await page.getByRole('heading', { name: 'Supervision', level: 1 }).waitFor()
         const row = page.getByTestId('supervision-call').filter({ hasText: 'Bob Durand (103)' })
-        await row.getByText(/Standard \(01 00\)/).waitFor({ timeout: 20_000 })
+        await row.getByText(/Standard \(01\s00\)/).waitFor({ timeout: 20_000 })
         await row.getByRole('button', { name: "Enregistrer l'appel de Bob Durand (103)" }).click()
         await row.getByText('Enregistrement en cours').waitFor({ timeout: 30_000 })
         // The notice: Wazo's wazo-play-beep context spies the channel of Bob's line; and the recording of that channel.
@@ -3915,7 +3915,7 @@ try {
           const before = wazoSide.heard(/^Event: ChanSpyStart/m).filter(e => /SpyerChannel: PJSIP\/101-/.test(e)).length
           const posted = supApi('POST', `/supervision/calls/${callId}/spy`, { mode })
           const card = alice2.page.getByTestId('incoming-call')
-          await card.getByText(/Supervision \(01 99\)/).waitFor({ timeout: 20_000 })
+          await card.getByText(/Supervision \(01\s99\)/).waitFor({ timeout: 20_000 })
           // Her line is ringing with the call of the supervision: it is no call to supervise.
           expectEqual((await supApi('GET', '/supervision/calls')).json().items.map(c => c.extension), ['103'], 'the calls listed while the supervisor\'s line rings')
           await card.getByRole('button', { name: 'Répondre' }).click()
@@ -3973,7 +3973,7 @@ try {
       const wazoSide = await wazoAmi()
       try {
         const ended = wazoSide.originate({ channel: 'PJSIP/103', application: 'Wait', data: '5', callerId: '"Standard" <0100>' })
-        for (const who of [bob, bob2]) await who.page.getByTestId('incoming-call').getByText(/Standard \(01 00\)/).waitFor({ timeout: 20_000 })
+        for (const who of [bob, bob2]) await who.page.getByTestId('incoming-call').getByText(/Standard \(01\s00\)/).waitFor({ timeout: 20_000 })
         await bob.page.getByTestId('incoming-call').getByRole('button', { name: 'Refuser' }).click()
         expectEqual((await ended).response, 'Failure', 'the answer of Wazo to the call Bob declined')
       } finally {
@@ -4672,7 +4672,7 @@ try {
       const direct = await new LintoTranscription({ url: LINTO_URL, timeoutMs: 60_000 }).transcribe(new Uint8Array(CALLER_WAV)).then(r => r.text, err => `(${err.message})`)
       throw new Error(`the transcription « ${served.text} » has ${heard.length} word(s) of the phrase said, 2 at least expected (of the recording itself, not through the line: « ${direct} »)`)
     }
-    expectEqual((await transcript.textContent()).trim(), `Transcription : « ${served.text} »`, 'the transcription in the Messagerie vocale')
+    expectEqual((await transcript.textContent()).trim(), `Transcription\u00a0: «\u00a0${served.text}\u00a0»`, 'the transcription in the Messagerie vocale')
     await jean.page.locator('[aria-live=polite]').filter({ hasText: /transcrit\.\s?$/ }).waitFor({ timeout: 10_000 })
     // The bot's notice: in one room only, the bot's with Jean (invited), nobody else in it; one room of the bot with him.
     const bot = matrixTokens['twakephone-bot']

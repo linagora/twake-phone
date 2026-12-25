@@ -84,7 +84,19 @@ export const describeConferenceError = (err: unknown, t: T, { making = false, wh
   }
   if (failed?.status === 501) return t('conference.errorUnavailable')
   if (err instanceof CallError) return describeCallError(err, t)
-  return t('conference.errorAction', { reason: err instanceof Error ? err.message : String(err) })
+  return t('conference.errorAction', { reason: describeReason(err, t) })
+}
+
+/** What `fetch` says of a server it could not reach, in Chrome, Safari and Firefox. */
+const NO_ANSWER = /^(Failed to fetch|Load failed|NetworkError\b.*)$/
+
+/** Why a request failed, in the person's language where the reason is known (the status stays, for whoever reports it); anything else as it came. */
+export const describeReason = (err: unknown, t: T): string => {
+  const reason = err instanceof Error ? err.message : String(err)
+  if (NO_ANSWER.test(reason)) return t('error.noAnswer')
+  const [, status, detail] = /^Gateway (\d+) on [^\s:]+(?:: (.+))?$/.exec(reason) ?? []
+  if (!status) return reason
+  return `${t('error.gatewayStatus', { status })}${detail ? ` (${detail})` : ''}`
 }
 
 /** Why the Gateway did not ring the person's phone (click-to-call, ADR 0033). */
@@ -99,7 +111,7 @@ const GATEWAY_CODE_KEY: Record<string, Key> = {
 export const describeCallError = (err: unknown, t: T): string => {
   const gateway = GATEWAY_CODE_KEY[(err as { code?: unknown } | null)?.code as string]
   if (gateway) return t(gateway)
-  if (!(err instanceof CallError)) return err instanceof Error ? err.message : String(err)
+  if (!(err instanceof CallError)) return describeReason(err, t)
   const status = err.status === undefined ? '' : ` (${err.status})`
   if (err.code === 'transfer-failed' || err.code === 'transfer-no-answer') return t(TRANSFER_REASON_KEY[err.reason ?? 'failed'], { status })
   const key = CODE_KEY[err.code]

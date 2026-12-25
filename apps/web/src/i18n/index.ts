@@ -39,8 +39,14 @@ export const storeLang = (lang: Lang) => {
   }
 }
 
+const NBSP = '\u00a0'
+/** French has a space before these marks and inside its quotes: a line never breaks there. */
+const frenchSpaces = (text: string) => text.replace(/ (?=[:;?!»])/g, NBSP).replace(/« /g, `«${NBSP}`)
+/** A line never breaks inside a number (+33 1 99 00 12 34). */
+export const wholeNumbers =(text: string) => text.replace(/(?<=\d) (?=\d)/g, NBSP)
+
 /** Translates a key, substituting {name} placeholders. A missing key shows the key itself, never a blank. */
 export const translate = (lang: Lang, key: Key, params: Record<string, string | number> = {}): string => {
   const text = DICTS[lang][key] ?? DICTS.fr[key] ?? key
-  return text.replace(/\{(\w+)\}/g, (_, name: string) => (name in params ? String(params[name]) : `{${name}}`))
+  return (lang === 'fr' ? frenchSpaces(text) : text).replace(/\{(\w+)\}/g, (_, name: string) => (name in params ? wholeNumbers(String(params[name])) : `{${name}}`))
 }

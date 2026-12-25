@@ -301,3 +301,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: on a phone the end of the line was cut, which is where a missed call says that it went to the fallback number. The full text showed on hover only, which a touch screen does not have.
 - Scope: `apps/web` (`pages/Recents.tsx`).
+
+## 2026-12-25, [UI] French texts fit a phone, and an error is a sentence
+
+- Decision: the translator puts unbreakable spaces before `: ; ? ! »`, after `«` and inside the numbers it receives, so the texts keep ordinary spaces. A failed request says "the server does not answer" or gives the status of the gateway, in the language of the person; a reason the app does not know stays as it came.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: at 360 px a mark or the end of a number could start a line alone, two labels, the last link of the bottom bar and the state of the phone were cut, and the message of the gateway showed in English.
+- Scope: `apps/web` (`i18n`, `components/callErrors.ts`, `components/Layout.tsx`, `components/StatusMenu.tsx`, `components/TopBar.tsx`, `pages/Voicemail.tsx`).

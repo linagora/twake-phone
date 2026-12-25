@@ -21,6 +21,7 @@ const { gateway, listeners } = vi.hoisted(() => {
   }
 })
 vi.mock('./gateway.js', () => ({ useGateway: () => gateway }))
+vi.mock('./i18n/index.js', async original => (await import('./i18n/plainSpaces.fixture.js')).plainSpaces(original))
 
 const NOW = new Date(2026, 11, 24, 15, 0)
 const free = { status: 'available', source: 'registration', since: NOW.toISOString() }

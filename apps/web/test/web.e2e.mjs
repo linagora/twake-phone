@@ -584,7 +584,7 @@ try {
     await page.getByRole('button', { name: "Enregistrer l'abonnement" }).click()
     await page.locator('#webhook-url-error').getByText("127.0.0.1 n'est pas parmi les domaines autorisés").waitFor()
     expectEqual(await page.evaluate(() => document.activeElement?.id), 'webhook-url', 'focus on the address')
-    await page.getByLabel('Domaines vers lesquels un webhook peut être envoyé').fill('127.0.0.1')
+    await page.getByLabel('Domaines qui reçoivent des webhooks').fill('127.0.0.1')
     await page.getByRole('button', { name: 'Enregistrer les domaines' }).click()
     await page.getByRole('status').getByText('Domaines enregistrés (1).').waitFor()
     const events = page.getByRole('group', { name: 'Événements envoyés' })
@@ -871,7 +871,7 @@ try {
       const status = (await api('/admin/operator')).json()
       expectEqual(JSON.stringify(status.removals?.map(r => [r.line, r.trunkId])), JSON.stringify([[OVH_LINE, 'operator']]), 'the removal kept')
       // Shown, with the button to try again, whatever a round reads meanwhile.
-      await page.getByRole('list', { name: "Renvois pas encore retirés chez l'opérateur" }).getByText(new RegExp(`^Ligne ${OVH_LINE} : à retirer depuis le`)).waitFor()
+      await page.getByRole('list', { name: "Renvois pas encore retirés chez l'opérateur" }).getByText(new RegExp(`^Ligne ${OVH_LINE}\\s: à retirer depuis le`)).waitFor()
       await trunkList.getByRole('button', { name: "Retirer le renvoi de repli du trunk operator chez l'opérateur" }).waitFor()
       await new Promise(r => setTimeout(r, 2500))
       expectEqual(ovh.options(OVH_ACCOUNT, OVH_LINE).forwardBackup, true, 'nothing done while OVH is down')
@@ -886,7 +886,7 @@ try {
     await page.getByRole('button', { name: "Actualiser l'état" }).click()
     await trunkList.getByText(`Ligne ${OVH_LINE} : renvoi sur indisponibilité vers la messagerie · renvoi réglé hors de la plateforme`).waitFor()
     expectEqual(await page.getByRole('list', { name: "Renvois pas encore retirés chez l'opérateur" }).count(), 0, 'no removal shown')
-    await page.getByRole('list', { name: 'Retraits des 7 derniers jours' }).getByText(new RegExp(`^Ligne ${OVH_LINE} : renvoi retiré le .*, ses renvois d'avant remis$`)).waitFor()
+    await page.getByRole('list', { name: 'Retraits des 7 derniers jours' }).getByText(new RegExp(`^Ligne ${OVH_LINE}\\s: renvoi retiré le .*, ses renvois d'avant remis$`)).waitFor()
   })
   await step('in English, the refusals of the Gateway read in English too', async () => {
     await page.getByRole('link', { name: 'Réglages' }).click()

@@ -566,7 +566,7 @@ const ConferenceCall = ({ call, tones, onError, onNotice }: { call: SoftCall; to
       <Typography id={`call-${call.id}`} ref={title} component="p" tabIndex={-1} className="u-fw-bold u-mb-1" data-testid="call-title">
         {mine ? t('conference.title') : t('conference.titleWith', { who: who(call, t) })}
       </Typography>
-      {connected && call.connectedAt ? <Timer since={call.connectedAt} /> : null}
+      {connected && call.connectedAt ? <div className="u-mb-half"><Timer since={call.connectedAt} /></div> : null}
       {mine && !meetingId ? <Badge>{t('conference.starting')}</Badge> : null}
       {inviting.map(n => (
         <Badge key={n}>

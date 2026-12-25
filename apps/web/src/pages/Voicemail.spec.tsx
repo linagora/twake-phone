@@ -146,10 +146,10 @@ describe('the Messagerie vocale page', () => {
     ]
     await render()
     const transcriptOf = (id: string) => host.querySelector(`[data-id="${id}"] [data-testid="voicemail-transcript"]`)
-    expect(transcriptOf('a')!.textContent).toBe('voicemail.transcriptLabel « Bonjour Jean »')
+    expect(transcriptOf('a')!.textContent).toBe('voicemail.transcriptLabel «\u00a0Bonjour Jean\u00a0»')
     // The text in its own language, read out in it whatever the language of the screen; the label in the screen's.
     expect(transcriptOf('a')!.querySelector('[lang]')!.getAttribute('lang')).toBe('fr')
-    expect(transcriptOf('a')!.querySelector('[lang]')!.textContent).toBe('« Bonjour Jean »')
+    expect(transcriptOf('a')!.querySelector('[lang]')!.textContent).toBe('«\u00a0Bonjour Jean\u00a0»')
     expect(transcriptOf('b')!.textContent).toBe('voicemail.transcriptLabel voicemail.transcriptTooLong')
     expect(transcriptOf('b')!.querySelector('[lang]')).toBeNull()
     expect(transcriptOf('c')!.textContent).toBe('voicemail.transcriptLabel voicemail.transcriptPending')
