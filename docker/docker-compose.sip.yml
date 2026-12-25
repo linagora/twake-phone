@@ -558,6 +558,9 @@ services:
       PHONE_ADDRESS_DENSITY: ${PHONE_ADDRESS_DENSITY:-0}
       # The same on the trunk socket (60 to 100000).
       TRUNK_DENSITY: ${TRUNK_DENSITY:-600}
+      # The memory its processes share, in MB (16 to 1024): past half of it a new call is refused. trunk.sip.mjs lowers
+      # it a moment.
+      OPENSIPS_SHM_MB: ${OPENSIPS_SHM_MB:-128}
       # Wazo's Asterisk (step 11a, ADR 0022): its address (empty: no mailboxes), and OpenSIPS's socket for it, the only
       # party it takes calls from (its WAZO_OPENSIPS).
       WAZO_SIP: ${WAZO_SIP-127.0.0.1:5100}

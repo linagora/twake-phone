@@ -164,6 +164,17 @@ OpenSIPS en actif/secours (ADR 0037), variables de `docker/opensips/entrypoint.s
 - `TRUNK_DENSITY` : les requêtes qu'une adresse peut envoyer en 2 à 3 s au socket des trunks, 600 par défaut (de 60 à 100000) ; les suivantes sont ignorées jusqu'à la fin de ce délai (OpenSIPS compte en secondes entières). À augmenter quand l'opérateur appelle toutes les organisations depuis une seule adresse et dépasse une centaine d'appels par seconde. `PHONE_DENSITY` est la même limite pour les sockets des téléphones (60 par défaut, de 10 à 10000), comptée pour chaque téléphone : par l'adresse et le port d'où viennent ses requêtes, donc par connexion derrière un proxy. `PHONE_ADDRESS_DENSITY` compte en plus, par adresse, les requêtes qui commencent quelque chose (REGISTER, nouvel appel) : 0 par défaut, pas de compte (sinon de 60 à 100000). À régler seulement quand OpenSIPS voit l'adresse de chaque téléphone, sans proxy devant lui, et assez haut pour un bureau entier derrière une seule adresse. Derrière un proxy, laisser 0 : tous les téléphones arrivent de l'adresse du proxy. Au-delà de la limite, les appels en cours de cette adresse continuent et se terminent normalement.
 - `OPENSIPS_METRICS_PORT` : absent par défaut (aucun port HTTP). Un port de 1024 à 65535 charge `httpd` et `prometheus` (`/metrics`, toutes les statistiques) ; `OPENSIPS_METRICS_IP` (`127.0.0.1` par défaut) doit être une adresse de boucle locale ou privée.
 
+Mémoire partagée d'OpenSIPS, `OPENSIPS_SHM_MB` de `docker/opensips/entrypoint.sh` : 128 Mo par défaut, un nombre entier de 16 à 1024. Les appels, les enregistrements des téléphones et les trunks s'y trouvent.
+
+- Un appel établi entre deux navigateurs y occupe environ 24 Ko, et le double pendant quelques secondes quand il commence ou se termine. Sans appel, 50 organisations et 200 téléphones en occupent 7 Mo.
+- Au-delà de la moitié, un nouvel appel est refusé (503, `Twake-Call-Refused: overloaded`).
+- Au-delà de 70 %, sont refusés aussi les appels que Wazo et LiveKit SIP placent (les membres d'une file d'attente, une conférence) et la fin d'un transfert avec consultation.
+- Au-delà de 90 %, un appel d'urgence est refusé à son tour (`Twake-Call-Refused: emergency` : l'appelant est invité à prendre un autre téléphone).
+- Les appels en cours continuent et se terminent normalement, les téléphones s'enregistrent toujours. L'autre moitié sert à raccrocher : tous les appels peuvent se terminer en même temps.
+- Avec 128 Mo, cela donne environ 2 400 appels établis (calculé), moins quand beaucoup commencent et se terminent ensemble : environ 1 200 avec 40 appels lancés à la fois, sans pause (mesuré). Pour en tenir le double, doubler la valeur.
+- La limite de mémoire du conteneur doit dépasser `OPENSIPS_SHM_MB` : OpenSIPS utilise environ 50 Mo de plus (mesuré). Compter 100 Mo de plus, soit 256 Mo pour la valeur par défaut. Avec une limite trop basse, le noyau arrête OpenSIPS et tous les appels sont coupés.
+- Quand des appels sont refusés, le journal d'OpenSIPS le dit (`new calls refused`, une fois toutes les 30 s au plus ; une ligne pour chaque appel d'urgence refusé) et la statistique `calls_refused_memory` les compte.
+
 Limites de la lecture d'OpenSIPS par le MI. Une réponse tient dans un datagramme UDP, 65 457 octets au plus :
 
 - Les téléphones sont lus un poste à la fois et les appels en cours un par un : leur nombre n'est pas limité par la taille d'une réponse.

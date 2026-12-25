@@ -143,6 +143,8 @@ services:
       # The database connections of each SIP process for its asynchronous reads (8 by default, 1 to 32): PostgreSQL's
       # max_connections (above) must hold ten times as many, with the Gateway's.
       DB_MAX_ASYNC_CONNECTIONS:
+      # The memory its processes share, in MB (128 by default, 16 to 1024): past half of it a new call is refused.
+      OPENSIPS_SHM_MB:
     healthcheck:
       # One MI request over UDP (mi_datagram, loopback): healthy once OpenSIPS answers, not once its fifo exists.
       test: ["CMD", "bash", "-c", "exec 3<>/dev/udp/127.0.0.1/8880 && printf '{\"jsonrpc\":\"2.0\",\"method\":\"version\",\"id\":\"health\"}' >&3 && read -r -t 2 -n 1 _ <&3"]

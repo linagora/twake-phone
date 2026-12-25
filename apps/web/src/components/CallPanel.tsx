@@ -54,6 +54,7 @@ const REFUSAL_KEY: Record<NonNullable<SoftCall['endRefusal']>, Key> = {
   fraud: 'call.endedRefusedFraud',
   'policy-unavailable': 'call.endedRefusedPolicyUnavailable',
   'not-served': 'call.endedRefusedNotServed',
+  overloaded: 'call.endedRefusedOverloaded',
   'not-allowed': 'call.endedRefusedNotAllowed'
 }
 
