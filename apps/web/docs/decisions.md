@@ -294,3 +294,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: follows "The administration has open lists on a small screen, and one kind of row" (2026-12-24). A table of five columns scrolls sideways on a phone, and its buttons are out of the screen. With five links in the bottom bar, the last name was cut.
 - Scope: `apps/web` (`pages/Supervision.tsx`, `pages/Dialer.tsx`, `ds/Panel`, `components/Layout.tsx`).
+
+## 2026-12-25, [UI] A recent call is never cut
+
+- Decision: the name, the number and what became of a recent call go to the next line when the row is too narrow.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: on a phone the end of the line was cut, which is where a missed call says that it went to the fallback number. The full text showed on hover only, which a touch screen does not have.
+- Scope: `apps/web` (`pages/Recents.tsx`).
