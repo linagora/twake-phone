@@ -429,3 +429,14 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: the sentences were cut in the closed field, and two causes were both called "Appels simultanés".
 - Scope: `apps/web` (`pages/admin/Alerts.tsx`).
+
+## 2026-12-25, [UX] The row of the mailboxes held back says what came of the confirmation
+
+- Decision: once confirmed, the row and the message at the top say the same text: "Confirmé, en attente de la prochaine synchronisation des boîtes vocales." / "Confirmed, waiting for the next synchronisation of the mailboxes.", or "en attente du serveur de messagerie vocale" / "waiting for the voicemail server" when the Gateway says so. Then the result, on its own: how many were set aside, how many removed, or that a part was not done because the number changed, or was refused.
+- A part the Gateway says nothing about is "not known", never done.
+- While a confirmation waits, the page reads its state again every 3 seconds, and stops once the result is there.
+- The question of a removal says "Ces boîtes ne contiennent plus de message." / "These mailboxes contain no messages any more." when the Gateway knows it, else that the messages are lost for good. The removal stays red in both cases.
+- With no time for a return (`VOICEMAIL_GRACE_DAYS=0`), the question of a set-aside promises no return, and announces a second confirmation if too many mailboxes are to be removed.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: a confirmation is applied later, and in parts. The person who gave it needs to know which part was done, without reading the page again.
+- Scope: `apps/web` (`pages/admin/Alerts.tsx`, `admin/heldBack.ts`, `admin/ui.tsx`), `packages/telephony-client`.
