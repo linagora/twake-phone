@@ -34,6 +34,7 @@
 import { execSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { createSocket } from 'node:dgram'
+import { connect } from 'node:net'
 import pg from 'pg'
 import { parseDlgContext } from '../../../packages/provider-opensips/dist/events.js'
 import { EMERGENCY_RESTORED_SEC } from '../../../packages/provider-opensips/dist/outbound.js'
@@ -287,6 +288,33 @@ const setServers = async (trunk, state, ...servers) => {
   const { setid } = (await tables.sets()).find(s => s.id === trunk.id)
   for (const op of servers) await mi('ds_set_state', { state, group: setid, address: `sip:${op.address}` })
 }
+/** Sends a SIP message over a new WebSocket in `pieces` TCP segments; the first line of the answer, or how it ended. */
+const sendInPieces = (text, pieces) =>
+  new Promise((resolve, reject) => {
+    const { hostname, port } = new URL(SIP_WS)
+    const socket = connect(Number(port), hostname)
+    socket.setNoDelay(true)
+    const timer = setTimeout(() => finish('no answer'), 5_000)
+    const finish = what => {
+      clearTimeout(timer)
+      socket.destroy()
+      resolve(what)
+    }
+    socket.on('error', reject)
+    socket.on('close', () => finish('connection closed'))
+    socket.write(`GET / HTTP/1.1\r\nHost: ${hostname}:${port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ${randomBytes(16).toString('base64')}\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: sip\r\nOrigin: http://${hostname}:${port}\r\n\r\n`)
+    socket.once('data', async () => {
+      socket.on('data', data => finish(/SIP\/2\.0 [^\r]*/.exec(data.toString('latin1'))?.[0] ?? 'not SIP'))
+      const mask = randomBytes(4)
+      const payload = Buffer.from(text).map((byte, i) => byte ^ mask[i % 4])
+      const frame = Buffer.concat([Buffer.from([0x81, 0x80 | 126, payload.length >> 8, payload.length & 0xff]), mask, payload])
+      const size = Math.ceil(frame.length / pieces)
+      for (let at = 0; at < frame.length && !socket.destroyed; at += size) {
+        socket.write(frame.subarray(at, at + size))
+        await sleep(20)
+      }
+    })
+  })
 /** The calls to the public network in progress (dialog profile trunk_out). */
 const outCalls = async () => Number((await mi('profile_get_size', { profile: 'trunk_out' })).result?.Profile?.count ?? 0)
 
@@ -302,6 +330,29 @@ try {
   const p302 = await phone('302', { ws: true })
   const p303 = await phone('303')
   const p115 = await phone('115')
+
+  await step('a long message of a browser (one with many network addresses lists each in its INVITE) is read whole, however many pieces it comes in', async () => {
+    const body = 'a=candidate:1 1 UDP 2122252543 192.0.2.1 50000 typ host\r\n'.repeat(300)
+    const tag = randomBytes(6).toString('hex')
+    const register = [
+      `REGISTER sip:${SIP_DOMAIN} SIP/2.0`,
+      `Via: SIP/2.0/WS ${tag}.invalid;branch=z9hG4bK${tag}`,
+      'Max-Forwards: 70',
+      `From: <sip:302@${SIP_DOMAIN}>;tag=${tag}`,
+      `To: <sip:302@${SIP_DOMAIN}>`,
+      `Call-ID: ${tag}`,
+      'CSeq: 1 REGISTER',
+      `Contact: <sip:${tag}@${tag}.invalid;transport=ws>`,
+      'Content-Type: application/sdp',
+      `Content-Length: ${body.length}`,
+      '',
+      body
+    ].join('\r\n')
+    for (const pieces of [1, 12, 48]) {
+      const answer = await sendInPieces(register, pieces)
+      expect(`the answer to ${register.length} bytes in ${pieces} pieces`, answer.startsWith('SIP/2.0 401'), answer)
+    }
+  })
 
   await step('n°1: 115 is an emergency number: dialled, it reaches the operator as dialled, never the account 115 that exists and is registered', async () => {
     busy(A)

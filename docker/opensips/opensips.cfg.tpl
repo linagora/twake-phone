@@ -87,6 +87,12 @@ loadmodule "tls_openssl.so"
 loadmodule "tls_mgm.so"
 loadmodule "proto_wss.so"
 
+# How many reads a message may take before OpenSIPS closes the connection, and loses the call. A browser with many
+# network addresses sends an INVITE of 16 kB, which may take more than the default of 4. The longest message OpenSIPS
+# accepts (64 kB) is some 46 packets. Between two reads the process serves its other connections.
+modparam("proto_ws", "ws_max_msg_chunks", 64)
+modparam("proto_wss", "wss_max_msg_chunks", 64)
+
 # One TLS server domain for every WSS connection. The certificate is public in production (a prerequisite of the
 # deployment), self-signed on a dev or CI stack (entrypoint.sh makes one). Clients are not asked for a certificate.
 modparam("tls_mgm", "server_domain", "wss")
