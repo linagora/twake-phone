@@ -666,7 +666,7 @@ try {
     expectEqual(await page.getByRole('checkbox', { name: 'Sur indisponibilité (la plateforme ne répond plus)' }).isChecked(), true, 'forward on unavailability by default')
     await page.getByRole('checkbox', { name: 'Sur non-réponse', exact: true }).check()
     // 120 s: the direct number and its fallback inside would not have rung their 60 s each.
-    const delay = page.getByRole('textbox', { name: 'Délai avant le renvoi sur non-réponse, en secondes' })
+    const delay = page.getByRole('textbox', { name: 'Délai avant le renvoi (secondes)' })
     await delay.fill('120')
     await page.getByRole('button', { name: 'Enregistrer le trunk' }).click()
     await page.locator('#trunk-noAnswerAfterSec-error').getByText('Un nombre de secondes de 121 à 600.').waitFor()
