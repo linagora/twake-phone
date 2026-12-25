@@ -7,6 +7,7 @@ import { useGateway } from '../gateway.js'
 import type { Key } from '../i18n/index.js'
 import { useT } from '../i18n/useT.js'
 import { isOutage, Reloader } from '../reload.js'
+import { Loading } from '../components/Loading.js'
 import { PersonAvatar } from '../components/PersonAvatar.js'
 import { CallAction, CopyAction } from '../components/RowActions.js'
 import { CallMadeIcon, CallMissedIcon, CallReceivedIcon } from '../ds/CallIcons/CallIcons.js'
@@ -105,7 +106,7 @@ export const Recents = () => {
         </Alert>
       </>
     )
-  if (!items) return heading
+  if (!items) return <>{heading}<Loading /></>
   const when = new Intl.DateTimeFormat(lang, { dateStyle: 'medium', timeStyle: 'short' })
   const hour = new Intl.DateTimeFormat(lang, { timeStyle: 'short' })
   const now = new Date()

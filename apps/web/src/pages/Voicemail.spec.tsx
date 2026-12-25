@@ -260,6 +260,18 @@ describe('the Messagerie vocale page', () => {
     expect(ids()).toEqual([])
   })
 
+  it('says it is loading once the messages take a while', async () => {
+    let answer = (_: Voicemail[]) => {}
+    lists = [new Promise(resolve => (answer = resolve))]
+    await render()
+    expect(host.querySelector('[role="status"]')?.textContent).toBe('')
+    await act(() => vi.advanceTimersByTimeAsync(500))
+    expect(host.querySelector('[role="status"]')?.textContent).toBe('app.loading')
+    await act(async () => answer([v('a', at)]))
+    expect(ids()).toEqual(['a'])
+    expect(host.textContent).not.toContain('app.loading')
+  })
+
   it('reads the messages again when asked after a failure, the focus kept on the title', async () => {
     listVoicemails.mockRejectedValueOnce(new Error('down'))
     lists = [[v('a', at)]]

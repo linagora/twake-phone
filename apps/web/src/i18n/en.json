@@ -2,6 +2,7 @@
   "app.name": "TwakePhone",
   "app.skip": "Skip to content",
   "app.giveFeedback": "Give us feedback",
+  "app.loading": "Loading…",
   "nav.label": "Main",
   "nav.dialer": "Dialer",
   "nav.recents": "Recents",

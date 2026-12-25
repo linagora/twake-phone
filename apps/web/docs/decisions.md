@@ -491,3 +491,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: one failed request as the app opened hid half of it until a reload.
 - Scope: `apps/web` (`gateway.tsx`, `pages/Settings.tsx`).
+
+## 2026-12-25, [UX] Recents and voicemail say they are loading
+
+- Decision: while the first list is on its way, the page says "Chargement…" / "Loading…" under its title. The text comes after half a second, so a fast answer does not flash it, and it is said once to assistive tech.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: with a slow service, a title alone reads as an empty list.
+- Scope: `apps/web` (`components/Loading.tsx`, `pages/Recents.tsx`, `pages/Voicemail.tsx`).
