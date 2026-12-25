@@ -551,9 +551,9 @@ services:
       # The database connections of each SIP process for its asynchronous reads (1 to 32): PostgreSQL's max_connections
       # must hold ten times as many and more (above). trunk.sip.mjs lowers it a moment to play what happens past them.
       DB_MAX_ASYNC_CONNECTIONS: ${DB_MAX_ASYNC_CONNECTIONS:-8}
-      # The requests a source may send in 2 s before pike drops the next ones (ADR 0036). Every phone of the e2e and of
-      # trunk.sip.mjs sends from 127.0.0.1, and their bursts pass 60 (pike dropped a BYE nothing sends again).
-      PIKE_DENSITY: ${PIKE_DENSITY:-1000}
+      # The requests a phone may send in 2 s before its next ones are dropped (ADR 0036): each phone is counted by the
+      # address and port it sends from. A phone of the e2e or of trunk.sip.mjs places its calls in bursts that pass 60.
+      PHONE_DENSITY: ${PHONE_DENSITY:-1000}
       # The same on the trunk socket (60 to 100000).
       TRUNK_DENSITY: ${TRUNK_DENSITY:-600}
       # Wazo's Asterisk (step 11a, ADR 0022): its address (empty: no mailboxes), and OpenSIPS's socket for it, the only

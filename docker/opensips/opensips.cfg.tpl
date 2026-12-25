@@ -354,16 +354,6 @@ modparam("fraud_detection", "db_url", "${OPENSIPS_DB_URL}")
 # number of its site (`es:`); and the generation of the last read of each (`dn_gen:<tenant>`, `es_gen:<tenant>`).
 loadmodule "cachedb_local.so"
 
-# Request rate (ADR 0036: one OpenSIPS for every organisation, none may flood it for the others): pike counts the
-# requests of each source address, and one past PIKE_DENSITY requests in 2 s is dropped until it slows down. The
-# phones' sockets only: LiveKit SIP and Wazo's Asterisk send for everyone (their own sockets, never counted), and the
-# trunk socket has a count of its own (TRUNK_DENSITY, at the top of the main route). An office behind one address
-# shares the count: 60 in 2 s is some 15 times what a hundred browsers registering and calling send.
-loadmodule "pike.so"
-modparam("pike", "sampling_time_unit", 2)
-modparam("pike", "reqs_density_per_unit", ${PIKE_DENSITY})
-modparam("pike", "remove_latency", 120)
-
 #### Routing ###########################################################################################################
 
 # A call has two sides, each of a kind: 0 one of our phones (a browser), 1 the operator (step 6), 2 LiveKit SIP (step 8).
@@ -515,7 +505,7 @@ route[rtp_late_offer] {
 }
 
 route {
-	# Not pike, which has one density for all the sockets: an operator calls every organisation from one address. The
+	# A count of its own, not the phones' (below): an operator calls every organisation from one address. The
 	# addresses no trunk declares are counted by /16, which bounds the number of counters.
 	if ($socket_in(ip) == "${TRUNK_LISTEN_IP}" && $socket_in(port) == ${TRUNK_PORT}) {
 		$var(source) = $si;
@@ -604,10 +594,19 @@ route {
 	}
 	# wazo-lines: end
 
-	# The phones' sockets: a source past PIKE_DENSITY requests in 2 s is dropped (pike), never the operator, LiveKit SIP
-	# nor Wazo (their sockets, above).
-	if ($var(meet) == 0 && $var(wazo) == 0 && $var(wline) == 0 && !($socket_in(ip) == "${TRUNK_LISTEN_IP}" && $socket_in(port) == ${TRUNK_PORT}) && !pike_check_req())
-		exit;
+	# The phones' sockets: each phone has a count of its own, by the address and port its requests come from (its
+	# connection: behind a proxy every phone comes from the proxy's address, each from its own port). Past PHONE_DENSITY
+	# requests in 2 s its next ones are dropped until the 2 s end. Never the operator, LiveKit SIP nor Wazo (their
+	# sockets, above).
+	if ($var(meet) == 0 && $var(wazo) == 0 && $var(wline) == 0 && !($socket_in(ip) == "${TRUNK_LISTEN_IP}" && $socket_in(port) == ${TRUNK_PORT})) {
+		cache_add("local", "phone_rate:$si:$sp", 1, 2, $var(rate));
+		if ($var(rate) > ${PHONE_DENSITY}) {
+			$var(rate) = $var(rate) - ${PHONE_DENSITY};
+			if ($var(rate) == 1)
+				xlog("L_WARN", "phone: more than ${PHONE_DENSITY} requests in 2 s from $si:$sp, the next ones dropped\n");
+			exit;
+		}
+	}
 
 	# In-dialog requests (ACK, BYE, re-INVITE for hold, INFO, REFER...) follow the Record-Route.
 	if (has_totag()) {
