@@ -1,4 +1,5 @@
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
+import { once } from 'node:events'
 import { createServer, type AddressInfo, type Server } from 'node:net'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -25,6 +26,17 @@ describe('check-port.sh', () => {
     const run = check(port, 'port-holder')
     expect(run.status, run.stdout + run.stderr).toBe(0)
     expect(run.stdout).toBe('')
+  })
+
+  it('succeeds when another process has the port on another address', async () => {
+    const other = spawn(process.execPath, ['-e', `process.title = 'other'; require('node:net').createServer().listen(${port}, '127.0.0.2', () => console.log('ready'))`])
+    try {
+      await once(other.stdout, 'data')
+      expect(check(port, 'port-holder').status).toBe(0)
+      expect(check(port, 'other').status).toBe(0)
+    } finally {
+      other.kill()
+    }
   })
 
   it('names the process that holds the port instead', () => {

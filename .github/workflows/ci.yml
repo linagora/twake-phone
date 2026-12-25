@@ -238,6 +238,8 @@ jobs:
         run: |
           echo "127.0.0.1 twakephone.test" | sudo tee -a /etc/hosts
           docker/pilot/init.sh twakephone.test internal --demo --media-ip 127.0.0.1
+          # Certains runners de GitHub ont leur propre service sur 127.0.0.2:443 : Caddy ne prend que 127.0.0.1.
+          echo "CADDY_GLOBAL_OPTIONS=default_bind 127.0.0.1" >> docker/pilot/.env
           sudo ss -Hlntup | awk '{print $1, $5, $7}' | sort -u > "$RUNNER_TEMP/listen-before"
       - name: Kit pilote (construction des images et démarrage)
         working-directory: docker/pilot

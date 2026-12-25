@@ -28,6 +28,9 @@ services:
     environment:
       DOMAIN: "${DOMAIN:?DOMAIN is required (./init.sh writes it)}"
       TLS: "${TLS:?TLS is required, an email for Let's Encrypt or the word internal}"
+      # One more global option of Caddy, "default_bind 203.0.113.5" for a machine where another service has 443 on another
+      # address. Empty: Caddy takes 80 and 443 on every address.
+      CADDY_GLOBAL_OPTIONS: "${CADDY_GLOBAL_OPTIONS:-}"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
