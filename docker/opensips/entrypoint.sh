@@ -105,7 +105,8 @@ esac
 if [ "$PUSH_WAIT_SEC" -lt 5 ] || [ "$PUSH_WAIT_SEC" -gt 120 ]; then
   echo "PUSH_WAIT_SEC must be 5 to 120 seconds" >&2; exit 1
 fi
-# Requests a phone may send in 2 s before its next ones are dropped (ADR 0036; the phones' sockets only).
+# Requests a phone may send in 2 to 3 s (OpenSIPS counts whole seconds) before its next ones are dropped (ADR 0036; the
+# phones' sockets only).
 : "${PHONE_DENSITY:=60}"
 case "$PHONE_DENSITY" in
   '' | *[!0-9]*) echo "PHONE_DENSITY must be a number of requests" >&2; exit 1 ;;
@@ -113,8 +114,8 @@ esac
 if [ "$PHONE_DENSITY" -lt 10 ] || [ "$PHONE_DENSITY" -gt 10000 ]; then
   echo "PHONE_DENSITY must be 10 to 10000" >&2; exit 1
 fi
-# New requests one address may send in 2 s, where OpenSIPS sees the phones' own addresses. 0: not counted, the value
-# behind a proxy, where every phone comes from the proxy's address.
+# New requests one address may send in 2 to 3 s, where OpenSIPS sees the phones' own addresses. 0: not counted, the
+# value behind a proxy, where every phone comes from the proxy's address.
 : "${PHONE_ADDRESS_DENSITY:=0}"
 case "$PHONE_ADDRESS_DENSITY" in
   '' | *[!0-9]*) echo "PHONE_ADDRESS_DENSITY must be a number of requests" >&2; exit 1 ;;

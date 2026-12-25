@@ -1953,8 +1953,9 @@ try {
     try {
       const call = await p301.dial('0199000004')
       expect('a call to the operator, answered', call.final.status === 200, call.final.first)
-      // The counts of the registrations and of the call end first: the 2 s of the address begin with the burst.
-      await sleep(2_200)
+      // The count of the registrations and of the call ends first, so that the burst begins one: OpenSIPS counts whole seconds, a count of
+      // 2 s lives 2 to 3 s.
+      await sleep(3_200)
       for (let sent = 0; sent < 300; sent += 50) {
         register(50)
         await sleep(5)
@@ -1966,7 +1967,7 @@ try {
       const bye = await p301.hangup(call)
       hungUp.push(call.callId)
       expect('the BYE of its call in progress, answered', bye.status === 200, bye.first)
-      await sleep(2_500)
+      await sleep(3_200)
       register(20)
       await sleep(300)
       expect('the answers to the address once slowed down', answers === 20, `${answers}`)
