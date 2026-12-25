@@ -14,6 +14,8 @@ export interface Me {
   theme?: Theme
   /** What this platform offers; absent on an older Gateway. */
   features?: { admin?: boolean; supervision?: boolean; peopleSearch?: boolean }
+  /** The organisation had the phone and has no seat left: nobody of it calls or is called until it has seats again. */
+  phone?: 'suspended'
 }
 
 interface Gateway {
@@ -41,6 +43,8 @@ export const GatewayProvider = ({ config, children }: { config: AppConfig; child
   const [me, setMe] = useState<Me | null>(null)
   const [meError, setMeError] = useState<string | null>(null)
   const signedIn = state.status === 'signed-in'
+  // The answer of the /me asked last is the one kept: an older one that comes after it says what no longer is.
+  const meAsked = useRef(0)
 
   useEffect(() => {
     if (!signedIn) {
@@ -51,10 +55,11 @@ export const GatewayProvider = ({ config, children }: { config: AppConfig; child
       return
     }
     let cancelled = false
+    const asked = ++meAsked.current
     client
       .getMe()
       .then(m => {
-        if (!cancelled) {
+        if (!cancelled && asked === meAsked.current) {
           setMe(m)
           setMeError(null)
         }
@@ -62,6 +67,7 @@ export const GatewayProvider = ({ config, children }: { config: AppConfig; child
       .catch((err: Error & { detail?: string; code?: string }) => {
         if (cancelled) return
         if (err.code === MEMBER_INACTIVE) setInactive(true)
+        else if (asked !== meAsked.current) return
         else setMeError(err.detail ? `${err.message}: ${err.detail}` : err.message)
       })
     return () => {
@@ -76,12 +82,28 @@ export const GatewayProvider = ({ config, children }: { config: AppConfig; child
   const established = useRef(false)
   useEffect(() => {
     if (!signedIn || inactive) return
+    let stopped = false
+    let opened = false
+    // What /me says of the organisation's phone, read again when the Gateway says it changed, and when the stream
+    // comes back: it may have been said meanwhile. A read that fails leaves what was known.
+    const readMe = () => {
+      const asked = ++meAsked.current
+      void client.getMe().then(
+        m => {
+          if (!stopped && asked === meAsked.current) setMe(m)
+        },
+        () => undefined
+      )
+    }
     const stop = client.connect(
       event => {
+        if (event.type === 'phone.changed') readMe()
         for (const listener of listeners.current) listener(event)
       },
       {
         onOpen: () => {
+          if (opened) readMe()
+          opened = true
           established.current = true
           for (const listener of connectedListeners.current) listener()
         },
@@ -91,6 +113,7 @@ export const GatewayProvider = ({ config, children }: { config: AppConfig; child
       }
     )
     return () => {
+      stopped = true
       established.current = false
       stop()
     }

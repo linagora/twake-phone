@@ -8,6 +8,8 @@ import { GatewayProvider, useGateway } from './gateway.js'
 let options: { onInactive?: () => void } | undefined
 let getMe: () => Promise<unknown>
 let stops = 0
+let tell: (event: { type: string }) => void
+let opened: () => void
 vi.mock('@twake/telephony-client', () => ({
   MEMBER_INACTIVE: 'MEMBER_INACTIVE',
   TelephonyClient: class {
@@ -15,7 +17,11 @@ vi.mock('@twake/telephony-client', () => ({
       options = given
     }
     getMe = () => getMe()
-    connect = () => () => void stops++
+    connect = (onEvent: (event: { type: string }) => void, given: { onOpen: () => void }) => {
+      tell = onEvent
+      opened = given.onOpen
+      return () => void stops++
+    }
   }
 }))
 const auth = { state: { status: 'signed-in' }, getToken: async () => 'token' }
@@ -64,6 +70,50 @@ it('says it when the client hears it later, from the stream or from any request'
   expect(seen.inactive).toBe(true)
   // The stream is closed, and not opened again.
   expect(stops).toBe(1)
+})
+
+it('reads /me again when the Gateway says the phone of the organisation changed: suspended, then back', async () => {
+  const alice = { id: 'alice', displayName: 'Alice', extension: '101' }
+  getMe = async () => alice
+  await open()
+  expect(seen.me).toEqual(alice)
+  getMe = async () => ({ ...alice, phone: 'suspended' })
+  await act(async () => tell({ type: 'presence.changed' }))
+  expect(seen.me).toEqual(alice)
+  await act(async () => tell({ type: 'phone.changed' }))
+  expect(seen.me).toEqual({ ...alice, phone: 'suspended' })
+  getMe = async () => alice
+  await act(async () => tell({ type: 'phone.changed' }))
+  expect(seen.me).toEqual(alice)
+  // A read that fails leaves what was known.
+  getMe = async () => Promise.reject(new Error('Gateway 503 on /me'))
+  await act(async () => tell({ type: 'phone.changed' }))
+  expect(seen.me).toEqual(alice)
+  expect(seen.meError).toBeNull()
+})
+
+it('keeps the answer of the /me asked last when an older one comes after it', async () => {
+  const alice = { id: 'alice', displayName: 'Alice', extension: '101' }
+  getMe = async () => alice
+  await open()
+  const answers: ((me: unknown) => void)[] = []
+  getMe = () => new Promise(resolve => answers.push(resolve))
+  await act(async () => tell({ type: 'phone.changed' }))
+  await act(async () => tell({ type: 'phone.changed' }))
+  await act(async () => answers[1]!(alice))
+  await act(async () => answers[0]!({ ...alice, phone: 'suspended' }))
+  expect(seen.me).toEqual(alice)
+})
+
+it('reads /me again when the stream comes back, not when it opens first', async () => {
+  const alice = { id: 'alice', displayName: 'Alice', extension: '101' }
+  getMe = async () => alice
+  await open()
+  getMe = async () => ({ ...alice, phone: 'suspended' })
+  await act(async () => opened())
+  expect(seen.me).toEqual(alice)
+  await act(async () => opened())
+  expect(seen.me).toEqual({ ...alice, phone: 'suspended' })
 })
 
 it('keeps any other refusal of /me as an error', async () => {

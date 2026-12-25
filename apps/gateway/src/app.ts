@@ -1898,6 +1898,8 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
     return providerLeases.mayWrite(tenantId)
   }
   providerLeases?.start()
+  // To this Gateway's screens only: every Gateway follows the stored records, and tells its own.
+  const phoneChanged = (tenantId: string) => bus.broadcastHere(tenantId, { type: 'phone.changed', timestamp: new Date().toISOString(), payload: {} })
   registry.onCreate = (tenantId, provider) => {
     started.set(tenantId, provider)
     void restorePresences(tenantId, provider)
@@ -1909,8 +1911,12 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
     void restoreOutbound(tenantId, provider)
     void providerLeases?.renew()
     listenTo(tenantId, provider)
+    phoneChanged(tenantId)
   }
-  registry.onStop = tenantId => void started.delete(tenantId)
+  registry.onStop = tenantId => {
+    started.delete(tenantId)
+    phoneChanged(tenantId)
+  }
   registry.onForget = retryTakenNumbers
   // The alerts past their retention go every hour (and once at start), whoever they belong to (step 6b). With them,
   // what erasures and changes of hands keep past OPERATOR_KEPT_MS, with an operator or not (third review 10b, n°3).
@@ -2122,7 +2128,10 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       v1.get('/me', async req => {
         const identity = await authenticate(req)
         const [user, chosen] = await Promise.all([resolve(identity), options.languages?.of(identity.tenantId, identity.userId)])
-        return { ...user, ...chosen, features: { admin: isAdmin(identity, admin), ...(options.supervision?.(user.tenantId) && isSupervisor(identity, supervisorPolicy, isAdmin(identity, admin)) ? { supervision: true } : {}), ...(options.contactSearch && identity.email ? { peopleSearch: true } : {}) } }
+        // Suspended, not deleted: the members of a deleted organisation are told of themselves. From the stored
+        // record, written before any Gateway follows it: the one that answers may not have followed yet.
+        const suspended = (await store.listProviders()).some(r => r.tenantId === user.tenantId && r.suspended) && !(await isDeleted(store, user.tenantId))
+        return { ...user, ...chosen, ...(suspended ? { phone: 'suspended' as const } : {}), features: { admin: isAdmin(identity, admin), ...(options.supervision?.(user.tenantId) && isSupervisor(identity, supervisorPolicy, isAdmin(identity, admin)) ? { supervision: true } : {}), ...(options.contactSearch && identity.email ? { peopleSearch: true } : {}) } }
       })
 
       // POST, though it only reads: a number in the address would stay in the access logs.

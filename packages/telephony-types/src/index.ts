@@ -803,6 +803,8 @@ export type TelephonyEvent =
   | { type: 'voicemail.deleted'; timestamp: string; payload: { id: string } }
   /** A message of the person's mailbox was transcribed, or will not be (step 11b): its transcription, as `Voicemail.transcript`. */
   | { type: 'voicemail.transcribed'; timestamp: string; payload: { id: string; transcript: VoicemailTranscript } }
+  /** The organisation's phone was suspended, or is back: `/me` says which. */
+  | { type: 'phone.changed'; timestamp: string; payload: Record<string, never> }
 
 export type ProviderStatus = 'CONNECTED' | 'DEGRADED' | 'DISCONNECTED' | 'ERROR'
 

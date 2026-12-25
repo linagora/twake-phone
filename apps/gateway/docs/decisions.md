@@ -563,3 +563,13 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: a removal cannot be undone, so an administrator must be able to tell what their confirmation did.
 - Scope: `packages/provider-sdk`, `packages/provider-wazo`, `apps/gateway` (`app.ts`), `docker/README.md`.
+
+## 2026-12-25, [Architecture] The Gateway says when the phone of an organisation is suspended
+
+- Decision: while an organisation is suspended no call is possible, emergency numbers included, and the app says it is suspended.
+- Decided by: Quentin Valmori (CTO), 2026-12-25, for the line above only. What follows is a default choice made while implementing, not yet confirmed by Quentin Valmori.
+- `GET /me` carries `phone: "suspended"` while the provider record of the organisation is suspended. It reads the stored record each time, not what this Gateway has followed: the record is written before any Gateway follows it, so the answer is the same whichever Gateway gives it. A deleted organisation is not this case: `/me` says nothing of its phone.
+- Every open page of the organisation gets the event `phone.changed`, with no payload, when its provider stops or starts on the Gateway the page is connected to. The page then reads `/me` again.
+- Why: the refusal `Twake-Call-Refused: not-served` only comes when somebody places a call, and a refused registration looks the same as any other trouble. Neither tells a page that the phone is back.
+- Limit: while suspended, the history stays readable, and the reads that go through the provider (`/voicemails`, `/me/forwarding`, `/me/presence`, `/capabilities`) answer 404 as they did.
+- Scope: `packages/telephony-types` (`phone.changed`), `apps/gateway` (`app.ts`).

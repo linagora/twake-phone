@@ -143,7 +143,7 @@ type FocusTarget = { listen: string } | { remove: string } | { confirm: string }
  */
 export const VoicemailPage = () => {
   const { t, lang } = useT()
-  const { client, onEvent, onConnected } = useGateway()
+  const { client, me, onEvent, onConnected } = useGateway()
   const [items, setItems] = useState<Voicemail[] | null>(null)
   const [error, setError] = useState<'load' | 'unavailable' | null>(null)
   const reload = useRef<() => void>(() => undefined)
@@ -195,6 +195,8 @@ export const VoicemailPage = () => {
       reloader.request()
     })
     const stopEvents = onEvent(event => {
+      // The phone of the organisation is back, or suspended: what could not be read may be now.
+      if (event.type === 'phone.changed') return reloader.request()
       if (!isVoicemailEvent(event)) return
       const current = shown.current
       // Before the first list (on its way, or not asked yet): it is read (again), the event in it.
@@ -316,6 +318,7 @@ export const VoicemailPage = () => {
     </Typography>
   )
   if (error === 'unavailable') return <>{heading}<Alert severity="info" role="status">{t('voicemail.unavailable')}</Alert></>
+  if (error && me?.phone === 'suspended') return <>{heading}<Alert severity="warning" role="status">{t('dialer.suspended')}</Alert></>
   if (error) {
     const retry = () => {
       // The button goes while the messages are read again.

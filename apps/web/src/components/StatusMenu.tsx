@@ -3,6 +3,7 @@ import { Chip, Divider, ListItemText, ListSubheader, Menu, MenuItem, SvgIcon, us
 import { useId, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { refusalKey } from '../callRules.js'
+import { useGateway } from '../gateway.js'
 import { useT } from '../i18n/useT.js'
 import { DAY_STARTS_AT, inAnHour, tomorrowMorning, useMyPresence } from '../presence.js'
 import { usePhone } from '../softphone.js'
@@ -14,12 +15,20 @@ const PHONE_STATE_COLOR: Record<string, ChipProps['color']> = { registered: 'suc
 /** Whether calls reach the person: the phone's trouble first, then what they chose. The status can be chosen here. */
 export const StatusMenu = () => {
   const { t, lang } = useT()
+  const { me } = useGateway()
   const { state, detail } = usePhone()
   const { presence, reading, choose } = useMyPresence()
   const { showAlert } = useAlert()
   const navigate = useNavigate()
   const [anchor, setAnchor] = useState<HTMLElement | null>(null)
   const menuId = useId()
+  // Before the state of this browser's phone, and with no status to choose: nobody of the organisation is called.
+  if (me?.phone === 'suspended')
+    return (
+      <span role="status" data-testid="phone-state">
+        <Chip size="small" variant="outlined" color="error" label={t('phone.suspended')} title={t('dialer.suspended')} style={{ maxWidth: 'calc(100vw - 140px)' }} />
+      </span>
+    )
   if (state === 'off') return null
   const choice = presence?.choice
   const chosen = choice?.status ?? 'available'
