@@ -14,7 +14,7 @@ Jusqu'à l'étape 4, un appel n'arrive que dans une fenêtre ouverte de l'app ; 
 - La fenêtre qui s'enregistre dans l'attente (`notify_on_event`) sonne dans la même transaction (`t_inject_branches`) ; chaque destination ne sonne qu'une fois. Au bout du délai : 408, traité comme non-réponse (renvoi, sinon appel manqué). Un CANCEL met fin à l'attente (487).
 - Groupes : les membres sans fenêtre mais abonnés sont réveillés aussi, dans les 12 destinations d'une transaction (ADR 0014) ; tout se compte par membre.
 - Envoi : la passerelle traduit `E_TWAKEPHONE_WAKE` en Web Push chiffré (`aes128gcm`), signé VAPID (RFC 8292), `Urgency: high`, `TTL` = l'attente, sujet `call`. Contenu : appelant, nom, groupe, identifiant d'appel, fin d'attente, rien d'autre. 404 ou 410 : abonnement supprimé. Un second message remplace la notification (manqué, « Répondu », « Pris par », « Appel terminé »). Clés VAPID : `VAPID_*_KEY`, sinon une paire gardée en base (`vapid_keys`, chiffrée par `SECRETS_KEY`).
-- Navigateur : un service worker (`/sw.js`) n'affiche rien si une fenêtre sonne déjà. Au clic il ouvre `/?call=<id>` : la fenêtre se connecte, s'enregistre, l'appel retenu sonne, la personne répond d'un clic.
+- Navigateur : un service worker (`/sw.js`) n'affiche rien si une fenêtre sonne déjà. À la fin de l'attente, il passe lui-même la notification à « Appel terminé » si aucun second message n'est venu. Au clic il ouvre `/?call=<id>` : la fenêtre se connecte, s'enregistre, l'appel retenu sonne, la personne répond d'un clic.
 - Dépendance : `web-push` 3.6.7, MPL-2.0 (`node_modules/web-push/package.json`).
 
 ## Séquence
