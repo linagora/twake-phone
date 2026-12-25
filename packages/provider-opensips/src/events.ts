@@ -98,7 +98,9 @@ const RESYNC_ALERT = 3
 
 type Rpc = { id?: unknown; method?: unknown; params?: unknown; result?: unknown; error?: { code?: number; message?: string } }
 
-const unreadable = (method: string, raw: Buffer) => new Error(`OpenSIPS MI ${method}: unreadable answer (${raw.length} bytes, not JSON)`)
+/** The `code` of the error of a request OpenSIPS answered with something else than JSON: its answer was too long. */
+export const MI_UNREADABLE = 'MI_UNREADABLE'
+const unreadable = (method: string, raw: Buffer) => Object.assign(new Error(`OpenSIPS MI ${method}: unreadable answer (${raw.length} bytes, not JSON)`), { code: MI_UNREADABLE })
 
 /**
  * Keeps the Gateway subscribed to the events of one OpenSIPS and hands them over as they come. OpenSIPS forgets
@@ -167,6 +169,11 @@ export class OpensipsEvents {
   /** Subscribed, and the events arrive from an accepted address. */
   get connected() {
     return this.subscribed && !this.deaf
+  }
+
+  /** Stopped for good: every request from here on is refused. */
+  get closed() {
+    return this.stopped
   }
 
   /** The last subscription still lives in OpenSIPS: its events come, even while a renewal is failing. */
@@ -407,7 +414,7 @@ export class OpensipsEvents {
           if (++this.resyncFailures === RESYNC_ALERT) {
             ;(this.log.error ?? this.log.warn).call(
               this.log,
-              `OpenSIPS events: the state of OpenSIPS could not be read ${RESYNC_ALERT} times in a row (ul_dump, dlg_list): ${err instanceof Error ? err.message : String(err)}. With many registered browsers the reply may not fit in one MI datagram (about 64 KB).`
+              `OpenSIPS events: the state of OpenSIPS could not be read ${RESYNC_ALERT} times in a row (registrations, calls in progress): ${err instanceof Error ? err.message : String(err)}. With many registered browsers the reply may not fit in one MI datagram (about 64 KB).`
             )
           }
           throw err
@@ -627,6 +634,18 @@ export const dialogParties = ({ trunk, cli, callee, dialled, voicemail }: Record
   ...(dialled ? { dialled } : {}),
   ...(voicemail === '1' ? { voicemail: true } : {})
 })
+
+/** A page of `dlg_list_ctx` (`index`, `counter`). `count`: the dialogs OpenSIPS follows in all, not those of the page. */
+export const parseDlgPage = (result: unknown) => {
+  const { count, Dialogs } = (result ?? {}) as { count?: unknown; Dialogs?: unknown }
+  return {
+    count: typeof count === 'number' ? count : 0,
+    dialogs: (Array.isArray(Dialogs) ? (Dialogs as unknown[]) : []).flatMap(entry => {
+      const values = parseDlgContext({ Dialog: entry })?.values ?? {}
+      return parseDlgList({ Dialogs: [entry] }).map(dialog => ({ ...dialog, ...dialogParties(values), tenant: values.tenant }))
+    })
+  }
+}
 
 /**
  * The dialogs OpenSIPS follows, as `dlg_list` reports them. States: 1 unconfirmed, 2 early (ringing), 3 answered
