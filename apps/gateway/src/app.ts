@@ -1857,6 +1857,25 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
   options.memberAccounts?.onChange(extensionsMoved)
   options.memberAccounts?.onNumbersChange(restoreTrunksSoon)
   options.memberAccounts?.useTurns(inTurn)
+  // A "do not disturb" chosen in the platform's settings: as PUT /me/presence does, the provider first. The message
+  // stays the member's own. One that cannot be applied is said and left: the settings that follow are still read.
+  options.languages?.onDoNotDisturb(async (tenantId, userId, wanted) => {
+    if (!registry.serves(tenantId)) return
+    const provider = registry.forTenant(tenantId)
+    await inTurn(tenantId, async () => {
+      const user = await dir.forUser(tenantId, userId)
+      const choice = await store.getUserPresence(tenantId, userId)
+      if (!wanted && choice?.status !== 'dnd') return
+      const since = new Date().toISOString()
+      if (!wanted) {
+        await provider.setPresence(user, { status: 'available', source: 'user', since })
+        return store.deleteUserPresence(tenantId, userId)
+      }
+      const chosen = { status: 'dnd' as const, since, ...(wanted.until ? { until: wanted.until } : {}), ...(choice?.message ? { message: choice.message } : {}) }
+      await provider.setPresence(user, { ...chosen, source: 'user' })
+      await store.setUserPresence({ tenantId, userId, ...chosen })
+    }).catch((err: unknown) => app.log.warn({ err, tenantId }, 'the "do not disturb" of the settings not applied'))
+  })
   /** The tenants whose provider this Gateway listens to now. */
   const listened = new Set<string>()
   const listenTo = (tenantId: string, provider: TelephonyProvider) => {

@@ -626,3 +626,12 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - A limit is passed when five readings over 8 ms all say so: while another process takes or gives back memory, OpenSIPS counts the whole free block as used, and two readings in a row did refuse a call on a nearly empty memory. Only a reading past the limit makes a call wait for the others. Once a call is refused, the new calls of the same second are read without the wait.
 - Limit: about 2,400 established calls with 128 MB. This is calculated from the size of a call, not measured.
 - Scope: `docker/opensips`, `docker/docker-compose.sip.yml`, `docker/pilot`, `packages/softphone` (the reason `overloaded`), `apps/web` (its message).
+
+## 2026-12-25, [Architecture] The "do not disturb" of the common settings is followed when the deployment says so
+
+- Decision: with `PLATFORM_DO_NOT_DISTURB=1` (and `USER_SETTINGS_EXCHANGE`), the `do_not_disturb` of `user.settings.updated` is the member's in Phone. On, they go to "do not disturb" until its date, over any other status, with their own message; off, only one the settings had turned on ends, and they are available. A date already past is off. The field absent changes nothing.
+- Every message carries all the settings, so the value is acted on only when it differs from the last one read for the member and its version is higher. That last value and the nickname are kept with the language of the member.
+- The change is made as `PUT /me/presence` makes it: in the organisation's turn, the provider first. It goes to each member who has the email, in every organisation; a member deleted or disabled is skipped. One the provider refuses is logged and not tried again.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: one status for the person across the apps of the platform, without changing anything for a deployment that does not ask for it.
+- Scope: `apps/gateway` (`user-language.ts`, `app.ts`, `main.ts`), `docs/CONFIGURATION.md`.
