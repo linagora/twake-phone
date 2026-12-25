@@ -382,3 +382,12 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: people answer in the name of the group ("Accueil, bonjour"), so they need it before they pick up.
 - Scope: `apps/web` (`callGroup.ts`, `softphone.tsx`, `components/CallPanel.tsx`, `pages/Recents.tsx`).
+
+## 2026-12-25, [UI] Try again on the voicemail page, no deletion while erasing, a rate rounded down
+
+- Decision: when the messages cannot be read, the voicemail page has a "Réessayer" button, as the administration pages do. The page still tries again by itself.
+- A recording that is being erased has no "Supprimer".
+- The share of reconciled calls is rounded down, with one decimal: it reads "100 %" only when every call was matched.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: a rate of 100 % next to calls not matched reads as a mistake, and hides that some are to look at.
+- Scope: `apps/web` (`pages/Voicemail.tsx`, `pages/Supervision.tsx`, `pages/admin/Trunks.tsx`).

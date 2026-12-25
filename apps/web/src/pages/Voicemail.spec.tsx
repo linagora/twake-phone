@@ -260,6 +260,18 @@ describe('the Messagerie vocale page', () => {
     expect(ids()).toEqual([])
   })
 
+  it('reads the messages again when asked after a failure, the focus kept on the title', async () => {
+    listVoicemails.mockRejectedValueOnce(new Error('down'))
+    lists = [[v('a', at)]]
+    await render()
+    expect(host.querySelector('[role="alert"]')!.textContent).toContain('voicemail.error')
+    await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent === 'admin.retry')!.click())
+    await flush()
+    expect(listVoicemails).toHaveBeenCalledTimes(2)
+    expect(ids()).toEqual(['a'])
+    expect(document.activeElement).toBe(host.querySelector('h1'))
+  })
+
   it('plays the message asked last, not the answer that came last', async () => {
     lists = [[v('b', '2026-10-18T02:13:00.000Z'), v('a', at)]]
     let slow!: (b: Blob) => void

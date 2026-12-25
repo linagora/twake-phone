@@ -13,7 +13,7 @@ const i18n = { lang: 'fr', t: (key: string, vars?: Record<string, string>) => (v
 vi.mock('../i18n/useT.js', () => ({ useT: () => i18n }))
 
 const call = { id: '1792479546.12', extension: '103', peer: '0100', peerName: 'Standard', state: 'up' as const, startedAt: '2026-10-20T10:00:00.000Z', displayName: 'Bob Durand' }
-const rec = (id: string, state: 'recording' | 'ready' | 'failed' | 'purged' = 'ready') => ({ id, extension: '103', displayName: 'Bob Durand', startedAt: '2026-10-20T10:00:00.000Z', endedAt: '2026-10-20T10:01:05.000Z', durationSec: 65, state, startedBy: 'amartin' })
+const rec = (id: string, state: 'recording' | 'ready' | 'failed' | 'erasing' | 'purged' = 'ready') => ({ id, extension: '103', displayName: 'Bob Durand', startedAt: '2026-10-20T10:00:00.000Z', endedAt: '2026-10-20T10:01:05.000Z', durationSec: 65, state, startedBy: 'amartin' })
 
 describe('the supervision page', () => {
   let root: Root
@@ -155,6 +155,13 @@ describe('the supervision page', () => {
     client.getRecordingAudio.mockRejectedValueOnce(refused(502))
     await click('supervision.playFor')
     expect(problem()).toBe('supervision.audioFailed')
+  })
+
+  it('offers no deletion of a recording that is being made, being erased or erased', async () => {
+    recordings = [rec('r0', 'recording'), rec('r1', 'erasing'), rec('r2', 'purged')]
+    await render({ supervision: true, admin: true })
+    expect(host.querySelectorAll('[data-testid="supervision-recording"]')).toHaveLength(3)
+    expect(button('supervision.deleteFor')).toBeUndefined()
   })
 
   it('lets an administrator delete a recording after a confirmation, and a supervisor not', async () => {

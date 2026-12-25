@@ -377,7 +377,7 @@ export const SupervisionPage = () => {
                       {t('supervision.play')}
                     </Button>
                   ) : null}
-                  {admin && r.state !== 'recording' && r.state !== 'purged' ? (
+                  {admin && (r.state === 'ready' || r.state === 'failed') ? (
                     confirming === r.id ? (
                       <Stack
                         direction="row"
