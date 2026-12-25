@@ -16,6 +16,8 @@ export interface Phone {
   detail: string | null
   /** Calls not over yet, oldest first. */
   calls: SoftCall[]
+  /** A call was asked for and is not among `calls` yet: the browser asks for the microphone, for as long as it takes. */
+  placing: boolean
   /** The last call that ended, kept a few seconds so the UI can say how it ended. */
   lastEnded: SoftCall | null
   /** Tones the far end sent by SIP INFO, per call id. */
@@ -101,6 +103,7 @@ export const SoftphoneProvider = ({ children }: { children: ReactNode }) => {
   const [state, setState] = useState<PhoneState>('off')
   const [detail, setDetail] = useState<string | null>(null)
   const [calls, setCalls] = useState<SoftCall[]>([])
+  const [placing, setPlacing] = useState(false)
   const [lastEnded, setLastEnded] = useState<SoftCall | null>(null)
   const [tones, setTones] = useState<Record<string, string>>({})
   const [devices, setDevicesState] = useState<AudioDevices>(readDevices)
@@ -309,10 +312,15 @@ export const SoftphoneProvider = ({ children }: { children: ReactNode }) => {
 
   const call = useCallback(async (target: string) => {
     if (!phone.current) throw new Error('Softphone not started')
-    const c = await phone.current.call(target)
-    setCalls(phone.current.activeCalls())
-    setLastEnded(null)
-    return c
+    setPlacing(true)
+    try {
+      const c = await phone.current.call(target)
+      setCalls(phone.current.activeCalls())
+      setLastEnded(null)
+      return c
+    } finally {
+      setPlacing(false)
+    }
   }, [])
 
   const shutdown = useCallback(async () => {
@@ -333,8 +341,8 @@ export const SoftphoneProvider = ({ children }: { children: ReactNode }) => {
   const ringTest = useCallback(async () => (phone.current ? phone.current.ringTest() : false), [])
 
   const value = useMemo<Phone>(
-    () => ({ state, detail, calls, lastEnded, tones, call, shutdown, devices, setDevices, devicesVersion, soundBlocked, unblockAudio, ringTest, conferenceAvailable, addParticipant, inviteToConference, rooms, awaiting, confirmConference, cancelAwaiting, parties, inviting, groups }),
-    [state, detail, calls, lastEnded, tones, call, shutdown, devices, setDevices, devicesVersion, soundBlocked, unblockAudio, ringTest, conferenceAvailable, addParticipant, inviteToConference, rooms, awaiting, confirmConference, cancelAwaiting, parties, inviting, groups]
+    () => ({ state, detail, calls, placing, lastEnded, tones, call,shutdown, devices, setDevices, devicesVersion, soundBlocked, unblockAudio, ringTest, conferenceAvailable, addParticipant, inviteToConference, rooms, awaiting, confirmConference, cancelAwaiting, parties, inviting, groups }),
+    [state, detail, calls, placing, lastEnded, tones, call, shutdown, devices, setDevices, devicesVersion, soundBlocked, unblockAudio, ringTest, conferenceAvailable, addParticipant, inviteToConference, rooms, awaiting, confirmConference, cancelAwaiting, parties, inviting, groups]
   )
   // What a test can read from outside: never actions, only counters (packets, calls, tones).
   useEffect(() => {

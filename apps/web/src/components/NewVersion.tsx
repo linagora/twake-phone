@@ -1,12 +1,28 @@
 import { NewVersionDialog } from '@linagora/twake-react-new-version'
+import { useEffect, useRef } from 'react'
 import { useT } from '../i18n/useT.js'
-import { useQuietReload } from '../quietReload.js'
+import { isLeftAlone, MINUTE, useQuietReload } from '../quietReload.js'
 import { usePhone } from '../softphone.js'
 
-/** Offers a reload once a newer build is served, never during a call: a reload ends it. */
-export const NewVersion = ({ running = import.meta.env.BUILD_ID }: { running?: string | undefined }) => {
+/**
+ * Offers a reload once a newer build is served, never during a call: a reload ends it. A page hidden for a while, with
+ * nothing to lose, reloads by itself, "Not now" or not. Only in Chromium: after such a reload Firefox does not ring
+ * until the next click, and Safari was not measured.
+ */
+export const NewVersion = ({ running = import.meta.env.BUILD_ID, reload }: { running?: string | undefined; reload?: () => void }) => {
   const { t } = useT()
-  const { calls } = usePhone()
+  const { calls, lastEnded, placing } = usePhone()
+  const hiddenSince = useRef(Infinity)
+  useEffect(() => {
+    const note = () => {
+      hiddenSince.current = document.hidden ? Date.now() : Infinity
+    }
+    note()
+    document.addEventListener('visibilitychange', note)
+    return () => document.removeEventListener('visibilitychange', note)
+  }, [])
+  const isFree = () => Date.now() - hiddenSince.current >= MINUTE && !calls.length && !lastEnded && !placing && isLeftAlone()
+  useQuietReload(navigator.vendor === 'Google Inc.' ? running : undefined, isFree, reload)
   return running && !calls.length ? <NewVersionDialog running={running} appName={t('app.name')} /> : null
 }
 
