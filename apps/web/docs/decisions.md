@@ -315,3 +315,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: the buttons of a call go with its state, and the browser then puts the focus at the top of the page. On a phone, a field that takes the focus opens the keyboard.
 - Scope: `apps/web` (`components/CallPanel.tsx`, `components/useCallFocus.ts`, `ds/CallWindow`, `ds/FocusRing`).
+
+## 2026-12-25, [UI] One word for one thing
+
+- Decision: an extension is "poste" in French, and another device is "un autre appareil" / "another device". "En ligne" and "Hors ligne" say whether the phone is connected; a person who is talking is "en communication" / "on a call". What answers behind the app is "le service de téléphonie" / "the phone service"; the admin pages name the exact component (SIP server, voicemail server) when the administrator has to act on it. "Messagerie vocale" is written in full, except in the bottom bar.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: the same thing had several names (server, gateway, platform), and "en ligne" meant both connected and busy.
+- Scope: `apps/web` (`i18n/fr.json`, `i18n/en.json`).

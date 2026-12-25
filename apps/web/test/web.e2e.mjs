@@ -661,7 +661,7 @@ try {
     // Offered because this platform has the keys of an OVH application (OVH_* in production).
     await page.getByRole('checkbox', { name: "Tenir le renvoi de repli chez l'opérateur" }).check()
     // A first fallback: what OVH has on the line is read and shown, to be replaced on the administrator's word.
-    await page.getByRole('list', { name: "Réglé chez l'opérateur maintenant" }).getByText(`Ligne ${OVH_LINE} : renvoi sur indisponibilité vers la messagerie`).waitFor()
+    await page.getByRole('list', { name: "Réglé chez l'opérateur maintenant" }).getByText(`Ligne ${OVH_LINE} : renvoi sur indisponibilité vers la messagerie vocale`).waitFor()
     await page.getByRole('textbox', { name: 'Numéro de repli', exact: true }).fill('06 39 98 00 09')
     expectEqual(await page.getByRole('checkbox', { name: 'Sur indisponibilité (la plateforme ne répond plus)' }).isChecked(), true, 'forward on unavailability by default')
     await page.getByRole('checkbox', { name: 'Sur non-réponse', exact: true }).check()
@@ -678,7 +678,7 @@ try {
     await delay.fill('150')
     await page.getByRole('button', { name: 'Enregistrer le trunk' }).click()
     await page.getByRole('status').getByText('Trunk operator enregistré.').waitFor()
-    await trunkList.getByText(`Ligne ${OVH_LINE} : renvoi sur indisponibilité vers la messagerie · l'opérateur n'a pas gardé ce réglage : enregistrez le trunk pour réessayer`).waitFor()
+    await trunkList.getByText(`Ligne ${OVH_LINE} : renvoi sur indisponibilité vers la messagerie vocale · l'opérateur n'a pas gardé ce réglage : enregistrez le trunk pour réessayer`).waitFor()
     expectEqual(JSON.stringify(ovh.requests.filter(r => r.method === 'PUT').map(r => r.status)), JSON.stringify([400]), 'refused by OVH')
     await new Promise(r => setTimeout(r, 2500))
     expectEqual(ovh.requests.filter(r => r.method === 'PUT').length, 1, 'not sent again on its own')
@@ -863,7 +863,7 @@ try {
       await trunkList.getByRole('button', { name: "Retirer le renvoi de repli du trunk operator chez l'opérateur" }).click()
       // What it puts back is said before (third review 10b, n°8): what OVH had before the platform took the line.
       await trunkList
-        .getByRole('group', { name: `Retirer le renvoi de repli des lignes du trunk operator chez l'opérateur ? La plateforme ne le tiendra plus. Ligne ${OVH_LINE} : ses renvois d'avant la plateforme seront remis (renvoi sur indisponibilité vers la messagerie).` })
+        .getByRole('group', { name: `Retirer le renvoi de repli des lignes du trunk operator chez l'opérateur ? La plateforme ne le tiendra plus. Ligne ${OVH_LINE} : ses renvois d'avant la plateforme seront remis (renvoi sur indisponibilité vers la messagerie vocale).` })
         .waitFor()
       await trunkList.getByRole('button', { name: 'Oui, retirer' }).click()
       await page.getByRole('alert').getByText(`Le trunk operator ne tient plus de renvoi de repli, mais l'opérateur ne l'a pas encore retiré de ${OVH_LINE} : la plateforme réessaie à chaque relevé.`).waitFor()
@@ -884,7 +884,7 @@ try {
     // Refused while OVH was down, then written once.
     expectEqual(JSON.stringify(ovh.requests.filter(r => r.method === 'PUT').slice(puts).map(r => r.status).filter(s => s === 200)), JSON.stringify([200]), 'written once OVH answers')
     await page.getByRole('button', { name: "Actualiser l'état" }).click()
-    await trunkList.getByText(`Ligne ${OVH_LINE} : renvoi sur indisponibilité vers la messagerie · renvoi réglé hors de la plateforme`).waitFor()
+    await trunkList.getByText(`Ligne ${OVH_LINE} : renvoi sur indisponibilité vers la messagerie vocale · renvoi réglé hors de la plateforme`).waitFor()
     expectEqual(await page.getByRole('list', { name: "Renvois pas encore retirés chez l'opérateur" }).count(), 0, 'no removal shown')
     await page.getByRole('list', { name: 'Retraits des 7 derniers jours' }).getByText(new RegExp(`^Ligne ${OVH_LINE}\\s: renvoi retiré le .*, ses renvois d'avant remis$`)).waitFor()
   })

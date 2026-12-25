@@ -20,6 +20,12 @@ describe('i18n', () => {
     expect(translate('en', 'dialer.placing', { number: '+33 1 99 00 12 34' })).toBe('Calling +33\u00a01\u00a099\u00a000\u00a012\u00a034…')
   })
 
+  it('keeps one word for an extension, another device and the phone service', () => {
+    const left = (texts: Record<string, string>, words: RegExp) => Object.entries(texts).filter(([, text]) => words.test(text))
+    expect(left(fr, /numéro interne|sur un autre poste|passerelle|serveur téléphonique|plateforme téléphonique/i)).toEqual([])
+    expect(left(en, /internal number|on another phone\.|gateway|telephony platform/i)).toEqual([])
+  })
+
   it('prefers the stored language, then the browser, then French', () => {
     expect(detectLang('en-GB', 'fr')).toBe('fr')
     expect(detectLang('en-US', null)).toBe('en')

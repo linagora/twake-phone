@@ -816,7 +816,7 @@ const setForwarding = async (who, { always = '', busy = '', noAnswer = '', delay
   await who.page.getByRole('link', { name: 'Réglages' }).click()
   await who.page.getByRole('heading', { level: 2, name: "Renvois d'appel" }).waitFor()
   await who.page.getByLabel('Renvoyer tous les appels vers le poste').fill(always)
-  await who.page.getByLabel("Si vous êtes en ligne ou refusez l'appel, renvoyer vers le poste").fill(busy)
+  await who.page.getByLabel("Si vous êtes en communication ou refusez l'appel, renvoyer vers le poste").fill(busy)
   await who.page.getByLabel('Si vous ne répondez pas, renvoyer vers le poste').fill(noAnswer)
   await who.page.getByLabel('Secondes de sonnerie avant le renvoi').fill(delay)
   await who.page.getByRole('button', { name: 'Enregistrer les renvois' }).click()
@@ -1093,7 +1093,7 @@ try {
     }
     await alice2.page.getByTestId('incoming-call').getByRole('button', { name: 'Répondre' }).click()
     await jean.page.getByText('En communication avec Alice Martin (101)').waitFor()
-    await alice.page.getByText('Appel de Jean Dupont (102) pris sur un autre poste.').waitFor()
+    await alice.page.getByText('Appel de Jean Dupont (102) pris sur un autre appareil.').waitFor()
     // Both ringtones stop: the window that answered, and the one the SIP server cancelled.
     for (const who of [alice, alice2]) await ringerPlaying(who.page, false)
     expectEqual((await calls(alice.page)).length, 0, 'calls left in the first window')
@@ -1318,7 +1318,7 @@ try {
     await dial(jean.page, '101')
     await alice.page.getByTestId('incoming-call').getByRole('button', { name: 'Répondre' }).click()
     await jean.page.getByText('En communication avec Alice Martin (101)').waitFor()
-    await alice2.page.getByText('Appel de Jean Dupont (102) pris sur un autre poste.').waitFor()
+    await alice2.page.getByText('Appel de Jean Dupont (102) pris sur un autre appareil.').waitFor()
     // Jean's softphone answers 486 (already in a call): his busy forward takes the call to Bob.
     await dial(alice2.page, '102')
     const ringing = bob.page.getByTestId('incoming-call')
@@ -1341,7 +1341,7 @@ try {
     await dial(alice2.page, '102')
     await jean.page.getByTestId('incoming-call').getByRole('button', { name: 'Répondre' }).click()
     await alice2.page.getByText('En communication avec Jean Dupont (102)').waitFor()
-    await jean2.page.getByText('Appel de Alice Martin (101) pris sur un autre poste.').waitFor()
+    await jean2.page.getByText('Appel de Alice Martin (101) pris sur un autre appareil.').waitFor()
     // Jean's first window answers 486 (in a call), his second one rings: nobody answers it, a no answer.
     await dial(alice.page, '102')
     await jean2.page.getByTestId('incoming-call').getByText('Appel entrant de Alice Martin (101)').waitFor({ timeout: 20_000 })
@@ -1538,7 +1538,7 @@ try {
     await jean.page.getByText('En communication avec Accueil (104)').waitFor()
     await desk.page.getByText('En communication avec Jean Dupont (102)').waitFor()
     for (const who of [alice, bob]) {
-      await who.page.getByText('Appel de Accueil (104) pris sur un autre poste.').waitFor()
+      await who.page.getByText('Appel de Accueil (104) pris sur un autre appareil.').waitFor()
       await ringerPlaying(who.page, false)
       expectEqual((await calls(who.page)).length, 0, `calls left on ${who.name} side`)
     }
@@ -1597,7 +1597,7 @@ try {
     await jean2.page.getByText('En communication avec Accueil (104)').waitFor()
     await desk.page.getByText('En communication avec Jean Dupont (102)').waitFor()
     for (const who of [jean, bob]) {
-      await who.page.getByText('Appel de Accueil (104) pris sur un autre poste.').waitFor()
+      await who.page.getByText('Appel de Accueil (104) pris sur un autre appareil.').waitFor()
       expectEqual((await calls(who.page)).length, 0, `calls left on ${who.name} side (${who === jean ? 'first window' : 'Bob'})`)
     }
     await bothHearEachOther(desk, jean2)
@@ -4345,7 +4345,7 @@ try {
     const answeredAt = Date.now()
     expectEqual(await jean.page.getByTestId('incoming-call').count(), 0, 'incoming calls on Jean side')
     // His panel says whose mailbox he hears (Twake-Voicemail in the answer OpenSIPS relayed).
-    const panel = await bob.page.getByText(/^Messagerie de /).first().textContent({ timeout: 10_000 })
+    const panel = await bob.page.getByText(/^Messagerie vocale de /).first().textContent({ timeout: 10_000 })
     if (!panel.includes('102')) throw new Error(`Bob's call panel says ${panel}`)
     // Bob hears the greeting and the mailbox hears him: the media of a browser to Asterisk, through rtpengine.
     await rtpBothWays(bob)
