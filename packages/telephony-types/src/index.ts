@@ -548,6 +548,13 @@ export interface Call {
    * a missed call, whose message, if one was left, is in their mailbox (`Voicemail`).
    */
   voicemail?: boolean
+  /** The ring group that made this person's phone ring; never on the caller's side. The provider gives its number, the Gateway adds its name. */
+  group?: CallGroup
+}
+
+export interface CallGroup {
+  number: string
+  name?: string
 }
 
 /**
@@ -773,9 +780,9 @@ export type TelephonyEvent =
   | { type: 'call.created' | 'call.ringing' | 'call.connected' | 'call.held' | 'call.resumed' | 'call.ended' | 'call.failed'; timestamp: string; payload: { call: Call } }
   /**
    * A call for this person, who has no device online: it waits `waitSec` seconds for one of theirs to come online
-   * (the Gateway wakes their browsers). `group`: the ring group number the caller dialled, when it is through one.
+   * (the Gateway wakes their browsers).
    */
-  | { type: 'call.wake'; timestamp: string; payload: { call: Call; waitSec: number; group?: string } }
+  | { type: 'call.wake'; timestamp: string; payload: { call: Call; waitSec: number } }
   /**
    * A call this person was woken for (`call.wake`), or whose ring group rang their phone (`rang`), was answered by
    * someone else, `by` (the extension of the colleague of the ring group who answered): it no longer waits for them,

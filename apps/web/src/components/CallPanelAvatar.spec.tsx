@@ -35,7 +35,7 @@ describe('CallPanel, the picture of the other person', () => {
       )
     )
   const render = (...calls: SoftCall[]) => {
-    phone = { calls, lastEnded: null, tones: {}, rooms: {}, parties: {}, inviting: {}, awaiting: {} }
+    phone = { calls, lastEnded: null, tones: {}, rooms: {}, parties: {}, inviting: {}, groups: {}, awaiting: {} }
     return draw()
   }
   const avatar = () => host.querySelector<HTMLElement>('.MuiAvatar-root')!

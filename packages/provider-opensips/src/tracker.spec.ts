@@ -699,6 +699,58 @@ describe('CallTracker', () => {
     expect(presences()).toEqual(['101:available', '103:available'])
   })
 
+  it('says which group a call rings its members through, from the ringing to the end, never to the caller', () => {
+    const { tracker, events, clear } = make()
+    const groups = () => events.flatMap(({ extension, event }) => ('call' in event.payload ? [[extension, event.type, event.payload.call.group?.number]] : []))
+    const g = (id: string, callee: string) => ({ ...call(id, '101', callee), dialled: '200', group: '200' })
+    tracker.handle('E_TWAKEPHONE_CALLING', g('gn1', '200'))
+    tracker.handle('E_TWAKEPHONE_RINGING', g('gn1', '102'))
+    tracker.handle('E_TWAKEPHONE_ANSWERED', g('gn1', '102'))
+    tracker.handle('E_ACC_CDR', { ...cdr('gn1', '101', '102', 4, 1792000805), dialled: '200' })
+    expect(groups()).toEqual([
+      ['101', 'call.created', undefined],
+      ['102', 'call.ringing', '200'],
+      ['101', 'call.ringing', undefined],
+      ['101', 'call.connected', undefined],
+      ['102', 'call.connected', '200'],
+      ['101', 'call.ended', undefined],
+      ['102', 'call.ended', '200']
+    ])
+    clear()
+    // The direct number of 102, then its fallback group: the group's number, not the one dialled; 102 was called directly.
+    const ext = '+33639980008'
+    tracker.handle('E_TWAKEPHONE_CALLING', call('gn2', ext, '102'))
+    tracker.handle('E_TWAKEPHONE_RINGING', call('gn2', ext, '102'))
+    tracker.handle('E_TWAKEPHONE_FORWARDED', { callid: 'gn2', caller: ext, callee: '200', from: '102', code: '408', group: '200' })
+    tracker.handle('E_TWAKEPHONE_WAKE', { ...call('gn2', ext, '104'), dialled: '102', group: '200', wait: '30' })
+    tracker.handle('E_TWAKEPHONE_RINGING', { ...call('gn2', ext, '105'), dialled: '102', group: '200' })
+    // Nobody of the group answers: the fallback of the group itself (an extension) rings, called through no group.
+    tracker.handle('E_TWAKEPHONE_FORWARDED', { callid: 'gn2', caller: ext, callee: '106', from: '200', code: '480' })
+    tracker.handle('E_TWAKEPHONE_RINGING', call('gn2', ext, '106'))
+    expect(groups()).toEqual([
+      ['102', 'call.ringing', undefined],
+      ['102', 'call.ended', undefined],
+      ['104', 'call.wake', '200'],
+      ['105', 'call.ringing', '200'],
+      ['105', 'call.ended', '200'],
+      ['104', 'call.ended', '200'],
+      ['106', 'call.ringing', undefined]
+    ])
+    clear()
+    // The direct number of a group, whose fallback is another group: each member is called through their own.
+    tracker.handle('E_TWAKEPHONE_CALLING', { ...call('gn3', ext, '200'), group: '200' })
+    tracker.handle('E_TWAKEPHONE_RINGING', { ...call('gn3', ext, '107'), dialled: '200', group: '200' })
+    tracker.handle('E_TWAKEPHONE_FORWARDED', { callid: 'gn3', caller: ext, callee: '201', from: '200', code: '480', group: '201' })
+    tracker.handle('E_TWAKEPHONE_RINGING', { ...call('gn3', ext, '108'), dialled: '200', group: '201' })
+    tracker.handle('E_TWAKEPHONE_ANSWERED', { ...call('gn3', ext, '108'), dialled: '200', group: '201' })
+    expect(groups()).toEqual([
+      ['107', 'call.ringing', '200'],
+      ['107', 'call.ended', '200'],
+      ['108', 'call.ringing', '201'],
+      ['108', 'call.connected', '201']
+    ])
+  })
+
   it('makes a ring group nobody answered a missed call for every member whose phone rang, and for nobody else', () => {
     const { tracker, calls, presences, clear } = make()
     for (const ext of ['101', '102', '103']) tracker.handle('E_UL_CONTACT_INSERT', contact(ext, `sip:${ext}@x.invalid`))
@@ -831,7 +883,7 @@ describe('CallTracker', () => {
     expect(calls()).toEqual(['101:call.created:outbound:102:new', '102:call.wake:inbound:101:ringing'])
     const wake = events.find(e => e.event.type === 'call.wake')!.event
     expect(wake.payload).toMatchObject({ waitSec: 30, call: { id: 'w1', direction: 'inbound', remoteNumber: '101' } })
-    expect(wake.payload).not.toHaveProperty('group')
+    expect(wake.payload).not.toHaveProperty('call.group')
     // Nothing of theirs rings yet: not busy.
     expect(presences()).toEqual(['101:busy'])
     clear()
@@ -881,7 +933,7 @@ describe('CallTracker', () => {
     tracker.handle('E_TWAKEPHONE_WAKE', { ...g('wg1', '102'), wait: '30' })
     tracker.handle('E_TWAKEPHONE_RINGING', g('wg1', '103'))
     expect(calls().slice(1, 2)).toEqual(['102:call.wake:inbound:101:ringing'])
-    expect(events.find(e => e.event.type === 'call.wake')!.event.payload).toMatchObject({ group: '200', waitSec: 30 })
+    expect(events.find(e => e.event.type === 'call.wake')!.event.payload).toMatchObject({ waitSec: 30, call: { group: { number: '200' } } })
     clear()
     tracker.handle('E_ACC_MISSED_EVENT', { ...missed('wg1', '101', '200', '480', 1792002800), dialled: '200' })
     expect(calls()).toEqual(['101:call.failed:outbound:200:failed', '103:call.ended:inbound:101:missed', '102:call.ended:inbound:101:missed'])

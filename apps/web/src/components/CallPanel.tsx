@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom'
 import type { SoftCall } from '@twake/softphone'
 import { formatNumber, isEmergencyNumber, toDialTarget, type CallVisio, type Person } from '@twake/telephony-client'
 import type { ConferenceParticipant } from '@twake/telephony-types'
+import { forGroup } from '../callGroup.js'
 import { useGateway } from '../gateway.js'
 import type { Key } from '../i18n/index.js'
 import { useT } from '../i18n/useT.js'
@@ -98,6 +99,14 @@ const Actions = ({ children }: { children: ReactNode }) => (
   </Stack>
 )
 
+/** Which group makes the phone ring, for a person who answers in its name. */
+const useGroupLine = (call: SoftCall) => {
+  const { t } = useT()
+  const { groups } = usePhone()
+  const group = call.sipCallId ? groups[call.sipCallId] : undefined
+  return group && forGroup(group, t)
+}
+
 /**
  * Who the call is with, as a call screen shows it: the picture, the name, then what goes on. `CallSection` is named by
  * the whole sentence (`title`), which a screen reader hears instead. `compact` is one line, beside another call.
@@ -106,19 +115,22 @@ const Party = ({ call, colleague, title, live, compact, children }: { call: Soft
   const { t } = useT()
   const number = call.remoteNumber === 'anonymous' ? t('call.hiddenNumber') : formatNumber(call.remoteNumber)
   const name = nameOf(call) ?? colleague?.name
+  const group = useGroupLine(call)
+  const under = [name ? number : null, group].filter(Boolean).join(' · ')
   return (
     <Stack direction={compact ? 'row' : 'column'} spacing={compact ? 1.5 : 1} className={`u-flex-items-center u-mb-1-half ${compact ? '' : 'u-ta-center'}`}>
       <PersonAvatar {...colleague} {...(name ? { name } : {})} size={compact ? 'm' : 96} />
       <Typography id={`call-${call.id}`} component="p" className="u-visuallyhidden" {...(live ? { role: 'status' } : {})}>
         {title}
       </Typography>
+      {group ? <p className="u-visuallyhidden">{group}</p> : null}
       <div aria-hidden="true" className={compact ? 'u-flex-grow-1' : undefined}>
         <Typography variant={compact ? 'subtitle1' : 'h4'} component="p">
           {name ?? number}
         </Typography>
-        {name ? (
-          <Typography variant="body2" component="p" color="textSecondary">
-            {number}
+        {under ? (
+          <Typography variant="body2" component="p" color="textSecondary" data-testid="call-party-detail" style={{ overflowWrap: 'anywhere' }}>
+            {under}
           </Typography>
         ) : null}
       </div>
@@ -200,10 +212,12 @@ const Incoming = ({ call, compact, keepFocus, aloud }: { call: SoftCall; compact
   // Not a dialog (roast of #40): nothing traps the focus, the person keeps typing where they were, and the call in
   // progress keeps its controls while a second one rings. A screen reader hears of it from the region `aloud`.
   const title = t('call.incoming', { who: who(call, t, colleague) })
+  const group = useGroupLine(call)
   return (
     <CallSection aria-labelledby={`call-${call.id}`} data-testid="incoming-call">
-      {/* The types of react-dom bring their own version of React's. */}
-      {aloud ? (createPortal(<p>{title}</p>, aloud) as ReactNode) : null}
+      {/* The types of react-dom bring their own version of React's. The group, told a moment later, is a line of its own:
+          the caller is not read out twice. */}
+      {aloud ? (createPortal(<><p>{title}</p>{group ? <p>{group}</p> : null}</>, aloud) as ReactNode) : null}
       <Party call={call} colleague={colleague} title={title} compact={compact}>
         <Badge aria-hidden="true">{t('call.stateIncoming')}</Badge>
       </Party>

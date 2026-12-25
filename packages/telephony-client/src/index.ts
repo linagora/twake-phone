@@ -1,8 +1,9 @@
-import type { Call, Capabilities, ConferenceParticipant, DialInConfiguration, DidRange, EmergencySite, ForwardingRules, FraudRule, HeldDid, MediaSession, OperatorLineForwards, OutboundAssignment, OutboundCaps, OutboundPolicy, OutboundProfile, Presence, PresenceStatus, Recording, RingGroup, SupervisedCall, SupervisionLogEntry, SupervisionMode, TelephonyAlert, TelephonyEvent, Trunk, TrunkInput, TrunkRefusal, TrunkStatus, Voicemail, WebhookEventType, CallFlow } from '@twake/telephony-types'
+import type { Call, CallGroup, Capabilities, ConferenceParticipant, DialInConfiguration, DidRange, EmergencySite, ForwardingRules, FraudRule, HeldDid, MediaSession, OperatorLineForwards, OutboundAssignment, OutboundCaps, OutboundPolicy, OutboundProfile, Presence, PresenceStatus, Recording, RingGroup, SupervisedCall, SupervisionLogEntry, SupervisionMode, TelephonyAlert, TelephonyEvent, Trunk, TrunkInput, TrunkRefusal, TrunkStatus, Voicemail, WebhookEventType, CallFlow } from '@twake/telephony-types'
 
 export type {
   CallFlow,
   CallFlowKind,
+  CallGroup,
   DidRange,
   EmergencySite,
   ForwardingRules,
@@ -94,6 +95,8 @@ export interface HistoryItem {
   conference?: boolean
   /** Taken by a mailbox (step 11a): the caller left a message (or could have), the person called has it. */
   voicemail?: boolean
+  /** The ring group that made their phone ring, with the name it had then. */
+  group?: CallGroup
   /**
    * Where the call is known from (step 10b): `opensips`, the SIP server; with the operator (`ovh`) when its record of
    * the call was reconciled with it; the operator alone for a call the platform never had (received while it could

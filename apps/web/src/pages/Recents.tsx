@@ -2,6 +2,7 @@ import { History } from '@linagora/twake-icons'
 import { Alert, Empty, List, ListItem, ListItemButton, ListItemText, Tab, Tabs, Typography, useAlert } from '@linagora/twake-mui'
 import { useEffect, useState } from 'react'
 import { formatNumber, type HistoryItem } from '@twake/telephony-client'
+import { forGroup } from '../callGroup.js'
 import { useGateway } from '../gateway.js'
 import type { Key } from '../i18n/index.js'
 import { useT } from '../i18n/useT.js'
@@ -131,7 +132,7 @@ export const Recents = () => {
                 const Direction = directionIcon(it)
                 // Step 10b: a call the operator recorded, reconciled with ours, or that reached only it (the platform out);
                 // forwarded there to the fallback number (second review 10b, n°4): missed here, taken there perhaps.
-                const extras = [it.sources?.includes('opensips') === false ? t('recents.operatorOnly') : it.sources && it.sources.length > 1 ? t('recents.reconciled') : null, it.forwardedToFallback ? t('recents.forwardedToFallback') : null].filter(Boolean)
+                const extras = [it.group ? forGroup(it.group, t) : null, it.sources?.includes('opensips') === false ? t('recents.operatorOnly') : it.sources && it.sources.length > 1 ? t('recents.reconciled') : null, it.forwardedToFallback ? t('recents.forwardedToFallback') : null].filter(Boolean)
                 const callable = !mine && can(it.remoteNumber)
                 const content = (
                   <>

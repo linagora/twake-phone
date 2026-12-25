@@ -516,3 +516,13 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: written down so that each of these is a choice somebody can change, not a surprise.
 - Scope: `apps/gateway`, `packages/provider-opensips`.
+
+## 2026-12-25, [Architecture] The events and the history of a call carry its ring group
+
+- Decision: a call that rings someone through a ring group carries `group` (number and name) in their events and in their history, never in those of the caller. The provider gives the number, the Gateway adds the name. The SIP messages do not change.
+- The history keeps the name the group had at the time of the call. A group renamed or deleted later changes nothing in it.
+- A page that opens while a group rings (from the notification) is told `call.ringing` again after `stream.ready`.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: OpenSIPS already names the group in its events, and the page knows its call by the same Call-ID.
+- Scope: `packages/telephony-types` (`Call.group`, which replaces the `group` of `call.wake`), `packages/provider-opensips` (`tracker.ts`), `apps/gateway` (`app.ts`, `history.ts`, migration `035`).
+- Limit: calls recorded before the migration have no group. A call that OpenSIPS still has when the Gateway restarts loses its group. When the groups cannot be read, the number shows alone.

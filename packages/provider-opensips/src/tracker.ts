@@ -25,7 +25,7 @@ interface TrackedCall {
    * `ringing` the members whose phone rings meanwhile (each busy with it). The first to answer becomes the callee;
    * the others hear nothing more of it. Nobody answered: each one that rang has a missed call.
    */
-  group?: { ringing: Set<string>; told: boolean }
+  group?: { number: string; ringing: Set<string>; told: boolean }
   /**
    * The extensions OpenSIPS held the call for while their browsers were woken (step 5, ADR 0015): the callee, or
    * members of a group, with no window. Not busy (nothing of theirs rings), but the call is theirs: one that does not
@@ -356,7 +356,7 @@ export class CallTracker {
         const callee = userOf(str(p.callee))
         if (!id || !caller || !callee || this.calls.has(id) || this.ended.has(id)) return
         const call = this.start(id, caller, callee, now, userOf(str(p.dialled)) || undefined, str(p.conference) === '1')
-        if (str(p.group)) call.group = { ringing: new Set(), told: false }
+        if (str(p.group)) call.group = { number: str(p.group), ringing: new Set(), told: false }
         if (!call.conference) this.tell(call, caller, 'call.created', 'new')
         break
       }
@@ -367,12 +367,12 @@ export class CallTracker {
         const call = this.find(p, now)
         if (!call) break
         // A ring group nobody answered, its call gone to the fallback of a direct number (step 6b): a missed call for
-        // each member whose phone rang, and the call is no group's any more.
-        if (call.group && !str(p.group)) this.leaveGroup(call, now)
+        // each member whose phone rang, and the call is that group's no more (the fallback may be another group).
+        if (call.group && call.group.number !== str(p.group)) this.leaveGroup(call, now)
         if (call.group) break
         this.moveTo(call, userOf(str(p.callee)), Number(p.code) || 0, now)
         // To a ring group (the fallback of a direct number): its members ring from here on.
-        if (str(p.group)) call.group = { ringing: new Set(), told: false }
+        if (str(p.group)) call.group = { number: str(p.group), ringing: new Set(), told: false }
         break
       }
       case 'E_TWAKEPHONE_DND': {
@@ -450,7 +450,7 @@ export class CallTracker {
         if (!call || !who || call.connectedAt || who === call.caller) return
         ;(call.woken ??= new Set()).add(who)
         const waitSec = num(p.wait) ?? 0
-        this.emit(who, { type: 'call.wake', timestamp: this.now(), payload: { call: this.toCall(call, who, 'ringing'), waitSec, ...(call.group ? { group: call.dialled } : {}) } })
+        this.emit(who, { type: 'call.wake', timestamp: this.now(), payload: { call: this.toCall(call, who, 'ringing'), waitSec } })
         return
       }
       case 'E_TWAKEPHONE_VOICEMAIL': {
@@ -616,7 +616,7 @@ export class CallTracker {
     // A group call born late: its callee is the group until a member answers (the event names that member).
     if (str(p.group)) {
       const call = this.start(id, caller, dialled ?? callee, startedAt, dialled)
-      call.group = { ringing: new Set(), told: false }
+      call.group = { number: str(p.group), ringing: new Set(), told: false }
       return call
     }
     return this.start(id, caller, callee, startedAt, dialled, str(p.conference) === '1')
@@ -656,10 +656,13 @@ export class CallTracker {
     call.rang = rang
   }
 
-  /** A group call leaves its group: each member whose phone rang has it missed; the group's number is its callee. */
+  /** A group call leaves its group: each member whose phone rang, or was woken, has it missed; the group's number is its callee. */
   private leaveGroup(call: TrackedCall, now: string) {
-    for (const m of call.group?.ringing ?? []) {
-      this.count(m, -1)
+    const ringing = call.group?.ringing ?? new Set<string>()
+    for (const m of ringing) this.count(m, -1)
+    const members = new Set([...ringing, ...(call.woken ?? [])])
+    call.woken?.clear()
+    for (const m of members) {
       if (m !== call.caller) {
         this.emit(m, { type: 'call.ended', timestamp: this.now(), payload: { call: this.toCall(call, m, 'missed', now) } })
         ;(call.over ??= new Set()).add(m)
@@ -710,6 +713,7 @@ export class CallTracker {
     return {
       ...(c.conference ? { conference: true } : {}),
       ...(c.voicemail ? { voicemail: true } : {}),
+      ...(c.group && !outbound ? { group: { number: c.group.number } } : {}),
       id: c.id,
       direction: outbound ? 'outbound' : 'inbound',
       state,

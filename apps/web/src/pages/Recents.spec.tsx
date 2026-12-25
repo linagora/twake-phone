@@ -130,6 +130,12 @@ describe('the Récents page', () => {
     expect(call).toHaveBeenCalledWith('103')
   })
 
+  it('says which group a call came through, in the row and in its name', async () => {
+    await render([item('a', '103', { remoteName: 'Bob Durand', direction: 'inbound', missed: true, group: { number: '200', name: 'Accueil' } }), item('b', '104', { direction: 'inbound', group: { number: '200' } })])
+    expect([...host.querySelectorAll('.MuiListItemText-secondary')].map(n => n.textContent)).toEqual(['recents.missed · 103 · call.forGroup Accueil (200)', 'recents.inbound · call.forGroup 200'])
+    expect(rows()[0]!.getAttribute('aria-label')).toMatch(/^recents\.callBack Bob Durand \(103\) \| recents\.missed, call\.forGroup Accueil \(200\) \| /)
+  })
+
   it('calls from the browser when the softphone is registered and free, else fills the keypad in', async () => {
     await render([item('a', '103')])
     await act(async () => rows()[0]!.click())

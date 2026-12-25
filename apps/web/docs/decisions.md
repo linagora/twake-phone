@@ -372,3 +372,13 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: a placeholder goes away with the first digit, and two bare numbers side by side do not say which one refuses the call.
 - Scope: `apps/web` (`pages/admin/Limits.tsx`).
+
+## 2026-12-25, [UI] A call says which group it came through
+
+- Decision: when a phone rings because of a ring group, the ringing window, the call window and "Récents" say so in the words of the notification: "pour Accueil (200)" ("for Accueil (200)"). It follows the number of the caller, on the secondary line. The caller stays the first line.
+- A screen reader hears the group after the caller, as a sentence of its own.
+- The bar of the other Twake apps shows it too: it frames the same window. The message this frame posts to the page around it does not carry the group.
+- The person who calls a group sees no change.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: people answer in the name of the group ("Accueil, bonjour"), so they need it before they pick up.
+- Scope: `apps/web` (`callGroup.ts`, `softphone.tsx`, `components/CallPanel.tsx`, `pages/Recents.tsx`).

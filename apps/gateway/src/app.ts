@@ -15,7 +15,7 @@ import { createLogger, genReqId } from '@linagora/twake-node-telemetry'
 import { LiveKitError, PIN_DIGITS, maskNumber, splitParticipantId, verifyWebhook, type LiveKitConferenceBridge, type MeetApi, type MeetRoom, type ParticipantCall } from '@twake/conference-livekit'
 import { OUTBOUND_ALLOWED, REPLACES, classify, countryAllowed } from '@twake/provider-opensips'
 import type { DialedParticipant, MediaProvider, OperatorProvider, RoomCallGrantToken, SupervisionProvider, TelephonyProvider, VoicemailBox, VoicemailProvider, VoicemailSync } from '@twake/telephony-provider-sdk'
-import { EXTENSION_FORMAT, FRAUD_DEFAULTS, OUTBOUND_CAP_DEFAULTS, isReservedNumber, type CallDirection, type DidRange, type EmergencySite, type Endpoint, type ForwardingRules, type HeldDid, type HistoryErasure, type Presence, type PresenceStatus, type RingGroup, type TelephonyEvent, type TrunkRefusal, type TrunkStatus, type User, type Voicemail } from '@twake/telephony-types'
+import { EXTENSION_FORMAT, FRAUD_DEFAULTS, OUTBOUND_CAP_DEFAULTS, isReservedNumber, type Call, type CallDirection, type DidRange, type EmergencySite, type Endpoint, type ForwardingRules, type HeldDid, type HistoryErasure, type Presence, type PresenceStatus, type RingGroup, type TelephonyEvent, type TrunkRefusal, type TrunkStatus, type User, type Voicemail } from '@twake/telephony-types'
 import { adminPolicyFromEnv, isAdmin, isTrunkAdmin, platformOrganization, type AdminPolicy } from './admin.js'
 import { authenticatorFromEnv, TicketStore, type Authenticator, type Identity } from './auth.js'
 import { RateLimiter } from './rate-limiter.js'
@@ -130,6 +130,9 @@ const HISTORY_STATUS = ['missed', 'declined', 'answered', 'failed']
 const HISTORY_WRITE_MS = 5_000
 /** How long a name may hold up what it goes with (a ringing, a message). */
 const NAMES_MS = 1_000
+/** How long a call may ring (its forwards and fallback included), and last: past it, what is kept of it goes. */
+const LONGEST_RING_MS = 5 * 60_000
+const LONGEST_CALL_MS = 5 * 3_600_000
 const BROWSER_ENDPOINT: Endpoint = { id: 'browser', type: 'browser', label: 'Twake Phone' }
 /** The statuses a person may give an end and a message to: the others last until they change them. */
 const TIMED_STATUSES: PresenceStatus[] = ['away', 'dnd']
@@ -565,7 +568,8 @@ const publicEntry = (e: HistoryEntry, remote: Colleague | undefined) => ({
   // Forwarded at the operator to the fallback, the platform out of reach (second review 10b, n°4): missed here.
   ...(e.operatorForwarded ? { forwardedToFallback: true } : {}),
   // Taken by a mailbox (step 11a): the caller left a message, or the person called has one.
-  ...(e.voicemail ? { voicemail: true } : {})
+  ...(e.voicemail ? { voicemail: true } : {}),
+  ...(e.group ? { group: e.group } : {})
 })
 
 export const buildApp = async (registry: ProviderRegistry, options: BuildOptions = {}) => {
@@ -765,10 +769,55 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
     const from = v.from && names.get(v.from)
     return from ? { ...v, fromName: from.name, ...(from.email ? { fromEmail: from.email } : {}), ...(from.avatarUrl ? { fromAvatarUrl: from.avatarUrl } : {}) } : v
   }
+  // Read once for each group a call goes through: its members' events do not each wait for it, and its end keeps the
+  // name the phones rang with.
+  const groupNames = new Map<string, Promise<string | undefined>>()
+  const groupNameOf = (tenantId: string, callId: string, number: string) => {
+    const k = `${tenantId}\u0000${callId}\u0000${number}`
+    const known = groupNames.get(k)
+    if (known) return known
+    const groups = async () => started.get(tenantId)?.listGroups?.()
+    const name = within(groups(), Math.min(NAMES_MS, historyWriteMs), 'group name').then(
+      list => list?.find(g => g.number === number)?.name,
+      (err: unknown) => void app.log.warn({ err, tenantId }, 'name of a group not read')
+    )
+    groupNames.set(k, name)
+    setTimeout(() => groupNames.delete(k), LONGEST_CALL_MS).unref()
+    return name
+  }
+  /** The call with the name of the group it came through. Never rejects: shown by its number without it. */
+  const withGroupName = async (tenantId: string, call: Call): Promise<Call> => {
+    const { group } = call
+    if (!group) return call
+    const name = await groupNameOf(tenantId, call.id, group.number)
+    return name ? { ...call, group: { ...group, name } } : call
+  }
+  /**
+   * The calls of a group ringing each person now, told again to a page that opens meanwhile (from the notification):
+   * the SIP server's call does not say the group. By person, then by call.
+   */
+  const groupRinging = new Map<string, Map<string, TelephonyEvent>>()
+  const trackGroupRinging = (tenantId: string, userId: string, event: TelephonyEvent) => {
+    if (!('call' in event.payload)) return
+    const { call } = event.payload
+    const k = ownerKey(tenantId, userId)
+    const ringing = groupRinging.get(k) ?? new Map<string, TelephonyEvent>()
+    const forget = () => {
+      ringing.delete(call.id)
+      if (!ringing.size && groupRinging.get(k) === ringing) groupRinging.delete(k)
+    }
+    if (event.type !== 'call.ringing' || !call.group) return forget()
+    ringing.set(call.id, event)
+    groupRinging.set(k, ringing)
+    // Forgotten if its end never comes.
+    setTimeout(forget, LONGEST_RING_MS).unref()
+  }
   // Pump provider events to the Twake users they concern, and keep the history of finished calls. A presence is
   // everyone's business in the tenant; a call is its two parties' only. One event that
   // fails (the database down a moment) is logged and skipped: the stream goes on.
-  const deliver = async (tenantId: string, extension: string, event: TelephonyEvent, mailbox?: string) => {
+  const deliver = async (tenantId: string, extension: string, heard: TelephonyEvent, mailbox?: string) => {
+    // A wake reads the name itself: the end of its call must not wait behind that read.
+    const event = heard.type !== 'call.wake' && 'call' in heard.payload ? ({ ...heard, payload: { ...heard.payload, call: await withGroupName(tenantId, heard.payload.call) } } as TelephonyEvent) : heard
     // For the administrators, never the person (step 6b): kept and logged, whoever holds the extension.
     if (event.type === 'alert.raised') {
       const raised = event.payload.alert
@@ -828,6 +877,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       wake(tenantId, userId, event.payload)
       return
     }
+    trackGroupRinging(tenantId, userId, event)
     // A colleague of the group answered the call this person was woken for: their notifications say so.
     if (event.type === 'call.taken') {
       wokenOver(tenantId, userId, event.payload.call.id, { reason: 'taken', by: event.payload.by })
@@ -1727,7 +1777,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
   const woken = new Map<string, { shown: Shown; at: number; sent: boolean; over: boolean; chain: Promise<void> }>()
   const wokenKey = (tenantId: string, userId: string, callId: string) => `${tenantId}\u0000${userId}\u0000${callId}`
   const nameOf = async (tenantId: string, number: string) => (await namesOf(tenantId, [number])).get(number)?.name.slice(0, 64)
-  const wake = (tenantId: string, userId: string, { call, waitSec, group }: Extract<TelephonyEvent, { type: 'call.wake' }>['payload']) => {
+  const wake = (tenantId: string, userId: string, { call, waitSec }:Extract<TelephonyEvent, { type: 'call.wake' }>['payload']) => {
     if (!push) return
     const k = wokenKey(tenantId, userId, call.id)
     if (woken.has(k)) return
@@ -1738,11 +1788,8 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
     const until = Date.now() + waitSec * 1000
     entry.chain = (async () => {
       // The caller's name and the group's, as the mappings and the groups give them: what the notification shows, nothing more.
-      const [name, groupName] = await Promise.all([
-        nameOf(tenantId, call.remoteNumber),
-        group ? within((async () => (await started.get(tenantId)?.listGroups?.())?.find(g => g.number === group)?.name)(), historyWriteMs, 'group name').catch(() => undefined) : undefined
-      ])
-      entry.shown = { ...entry.shown, ...(name ? { name } : {}), ...(group ? { group: { number: group, ...(groupName ? { name: groupName } : {}) } } : {}) }
+      const [name, { group }] = await Promise.all([nameOf(tenantId, call.remoteNumber), withGroupName(tenantId, call)])
+      entry.shown = { ...entry.shown, ...(name ? { name } : {}), ...(group ? { group } : {}) }
       // Over already (the caller hung up while the names were read): no call to answer is shown.
       if (entry.over) return
       entry.sent = true
@@ -4235,6 +4282,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         // The session is accepted: the client may read the state now (and reset its backoff), every change from
         // here on reaches it. Not an event; a socket closed before it is a failed attempt.
         socket.send(JSON.stringify({ type: 'stream.ready' }))
+        for (const event of groupRinging.get(ownerKey(user.tenantId, user.id))?.values() ?? []) send(event)
       })
 
       if (process.env.AUTH_MODE === 'dev') {

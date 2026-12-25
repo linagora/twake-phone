@@ -1,4 +1,4 @@
-import type { CallDirection, CallState, DidRange, EmergencySite, OperatorCdr, OutboundAssignment, OutboundPolicy, OutboundProfile, PresenceStatus, Recording, SupervisionLogEntry, TelephonyAlert, Trunk, WebhookEventType, CallFlowKind } from '@twake/telephony-types'
+import type { CallDirection, CallGroup, CallState, DidRange, EmergencySite, OperatorCdr, OutboundAssignment, OutboundPolicy, OutboundProfile, PresenceStatus, Recording, SupervisionLogEntry, TelephonyAlert, Trunk, WebhookEventType, CallFlowKind } from '@twake/telephony-types'
 import type { NumberDecisionRecord,NumbersConflict } from '../number-claims.js'
 
 export interface ProviderRecord {
@@ -51,6 +51,8 @@ export interface HistoryEntry {
   conference?: boolean
   /** A call a mailbox took (step 11a, ADR 0022): answered by it for the caller, missed for the person called. */
   voicemail?: boolean
+  /** The ring group that made their phone ring, with the name it had then. */
+  group?: CallGroup
   /** The operator whose record of the call (`operatorCdr`, its id there) was reconciled with it (step 10b, ADR 0021). */
   operator?: string
   operatorCdr?: string
