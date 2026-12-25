@@ -52,9 +52,10 @@ const Lines = ({ label, children }: { label?: string | undefined; children: Reac
     {children}
   </List>
 )
-const Line = ({ error, children }: { error?: boolean | undefined; children: ReactNode }) => (
-  <ListItem disableGutters>
+const Line = ({ error, action, children }: { error?: boolean | undefined; action?: ReactNode; children: ReactNode }) => (
+  <ListItem disableGutters style={{ display: 'block' }}>
     <ListItemText primary={children} slotProps={{ primary: { color: error ? 'error' : undefined } }} />
+    {action ? <div className="u-mv-half">{action}</div> : null}
   </ListItem>
 )
 
@@ -167,7 +168,7 @@ const OperatorLines = ({ lines }: { lines: OperatorLine[] }) => {
   return (
     <ul aria-label={t('admin.operator.lines')} className="u-m-0 u-p-0">
       {lines.map(l => (
-        <li key={l.line} className="u-db">
+        <li key={l.line} className="u-db u-mb-half">
           {t('admin.operator.line', {
             line: l.line,
             forwards: l.readAt ? forwardsOf(l.forwards, t) : t('admin.operator.notRead')
@@ -215,7 +216,10 @@ const Removals = ({ removals, onAbandon, busy }: { removals: OperatorRemoval[]; 
       <Typography component="p">{t('admin.operator.removals')}</Typography>
       <Lines label={t('admin.operator.removals')}>
         {removals.map(r => (
-          <Line key={r.line}>
+          <Line
+            key={r.line}
+            action={<ConfirmDelete label={t('admin.operator.abandonOf', { line: r.line })} question={t('admin.operator.abandonConfirm', { line: r.line })} action="admin.operator.abandon" yes="admin.operator.abandonYes" tone="plain" onConfirm={() => onAbandon(r.line)} disabled={busy} />}
+          >
             {t('admin.operator.removal', {
               line: r.line,
               since: at.format(new Date(r.since))
@@ -226,8 +230,7 @@ const Removals = ({ removals, onAbandon, busy }: { removals: OperatorRemoval[]; 
                 <State state="error">{t(`admin.operator.err.${r.error}` as Key)}</State>
               </>
             ) : null}
-            {restoreOf(r.line, r.original, t, r.originalRefused) ? <> · {restoreOf(r.line, r.original, t, r.originalRefused)}</> : null}{' '}
-            <ConfirmDelete label={t('admin.operator.abandonOf', { line: r.line })} question={t('admin.operator.abandonConfirm', { line: r.line })} action="admin.operator.abandon" yes="admin.operator.abandonYes" tone="plain" onConfirm={() => onAbandon(r.line)} disabled={busy} />
+            <span className="u-db">{restoreOf(r.line, r.original, t, r.originalRefused)}</span>
           </Line>
         ))}
       </Lines>
