@@ -88,7 +88,7 @@ describe('the supervision page', () => {
   it('lists the calls in progress with the line, the other party and the actions named by the call, the recordings and the journal, and what the notice says', async () => {
     await render()
     const row = host.querySelector('[data-testid="supervision-call"]')!
-    expect(row.querySelector('th')!.textContent).toBe('Bob Durand (103)')
+    expect(row.querySelector('.MuiListItemText-primary')!.textContent).toBe('Bob Durand (103)')
     expect(row.textContent).toContain('Standard (01 00)')
     expect(row.textContent).toContain('supervision.stateUp')
     expect([...row.querySelectorAll('button')].map(b => b.getAttribute('aria-label'))).toEqual([
@@ -98,9 +98,9 @@ describe('the supervision page', () => {
       'supervision.bargeFor Bob Durand (103)'
     ])
     expect(host.textContent).toContain('supervision.notice')
-    const log = [...host.querySelectorAll('[data-testid="supervision-log"] tbody tr')].map(tr => [...tr.querySelectorAll('td')].map(td => td.textContent))
-    expect(log[0]!.slice(1)).toEqual(['Alice Martin', 'supervision.action.record-start', '103'])
-    expect(log[1]!.slice(1)).toEqual(['supervision.logSystem', 'supervision.action.purge', ''])
+    const log = [...host.querySelectorAll('[data-testid="supervision-log"] li')].map(li => [li.querySelector('.MuiListItemText-primary')!.textContent, li.querySelector('.MuiListItemText-secondary')!.textContent])
+    expect(log[0]).toEqual(['Alice Martin', expect.stringMatching(/^supervision\.action\.record-start · auth\.extension 103 · ./)])
+    expect(log[1]).toEqual(['supervision.logSystem', expect.stringMatching(/^supervision\.action\.purge · (?!auth)./)])
     expect(host.querySelector('[data-testid="supervision-recording"] .MuiListItemText-secondary')!.textContent).toContain('supervision.rec.ready · supervision.recDuration 1:05')
   })
 

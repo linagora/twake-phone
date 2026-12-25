@@ -1,5 +1,5 @@
 import { Telephone } from '@linagora/twake-icons'
-import { Alert, Button, IconButton, SvgIcon, Typography } from '@linagora/twake-mui'
+import { Alert, Button, IconButton, SvgIcon } from '@linagora/twake-mui'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { formatNumber, isEmergencyNumber, toDialTarget } from '@twake/telephony-client'
@@ -12,6 +12,7 @@ import { usePeopleField } from '../usePeopleField.js'
 import { PeopleResults } from '../components/PeopleResults.js'
 import { CallButton } from '../ds/CallButton/CallButton.js'
 import { BackspaceIcon, CallRow, Key, Keypad, NumberField } from '../ds/Keypad/Keypad.js'
+import { FirstPanelTitle } from '../ds/Panel/Panel.js'
 
 /** How long 0 is held down to type + (the international prefix), as on a phone. */
 const PLUS_HOLD_MS = 600
@@ -178,9 +179,9 @@ export const Dialer = () => {
 
   return (
     <>
-      <Typography variant="h5" component="h2" id="dialer-title" className="u-mb-1">
+      <FirstPanelTitle variant="h5" component="h2" id="dialer-title" className="u-mb-1">
         {t('dialer.title')}
-      </Typography>
+      </FirstPanelTitle>
       {emergencyElsewhere ? (
         <Alert severity="error" role="alert" className="u-mb-1">{t('call.endedRefusedEmergency', { who: number.trim() })}</Alert>
       ) : dialed === null ? (

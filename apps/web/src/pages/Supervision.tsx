@@ -1,4 +1,4 @@
-import { Alert, Button, Chip, List, ListItem, ListItemText, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography } from '@linagora/twake-mui'
+import { Alert, Button, Chip, List, ListItem, ListItemText, Stack, Typography } from '@linagora/twake-mui'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { formatNumber, type Recording, type SupervisedCall, type SupervisionLogEntry, type SupervisionMode } from '@twake/telephony-client'
 import { useGateway } from '../gateway.js'
@@ -268,7 +268,7 @@ export const SupervisionPage = () => {
       </>
     )
   const day = new Intl.DateTimeFormat(lang, { dateStyle: 'medium', timeStyle: 'short' })
-  const time = new Intl.DateTimeFormat(lang, { timeStyle: 'medium' })
+  const time = new Intl.DateTimeFormat(lang, { timeStyle: 'short' })
   const recordingOf = (r: Recording) => (r.displayName ? `${r.displayName} (${r.extension})` : t('auth.extension', { extension: r.extension }))
   return (
     <>
@@ -300,58 +300,44 @@ export const SupervisionPage = () => {
       ) : calls.length === 0 ? (
         empty(t('supervision.noCalls'))
       ) : (
-        <TableContainer role="region" tabIndex={0} aria-label={t('supervision.calls')}>
-          <Table size="small" data-testid="supervision-calls">
-            <caption className="u-visuallyhidden">{t('supervision.calls')}</caption>
-            <TableHead>
-              <TableRow>
-                {(['supervision.line', 'supervision.peer', 'supervision.state', 'supervision.since', 'supervision.actions'] as const).map(k => (
-                  <TableCell key={k} component="th" scope="col">
-                    {t(k)}
-                  </TableCell>
-                ))}
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {calls.map(c => {
-                const who = whoOf(c)
-                return (
-                  <TableRow key={c.id} data-testid="supervision-call" data-id={c.id}>
-                    <TableCell component="th" scope="row">
+        <List aria-label={t('supervision.calls')} data-testid="supervision-calls">
+          {calls.map(c => {
+            const who = whoOf(c)
+            return (
+              <ListItem key={c.id} divider disableGutters ellipsis={false} data-testid="supervision-call" data-id={c.id} className="u-flex-wrap">
+                <ListItemText
+                  primary={
+                    <>
                       {who}
-                    </TableCell>
-                    <TableCell>{peerOf(c)}</TableCell>
-                    <TableCell>
-                      {t(c.state === 'up' ? 'supervision.stateUp' : 'supervision.stateRinging')}
-                      {c.recording ? <Chip size="small" color="error" variant="outlined" className="u-ml-half" label={t('supervision.recordingOn')} /> : null}
-                    </TableCell>
-                    <TableCell>
-                      <time dateTime={c.startedAt}>{time.format(new Date(c.startedAt))}</time>
-                    </TableCell>
-                    <TableCell>
-                      <Stack direction="row" spacing={1} useFlexGap className="u-flex-wrap">
-                        {c.recording ? (
-                          <Button variant="outlined" size="small" aria-label={t('supervision.stopFor', { who })} aria-disabled={busy.has(c.id) || undefined} onClick={() => void stop(c)}>
-                            {t('supervision.stopRecord')}
-                          </Button>
-                        ) : (
-                          <Button size="small" aria-label={t('supervision.recordFor', { who })} aria-disabled={busy.has(c.id) || undefined} onClick={() => void record(c)}>
-                            {t('supervision.record')}
-                          </Button>
-                        )}
-                        {MODES.map(m => (
-                          <Button key={m.mode} variant="outlined" size="small" aria-label={t(m.named, { who })} aria-disabled={busy.has(c.id) || undefined} onClick={() => void join(c, m.mode)}>
-                            {t(m.label)}
-                          </Button>
-                        ))}
-                      </Stack>
-                    </TableCell>
-                  </TableRow>
-                )
-              })}
-            </TableBody>
-          </Table>
-        </TableContainer>
+                      {c.recording ? <Chip component="span" size="small" color="error" variant="outlined" className="u-ml-half" label={t('supervision.recordingOn')} /> : null}
+                    </>
+                  }
+                  secondary={
+                    <>
+                      {peerOf(c)} · {t(c.state === 'up' ? 'supervision.stateUp' : 'supervision.stateRinging')} · {t('supervision.since')} <time dateTime={c.startedAt}>{time.format(new Date(c.startedAt))}</time>
+                    </>
+                  }
+                />
+                <Stack direction="row" spacing={1} useFlexGap className="u-flex-wrap">
+                  {c.recording ? (
+                    <Button variant="outlined" size="small" aria-label={t('supervision.stopFor', { who })} aria-disabled={busy.has(c.id) || undefined} onClick={() => void stop(c)}>
+                      {t('supervision.stopRecord')}
+                    </Button>
+                  ) : (
+                    <Button size="small" aria-label={t('supervision.recordFor', { who })} aria-disabled={busy.has(c.id) || undefined} onClick={() => void record(c)}>
+                      {t('supervision.record')}
+                    </Button>
+                  )}
+                  {MODES.map(m => (
+                    <Button key={m.mode} variant="outlined" size="small" aria-label={t(m.named, { who })} aria-disabled={busy.has(c.id) || undefined} onClick={() => void join(c, m.mode)}>
+                      {t(m.label)}
+                    </Button>
+                  ))}
+                </Stack>
+              </ListItem>
+            )
+          })}
+        </List>
       )}
 
       {h2(t('supervision.recordings'))}
@@ -360,11 +346,11 @@ export const SupervisionPage = () => {
       ) : recordings.length === 0 ? (
         empty(t('supervision.noRecordings'))
       ) : (
-        <List data-testid="supervision-recordings">
+        <List aria-label={t('supervision.recordings')} data-testid="supervision-recordings">
           {recordings.map(r => {
             const named = { who: recordingOf(r), when: day.format(new Date(r.startedAt)) }
             return (
-              <ListItem key={r.id} divider data-testid="supervision-recording" data-id={r.id} data-state={r.state} className="u-flex-wrap">
+              <ListItem key={r.id} divider disableGutters ellipsis={false} data-testid="supervision-recording" data-id={r.id} data-state={r.state} className="u-flex-wrap">
                 <ListItemText
                   primary={named.who}
                   secondary={
@@ -421,32 +407,21 @@ export const SupervisionPage = () => {
       ) : log.length === 0 ? (
         empty(t('supervision.noLog'))
       ) : (
-        <TableContainer role="region" tabIndex={0} aria-label={t('supervision.log')}>
-          <Table size="small" data-testid="supervision-log">
-            <caption className="u-visuallyhidden">{t('supervision.log')}</caption>
-            <TableHead>
-              <TableRow>
-                {(['supervision.logWhen', 'supervision.logWho', 'supervision.logWhat', 'supervision.logLine'] as const).map(k => (
-                  <TableCell key={k} component="th" scope="col">
-                    {t(k)}
-                  </TableCell>
-                ))}
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {log.map((e, i) => (
-                <TableRow key={`${e.at}-${i}`}>
-                  <TableCell>
-                    <time dateTime={e.at}>{day.format(new Date(e.at))}</time>
-                  </TableCell>
-                  <TableCell>{e.actor === 'system' ? t('supervision.logSystem') : (e.actorName ?? e.actor)}</TableCell>
-                  <TableCell>{t(LOG_ACTION[e.action])}</TableCell>
-                  <TableCell>{e.extension ?? ''}</TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </TableContainer>
+        <List aria-label={t('supervision.log')} data-testid="supervision-log">
+          {log.map((e, i) => (
+            <ListItem key={`${e.at}-${i}`} divider disableGutters ellipsis={false}>
+              <ListItemText
+                primary={e.actor === 'system' ? t('supervision.logSystem') : (e.actorName ?? e.actor)}
+                secondary={
+                  <>
+                    {t(LOG_ACTION[e.action])}
+                    {e.extension ? ` · ${t('auth.extension', { extension: e.extension })}` : ''} · <time dateTime={e.at}>{day.format(new Date(e.at))}</time>
+                  </>
+                }
+              />
+            </ListItem>
+          ))}
+        </List>
       )}
     </>
   )
