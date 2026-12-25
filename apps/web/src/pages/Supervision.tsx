@@ -41,6 +41,9 @@ const MODES: { mode: SupervisionMode; label: Key; named: Key }[] = [
   { mode: 'barge', label: 'supervision.barge', named: 'supervision.bargeFor' }
 ]
 
+/** One basis for every row, whatever the length of its text: it does not decide whether the actions go beside or under it. */
+const ROW_TEXT = { flex: '1 1 16rem', minWidth: 0, overflowWrap: 'anywhere' } as const
+
 /** 65 → "1:05". */
 const clock = (sec: number) => `${Math.floor(sec / 60)}:${String(Math.max(0, Math.round(sec)) % 60).padStart(2, '0')}`
 
@@ -274,7 +277,7 @@ export const SupervisionPage = () => {
   return (
     <>
       {heading}
-      <Typography component="p" gutterBottom>
+      <Typography component="p" className="u-mb-1">
         {t('supervision.intro')}
       </Typography>
       <Alert severity="info" role="status" className="u-mb-1">
@@ -307,10 +310,16 @@ export const SupervisionPage = () => {
             return (
               <ListItem key={c.id} divider disableGutters ellipsis={false} data-testid="supervision-call" data-id={c.id} className="u-flex-wrap">
                 <ListItemText
+                  style={ROW_TEXT}
                   primary={
                     <>
                       {who}
-                      {c.recording ? <Chip component="span" size="small" color="error" variant="outlined" className="u-ml-half" label={t('supervision.recordingOn')} /> : null}
+                      {c.recording ? (
+                        <>
+                          {' '}
+                          <Chip component="span" size="small" color="error" variant="outlined" label={t('supervision.recordingOn')} />
+                        </>
+                      ) : null}
                     </>
                   }
                   secondary={
@@ -353,6 +362,7 @@ export const SupervisionPage = () => {
             return (
               <ListItem key={r.id} divider disableGutters ellipsis={false} data-testid="supervision-recording" data-id={r.id} data-state={r.state} className="u-flex-wrap">
                 <ListItemText
+                  style={ROW_TEXT}
                   primary={named.who}
                   secondary={
                     <>
@@ -412,6 +422,7 @@ export const SupervisionPage = () => {
           {log.map((e, i) => (
             <ListItem key={`${e.at}-${i}`} divider disableGutters ellipsis={false}>
               <ListItemText
+                style={ROW_TEXT}
                 primary={e.actor === 'system' ? t('supervision.logSystem') : (e.actorName ?? e.actor)}
                 secondary={
                   <>

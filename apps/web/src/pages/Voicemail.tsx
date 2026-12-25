@@ -361,7 +361,7 @@ export const VoicemailPage = () => {
                       >
                         {sounding ? <PauseIcon /> : <PlayIcon />}
                       </IconButton>
-                      <span>
+                      <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
                         {v.unread ? <strong>{who}</strong> : who}
                         {v.unread ? (
                           <Typography component="span" color="error" className="u-fw-bold">
