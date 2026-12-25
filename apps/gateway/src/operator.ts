@@ -267,6 +267,19 @@ const codeOf = (err: unknown): OperatorErrorCode => (err instanceof OperatorErro
 const lineKey = (line: string) => `line:${line}`
 const removeKey = (line: string) => `remove:${line}`
 const closedKey = (line: string) => `removed:${line}`
+
+/** Lets go of the removals a deleted organisation still owes at the operator, shown as abandoned: returns their lines. */
+export const abandonRemovals = async (store: Store, tenantId: string): Promise<string[]> => {
+  const lines: string[] = []
+  for (const { key, value } of await store.listOperatorState(tenantId, 'remove:')) {
+    if (!(await store.deleteOperatorState(tenantId, key, value))) continue
+    const line = key.slice(7)
+    const { trunkId } = value as RemovalState
+    await store.putOperatorState(tenantId, closedKey(line), { at: new Date().toISOString(), outcome: 'abandoned', ...(trunkId ? { trunkId } : {}) } satisfies Omit<OperatorClosedRemoval, 'line'>)
+    lines.push(line)
+  }
+  return lines
+}
 const hasForward = (f: OperatorLineForwards) => !!(f.onUnavailable || f.onNoAnswer)
 
 const sameForward = (a: (OperatorForward & { afterSec?: number }) | undefined, b: (OperatorForward & { afterSec?: number }) | undefined) =>

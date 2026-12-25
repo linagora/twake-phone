@@ -151,6 +151,15 @@ describe('the numbers of a deleted organisation', () => {
     expect((await read<{ items: unknown[] }>('old', 'dids')).items).toHaveLength(1)
   })
 
+  it('lets go of what it still owed at the operator, so that nothing is sent there if it returns', async () => {
+    const { store, seats, deleted } = await setup()
+    await store.putOperatorState('old', 'remove:0033199000100', { id: 'r1', since: '2026-12-24T09:00:00.000Z', trunkId: 'gone' })
+    await deleted()
+    await seats('old', 5)
+    expect(await store.listOperatorState('old', 'remove:')).toEqual([])
+    expect(await store.listOperatorState('old', 'removed:')).toMatchObject([{ key: 'removed:0033199000100', value: { outcome: 'abandoned', trunkId: 'gone' } }])
+  })
+
   it('wait for the trunk to be saved again on a platform that does not confirm numbers too', async () => {
     const { seats, deleted, save, refused, served } = await setup(false)
     await deleted()

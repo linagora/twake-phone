@@ -1,3 +1,4 @@
+import { abandonRemovals } from './operator.js'
 import { readPlatformQueue, type PlatformQueueClient, type PlatformQueueOptions } from './platform-queue.js'
 import type { StoredOpensipsConfig } from './providers.js'
 import { forgetBrowsers } from './push.js'
@@ -114,6 +115,9 @@ export class OrganisationPhones {
     const { store, registry } = this.opts
     const trunks = await store.listTrunks(tenantId)
     await store.upsertTrunks(trunks.map(t => ({ ...t, config: { ...t.config, freed: true } })))
+    // With the mark: a round after its return would send them for lines another organisation may have.
+    const lines = await abandonRemovals(store, tenantId)
+    if (lines.length) this.opts.log?.warn({ tenantId, lines }, 'organisation deleted: the removals it owed at the operator let go, the forwards of these lines left as they are')
     await registry.forget(tenantId)
     await store.forgetUndeclaredNumbers(tenantId)
   }
