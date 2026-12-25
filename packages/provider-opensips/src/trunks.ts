@@ -3,6 +3,7 @@ import { TRUNK_COUNTRY, TRUNK_COUNTRY_EXCLUDED, TRUNK_OUTBOUND_CLASSES, TRUNK_OU
 import { DIALPLAN_SQL } from './numbering.js'
 import { DIAL_OUT_GRANTS_SCHEMA } from './dial-out-grants.js'
 import { ACC_EXTERNAL_SQL, OUTBOUND_SCHEMA } from './outbound.js'
+import type { TrunkRegistration } from './events.js'
 import type { Queryable } from './subscriber.js'
 
 // Everything about the trunks in OpenSIPS's database lives here (step 6, ADR 0016). The Gateway keeps the trunks and
@@ -473,11 +474,19 @@ export class TrunkTables {
   /**
    * Removes the trunks and numbers of a tenant whose domain is released, for another one to have them. `reload` has
    * OpenSIPS drop them first, by the MI methods it is given: when it fails, the tenant keeps its numbers and this
-   * rejects, so call it again.
+   * rejects, so call it again. `ended` waits before that for the registrations to have ended at the operator, outside
+   * of any transaction: the tenant's rows still keep the others from having them.
    */
-  async remove(reload?: (methods: string[]) => Promise<void>) {
+  async remove(reload?: (methods: string[]) => Promise<void>, ended?: (registrations: (TrunkRegistration & { trunkId: string })[]) => Promise<void>) {
     const { rows } = (await this.opts.pool.query("SELECT count(*)::int AS held, count(*) FILTER (WHERE reg_aor <> '')::int AS registered FROM trunks WHERE tenant_id = $1", [this.tenantId])) as { rows: { held: number; registered: number }[] }
     if (!rows[0]?.held) return
+    if (ended && rows[0].registered) {
+      const registrations = (await this.opts.pool.query(
+        `SELECT t.id AS "trunkId", r.aor, r.binding_uri AS contact, r.registrar FROM registrant r JOIN trunks t ON t.reg_aor = r.aor WHERE t.tenant_id = $1 ORDER BY r.id`,
+        [this.tenantId]
+      )) as { rows: (TrunkRegistration & { trunkId: string })[] }
+      if (registrations.rows.length) await ended(registrations.rows)
+    }
     await this.locked(q => this.deleteLoaded(q))
     await reload?.(['ds_reload', ...(rows[0].registered ? ['reg_reload'] : [])])
     await this.locked(q => this.deleteOwned(q))

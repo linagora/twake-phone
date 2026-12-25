@@ -16,7 +16,7 @@ import { AsyncQueue } from './queue.js'
 import { CallTracker } from './tracker.js'
 
 export { SubscriberProvisioner, digestHashes, SUBSCRIBER_SCHEMA, SUBSCRIBER_SQL, EXTRA_COLUMNS, SUBSCRIBER_TABLE_VERSION, ACC_TABLE_VERSION, MISSED_CALLS_TABLE_VERSION, type SubscriberProvisionerOptions, type Queryable } from './subscriber.js'
-export { OpensipsEvents, disableRegistration, isMiUrl, parseDlgContext, parseDlgList, parseUlDump, parseUdpUrl, reloadTrunks, type EventsLogger, type OpensipsEventsOptions, type RegisteredContact, type TrunkRegistration } from './events.js'
+export { OpensipsEvents, disableRegistration, isMiUrl, parseDlgContext, parseDlgList, parseUlDump, parseUdpUrl, reloadTrunks, stillUnregistering, type EventsLogger, type OpensipsEventsOptions, type RegisteredContact, type TrunkRegistration } from './events.js'
 export { CallTracker, alertOf, userOf, isExternalParty, EMERGENCY_BURST, EMERGENCY_BURST_WINDOW_MS, type ContactRegistration, type TelephonyPresence } from './tracker.js'
 export { CallRules, CALL_RULES_SCHEMA, DND_MESSAGE_MAX, NOANSWER_DELAY, type CallRulesOptions, type DndRule, type ExtensionHolder } from './call-rules.js'
 export { CallGroups, CALL_GROUPS_SCHEMA, DISPLAY_NAMES_SCHEMA, GROUP_MEMBERS_MAX, NAME_MAX, sipDisplayName, type CallGroupsOptions } from './call-groups.js'

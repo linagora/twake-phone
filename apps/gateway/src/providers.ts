@@ -1,4 +1,4 @@
-import { DEFAULT_TRUNK_SOCKET, OpensipsProvider, SubscriberProvisioner, disableRegistration, isMiUrl, reloadTrunks, type EventsLogger, type SubscriberProvisionerOptions, type TurnRelay } from '@twake/provider-opensips'
+import { DEFAULT_TRUNK_SOCKET, OpensipsProvider, SubscriberProvisioner, disableRegistration, isMiUrl, reloadTrunks, stillUnregistering, type EventsLogger, type SubscriberProvisionerOptions, type TurnRelay } from '@twake/provider-opensips'
 import type { ProviderContext, ProviderFactory } from '@twake/telephony-provider-sdk'
 import { SipSecrets } from './sip-secrets.js'
 import type { ProviderRecord, Store } from './store/types.js'
@@ -117,7 +117,15 @@ export const storedOpensipsFactory = ({ store, key, env = process.env, provision
       const provisioner = provisionerFor({ databaseUrl: resolveRef(config.subscriberDbUrlRef, env), realm: config.domain })
       try {
         const miUrl = config.events?.miUrl
-        await provisioner.trunkTables({ tenantId }).remove(miUrl && isMiUrl(miUrl) ? methods => reloadTrunks(miUrl, methods) : undefined)
+        const tables = provisioner.trunkTables({ tenantId })
+        if (!miUrl || !isMiUrl(miUrl)) return await tables.remove()
+        await tables.remove(
+          methods => reloadTrunks(miUrl, methods),
+          async registrations => {
+            const still = await stillUnregistering(miUrl, registrations)
+            if (still.length) (logger ?? console).warn(`OpenSIPS: tenant ${tenantId}, trunk ${still.map(r => r.trunkId).join(', ')}: the operator has not answered the un-REGISTER, the registration stays there until it expires`)
+          }
+        )
       } finally {
         await provisioner.close()
       }

@@ -1,6 +1,6 @@
 import '../test/own-database.mjs'
 import { createSocket } from 'node:dgram'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { SubscriberProvisioner } from '@twake/provider-opensips'
 import type { MediaProvider, TelephonyProvider } from '@twake/telephony-provider-sdk'
 import { parseKey } from './crypto.js'
@@ -179,17 +179,22 @@ describe('OrganisationPhones', () => {
     const mi = createSocket('udp4')
     const steps: string[] = []
     let error: object | undefined = { code: 500, message: 'Internal error' }
+    const states = ['UNREGISTERING_STATE', 'NOT_REGISTERED_STATE']
     mi.on('message', (raw, from) => {
       const { id, method } = JSON.parse(raw.toString())
       steps.push(method)
-      mi.send(JSON.stringify({ jsonrpc: '2.0', id, ...(error ? { error } : { result: 'OK' }) }), from.port, from.address)
+      const answer = method === 'reg_list' ? { result: { Registrant: { state: states.shift() } } } : error ? { error } : { result: 'OK' }
+      mi.send(JSON.stringify({ jsonrpc: '2.0', id, ...answer }), from.port, from.address)
     })
     await new Promise<void>(resolve => mi.bind(0, '127.0.0.1', resolve))
+    const line = { trunkId: 'main', aor: 'sip:line@operator.example', contact: 'sip:line@192.0.2.1:5070', registrar: 'sip:operator.example' }
+    let registrations = [line]
     const pool = {
       query: async (text: string) => {
         const deleted = /^DELETE FROM (registrant|dispatcher|dids|trunks)\b/.exec(text)
         if (deleted) steps.push(deleted[1]!)
-        return { rows: /AS held/.test(text) ? [{ held: 1, registered: 1 }] : [] }
+        if (deleted?.[1] === 'registrant') registrations = []
+        return { rows: /AS held/.test(text) ? [{ held: 1, registered: 1 }] : /AS contact/.test(text) ? registrations : [] }
       }
     }
     const factory = storedOpensipsFactory({ store: new MemoryStore(), env: { OPENSIPS_DB_URL: 'postgres://x' }, provisionerFor: opts => new SubscriberProvisioner({ pool, realm: opts.realm }) })
@@ -197,11 +202,45 @@ describe('OrganisationPhones', () => {
     const registry = new ProviderRegistry([{ tenantId: 'acme', type: 'opensips', config, suspended: true }], [factory])
     try {
       await expect(registry.forget('acme')).rejects.toThrow('Internal error')
-      expect(steps.splice(0)).toEqual(['registrant', 'dispatcher', 'ds_reload'])
+      expect(steps.splice(0)).toEqual(['reg_list', 'reg_list', 'registrant', 'dispatcher', 'ds_reload'])
       error = undefined
       await registry.forget('acme')
       expect(steps).toEqual(['registrant', 'dispatcher', 'ds_reload', 'reg_reload', 'dids', 'trunks'])
     } finally {
+      mi.close()
+    }
+  })
+
+  it('goes on without the answer of an operator that takes too long, and says for which trunk', async () => {
+    const mi = createSocket('udp4')
+    let later = 0
+    const now = Date.now
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now() + later)
+    mi.on('message', (raw, from) => {
+      const { id, method } = JSON.parse(raw.toString())
+      if (method === 'reg_list') later += 6_000
+      mi.send(JSON.stringify({ jsonrpc: '2.0', id, result: method === 'reg_list' ? { Registrant: { state: 'UNREGISTERING_STATE' } } : 'OK' }), from.port, from.address)
+    })
+    await new Promise<void>(resolve => mi.bind(0, '127.0.0.1', resolve))
+    const line = { trunkId: 'main', aor: 'sip:line@operator.example', contact: 'sip:line@192.0.2.1:5070', registrar: 'sip:operator.example' }
+    const deleted: string[] = []
+    const pool = {
+      query: async (text: string) => {
+        if (text.startsWith('DELETE FROM trunks')) deleted.push('trunks')
+        return { rows: /AS held/.test(text) ? [{ held: 1, registered: 1 }] : /AS contact/.test(text) ? [line] : [] }
+      }
+    }
+    const warnings: string[] = []
+    const logger = { info: () => undefined, warn: (message: string) => void warnings.push(message) }
+    const factory = storedOpensipsFactory({ store: new MemoryStore(), env: { OPENSIPS_DB_URL: 'postgres://x' }, logger, provisionerFor: opts => new SubscriberProvisioner({ pool, realm: opts.realm }) })
+    const config = { ...withoutEvents, domain: 'acme.sip.example.test', events: { miUrl: `udp:127.0.0.1:${mi.address().port}` } }
+    try {
+      await new ProviderRegistry([{ tenantId: 'acme', type: 'opensips', config, suspended: true }], [factory]).forget('acme')
+      expect(deleted).toEqual(['trunks'])
+      expect(warnings).toEqual([expect.stringMatching(/tenant acme, trunk main: .*un-REGISTER/)])
+      expect(warnings[0]).not.toContain('line')
+    } finally {
+      clock.mockRestore()
       mi.close()
     }
   })

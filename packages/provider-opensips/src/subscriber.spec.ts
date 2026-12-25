@@ -253,7 +253,12 @@ if (process.env.TEST_DATABASE_URL) {
 
         await a.releaseDomain('spec-a')
         const asked: string[][] = []
-        await expect(tablesOf(a, 'spec-a').remove(async () => { throw new Error('no reply') })).rejects.toThrow('no reply')
+        const waited: unknown[] = []
+        const ended = async (registrations: unknown[]) => void waited.push(...registrations)
+        await expect(tablesOf(a, 'spec-a').remove(undefined, async () => { throw new Error('no state') })).rejects.toThrow('no state')
+        expect(await rows()).toMatchObject({ trunks: 1, dids: 1, registrations: 1 })
+        await expect(tablesOf(a, 'spec-a').remove(async () => { throw new Error('no reply') }, ended)).rejects.toThrow('no reply')
+        expect(waited).toEqual([{ trunkId: 'main', aor: 'sip:line@operator.example', contact: 'sip:line@192.0.2.1:5070', registrar: 'sip:operator.example' }])
         expect(await rows()).toMatchObject({ trunks: 1, dids: 1, servers: 0, registrations: 0 })
         await expect(handOver(b, 'spec-b')).rejects.toMatchObject({ code: 'NUMBER_OTHER_TENANT' })
         // Another Gateway hands over what it read before the removal.
@@ -261,9 +266,10 @@ if (process.env.TEST_DATABASE_URL) {
         expect(await rows()).toMatchObject({ servers: 0, registrations: 0 })
 
         const reload = async (methods: string[]) => void asked.push(methods)
-        await tablesOf(a, 'spec-a').remove(reload)
-        await tablesOf(a, 'spec-a').remove(reload)
+        await tablesOf(a, 'spec-a').remove(reload, ended)
+        await tablesOf(a, 'spec-a').remove(reload, ended)
         expect(asked).toEqual([['ds_reload', 'reg_reload']])
+        expect(waited).toHaveLength(1)
         const none = { trunks: 0, dids: 0, sites: 0, people: 0, servers: 0, registrations: 0 }
         expect(await rows()).toEqual(none)
         await handOver(a, 'spec-a')
