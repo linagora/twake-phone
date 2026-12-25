@@ -1,6 +1,7 @@
 import { EXTENSION_FORMAT, isReservedNumber } from '@twake/telephony-types'
 import { e164Of } from './e164.js'
 import { readPlatformQueue, type PlatformQueueClient, type PlatformQueueOptions } from './platform-queue.js'
+import { forgetBrowsers } from './push.js'
 import type { Store, UserMapping } from './store/types.js'
 import { E164 } from './trunks.js'
 
@@ -157,6 +158,8 @@ export class MemberAccounts {
         remove: moved || next.deleted ? [{ userId, left: !!next.deleted }] : [],
         write: [...(extension ? [this.mapping(tenantId, userId, extension, name)] : []), ...(waiting ? [waiting] : [])]
       })
+      // Here and not at a reconciliation: a suspended organisation has none.
+      if (next.deleted) await forgetBrowsers(store, tenantId, [userId])
       // Even with a write refused: the removals are done, and the event given again would not see them.
       if (moved || renamed) this.tell(this.listeners, tenantId, moved ? [current?.extension, extension].filter((e): e is string => !!e).sort() : [])
       if (moved) this.tell(this.numbersListeners, tenantId)

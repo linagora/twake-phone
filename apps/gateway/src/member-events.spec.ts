@@ -321,6 +321,19 @@ describe('MemberAccounts', () => {
     expect(applyMappings).toHaveBeenLastCalledWith('acme', { remove: [{ userId: 'uuid-alice', left: true }], write: [] })
   })
 
+  it('removes the browser subscriptions of a deleted member at once, not those of a disabled one, a colleague or another organisation', async () => {
+    const { store, send } = setup()
+    const of = async (...who: [string, string][]) => (await Promise.all(who.map(([tenantId, userId]) => store.listPushSubscriptions(tenantId, userId)))).flat().map(s => s.endpoint)
+    const everyone: [string, string][] = [['acme', 'uuid-alice'], ['acme', 'uuid-bob'], ['globex', 'uuid-alice']]
+    for (const [tenantId, userId] of everyone) await store.savePushSubscription({ tenantId, userId, endpoint: `https://push.example.test/${tenantId}/${userId}`, p256dh: 'BKey', auth: 'secret', createdAt: '2026-12-23T09:00:00.000Z' })
+    await store.savePushSubscription({ tenantId: 'acme', userId: 'uuid-alice', endpoint: 'https://push.example.test/second', p256dh: 'BKey', auth: 'secret', createdAt: '2026-12-23T09:01:00.000Z' })
+    await send('created', 'alice', { extension: '201' })
+    await send('disabled', 'alice')
+    expect(await of(...everyone)).toHaveLength(4)
+    await send('deleted', 'alice')
+    expect(await of(...everyone)).toEqual(['https://push.example.test/acme/uuid-bob', 'https://push.example.test/globex/uuid-alice'])
+  })
+
   it('warns of an extension given where no provider serves the organisation', async () => {
     const warn = vi.fn()
     const accounts = new MemberAccounts({ store: new MemoryStore(), reserved: async () => [], serves: t => t === 'acme', log: { warn, error: vi.fn() } })

@@ -89,6 +89,11 @@ export const parseVapidSubject = (value: string) => {
   return value
 }
 
+/** Removes every browser subscription of these people of the tenant. */
+export const forgetBrowsers = async (store: Store, tenantId: string, userIds: readonly string[]) => {
+  for (const userId of userIds) for (const { endpoint } of await store.listPushSubscriptions(tenantId, userId)) await store.deletePushSubscription(tenantId, userId, endpoint)
+}
+
 /** Subscriptions, keys and sending. */
 export class WebPush {
   private keys?: Promise<{ publicKey: string; privateKey: string } | null>

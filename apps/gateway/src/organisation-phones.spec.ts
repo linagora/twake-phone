@@ -202,6 +202,30 @@ describe('OrganisationPhones', () => {
       return store
     }])
   }
+  it.each(stores)('removes the browser subscriptions of a deleted organisation, not at 0 seats, nor those of another one (%s)', async (_, open) => {
+    const store = await open()
+    const { registry, phones, seats } = await setup(undefined, store)
+    const [acme, globex] = [`acme-${Date.now()}`, `globex-${Date.now()}`]
+    const people: [string, string][] = [[acme, 'alice'], [acme, 'bob'], [globex, 'alice']]
+    const left = async () => (await Promise.all(people.map(([tenantId, userId]) => store.listPushSubscriptions(tenantId, userId)))).map(s => s.length)
+    for (const [tenantId, userId] of people) await store.savePushSubscription({ tenantId, userId, endpoint: `https://push.example.test/${tenantId}/${userId}`, p256dh: 'BKey', auth: 'secret', createdAt: '2026-12-24T09:00:00.000Z' })
+    await seats(acme, 5)
+    await seats(globex, 5)
+    await seats(acme, 0)
+    expect(await left()).toEqual([1, 1, 1])
+    // Even when the SIP server does not answer: they need nothing of it.
+    const release = registry.release.bind(registry)
+    registry.release = () => Promise.reject(new Error('no reply'))
+    const deletion = { organizationId: acme, timestamp: '2026-12-24T12:00:00.000Z' }
+    await expect(phones.apply('b2b.organization.deleted', deletion)).rejects.toThrow('no reply')
+    expect(await left()).toEqual([0, 0, 1])
+    registry.release = release
+    await phones.apply('b2b.organization.deleted', deletion)
+    expect(await left()).toEqual([0, 0, 1])
+    await registry.closeAll()
+    await store.close?.()
+  })
+
   it.each(stores)('counts an event dated after now as said now: what is said later is followed (%s)', async (_, open) => {
     const store = await open()
     const { registry, seats, providerOf, warnings } = await setup(undefined, store)

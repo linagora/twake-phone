@@ -438,3 +438,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: the platform's directory says who has which extension, and Phone follows it from the member events. The platform compares the two and says again what differs. Phone reads no directory.
 - Scope: `apps/gateway` (`app.ts`). Reading only; the values come back through the member events.
+
+## 2026-12-25, [Architecture] The browser subscriptions of who was deleted go with them
+
+- Decision: `b2b.organization.deleted` removes the browser subscriptions (Web Push) of all the organisation's people, and `b2b.member.deleted` those of the member. An organisation suspended with 0 seats and a disabled member keep theirs.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: a suspended organisation can come back, and its people would have to turn the notifications on again. The reconciliation, which removes those of a person without an extension, does not run for a suspended organisation.
+- Scope: `apps/gateway` (`organisation-phones.ts`, `member-events.ts`, `push.ts`).
