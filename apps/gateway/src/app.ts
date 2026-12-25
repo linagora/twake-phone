@@ -2114,7 +2114,14 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       const whoIs = async (req: FastifyRequest) => resolve(await authenticate(req))
       const who = async (req: FastifyRequest) => {
         const user = await whoIs(req)
-        return { user, provider: registry.forTenant(user.tenantId) }
+        return { user, provider: await providerFor(user.tenantId) }
+      }
+      // 404 is final for whoever asks: not said while another Gateway stored the provider and this one has yet to
+      // follow it.
+      const providerFor = async (tenantId: string) => {
+        if (!registry.serves(tenantId) && registry.canBuild(tenantId, await store.listProviders()))
+          throw Object.assign(new Error('The phone of the organisation is starting, try again in a moment'), { statusCode: 503, code: 'PROVIDER_NOT_STARTED' })
+        return registry.forTenant(tenantId)
       }
       // In a turn, before a change for `user`: the extension resolved with the request is still theirs. A
       // synchronisation that gave it to someone else in between ran its restore first: writing now would give the
@@ -2437,14 +2444,14 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       const isExtensionOf = (tenantId: string) => async (extension: string) => !!(await store.getMappingByExtension(tenantId, extension))
       v1.get('/admin/groups', async req => {
         const user = await administrator(req)
-        const groups = await groupsOf(registry.forTenant(user.tenantId)).list()
+        const groups = await groupsOf(await providerFor(user.tenantId)).list()
         // Members nobody holds right now: they stay in the group (a position), with no window to ring.
         const held = new Set((await store.listMappings(user.tenantId)).map(m => m.extension))
         return { items: groups.map(g => ({ ...g, vacant: g.members.filter(m => !held.has(m)) })) }
       })
       v1.post<{ Body: { number?: unknown } | undefined }>('/admin/groups', async (req, reply) => {
         const user = await administrator(req)
-        const groups = groupsOf(registry.forTenant(user.tenantId))
+        const groups = groupsOf(await providerFor(user.tenantId))
         const number = typeof req.body?.number === 'string' ? req.body.number.trim() : ''
         if (options.conference?.accessNumber && number === options.conference.accessNumber)
           throw refused('GROUP_NUMBER_RESERVED', `${number} is the access number of the meeting rooms`)
@@ -2458,7 +2465,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       })
       v1.put<{ Params: { number: string } }>('/admin/groups/:number', async req => {
         const user = await administrator(req)
-        const groups = groupsOf(registry.forTenant(user.tenantId))
+        const groups = groupsOf(await providerFor(user.tenantId))
         return inTurn(user.tenantId, async () => {
           const current = (await groups.list()).find(g => g.number === req.params.number)
           if (!current) throw Object.assign(new Error('No such group'), { statusCode: 404 })
@@ -2469,7 +2476,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       })
       v1.delete<{ Params: { number: string } }>('/admin/groups/:number', async (req, reply) => {
         const user = await administrator(req)
-        const groups = groupsOf(registry.forTenant(user.tenantId))
+        const groups = groupsOf(await providerFor(user.tenantId))
         if (!(await inTurn(user.tenantId, () => groups.remove(req.params.number)))) throw Object.assign(new Error('No such group'), { statusCode: 404 })
         return reply.code(204).send()
       })
@@ -2494,7 +2501,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       })
       v1.get('/admin/flows', async req => {
         const user = await administrator(req)
-        const provider = registry.forTenant(user.tenantId)
+        const provider = await providerFor(user.tenantId)
         flowsOn(user.tenantId, provider)
         const held = new Set((await store.listMappings(user.tenantId)).map(m => m.extension))
         const running = await provider.listCallFlowRoutes?.().then(
@@ -2505,7 +2512,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       })
       v1.post<{ Body: { number?: unknown } | undefined }>('/admin/flows', async (req, reply) => {
         const user = await administrator(req)
-        const provider = registry.forTenant(user.tenantId)
+        const provider = await providerFor(user.tenantId)
         flowsOn(user.tenantId, provider)
         const number = typeof req.body?.number === 'string' ? req.body.number.trim() : ''
         const flow = await inTurn(user.tenantId, async () => {
@@ -2519,7 +2526,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       })
       v1.put<{ Params: { number: string } }>('/admin/flows/:number', async req => {
         const user = await administrator(req)
-        const provider = registry.forTenant(user.tenantId)
+        const provider = await providerFor(user.tenantId)
         flowsOn(user.tenantId, provider)
         const flow = await inTurn(user.tenantId, async () => {
           const records = await store.listCallFlows(user.tenantId)
@@ -2536,7 +2543,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       })
       v1.delete<{ Params: { number: string } }>('/admin/flows/:number', async (req, reply) => {
         const user = await administrator(req)
-        const provider = registry.forTenant(user.tenantId)
+        const provider = await providerFor(user.tenantId)
         flowsOn(user.tenantId, provider)
         await inTurn(user.tenantId, async () => {
           const records = await store.listCallFlows(user.tenantId)
@@ -3126,12 +3133,12 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       const outboundView = (o: Outbound) => ({ ...o, version: outboundVersion(o), defaults: { fraud: FRAUD_DEFAULTS, caps: OUTBOUND_CAP_DEFAULTS } })
       v1.get('/admin/outbound', async req => {
         const user = await administrator(req)
-        outboundOf(registry.forTenant(user.tenantId))
+        outboundOf(await providerFor(user.tenantId))
         return outboundView(await outboundFor(user.tenantId))
       })
       v1.put('/admin/outbound', async req => {
         const user = await administrator(req)
-        const apply = outboundOf(registry.forTenant(user.tenantId))
+        const apply = outboundOf(await providerFor(user.tenantId))
         const next = parseOutbound(req.body)
         // The version read (the screens always send it): the setting is replaced only if it is still the one read. A
         // script that means to replace it whole, whatever it is, sends none.
@@ -3148,7 +3155,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       // One person's profile (`profileId`, or null: the default one).
       v1.put<{ Params: { userId: string } }>('/admin/outbound/users/:userId', async req => {
         const user = await administrator(req)
-        const apply = outboundOf(registry.forTenant(user.tenantId))
+        const apply = outboundOf(await providerFor(user.tenantId))
         const userId = req.params.userId
         const body = req.body as { profileId?: unknown; version?: unknown } | undefined
         const profileId = body?.profileId

@@ -573,3 +573,12 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Why: the refusal `Twake-Call-Refused: not-served` only comes when somebody places a call, and a refused registration looks the same as any other trouble. Neither tells a page that the phone is back.
 - Limit: while suspended, the history stays readable, and the reads that go through the provider (`/voicemails`, `/me/forwarding`, `/me/presence`, `/capabilities`) answer 404 as they did.
 - Scope: `packages/telephony-types` (`phone.changed`), `apps/gateway` (`app.ts`).
+
+## 2026-12-25, [Architecture] A provider stored and not started yet is an outage, not an absence
+
+- Decision: when the stored record gives an organisation a provider that this Gateway has not started yet, what needs the provider answers 503 `PROVIDER_NOT_STARTED`. The settings, the dialer and the softphone ask again by themselves, as after any outage. An administration page shows the error.
+- 404 stays for an organisation without a provider, suspended or deleted, and for a provider of a type this Gateway cannot build.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: with several Gateways, one applies the event that gives the seats and the others follow the stored record on their next round. In between, a page told that the phone is back could be answered 404 by another Gateway. A 404 is final for the app: the settings of the phone stayed out until a reload.
+- Limit: the changes to the trunks and the numbers are stored without waiting for the provider, as they were, and the actions on a conference still answer 501 in between.
+- Scope: `apps/gateway` (`app.ts`, `registry.ts`).

@@ -62,6 +62,32 @@ describe('an organisation whose phone is suspended', () => {
     expect(await me()).not.toHaveProperty('phone')
   })
 
+  it('is asked to try again by another Gateway that has not started its provider yet, and only then', async () => {
+    const { store, factory, seats, deleted } = await start()
+    const registry = new ProviderRegistry([], [factory])
+    const other = await buildApp(registry, { store, bus: new EventBus(), directory: new StoreDirectory(store), tickets: new TicketStore(), admin: { adminRole: 'none', adminUsers: new Set(['A:alice', 'B:alice', 'C:alice']) } })
+    closing.push(() => other.close())
+    const statuses = async (tenant = 'A') =>
+      Promise.all(['/capabilities', '/me/forwarding', '/me/presence', '/me/media-session', '/admin/groups'].map(async url => (await other.inject({ url: `/api/v1${url}`, headers: { 'x-dev-user': 'alice', 'x-dev-tenant': tenant } })).statusCode))
+    const all = (status: number) => Array<number>(5).fill(status)
+    // Its very first seats, then those it gets back after a suspension.
+    expect(await statuses()).toEqual(all(503))
+    expect((await other.inject({ url: '/api/v1/capabilities', headers: { 'x-dev-user': 'alice', 'x-dev-tenant': 'A' } })).json()).toMatchObject({ code: 'PROVIDER_NOT_STARTED' })
+    await registry.follow(await store.listProviders())
+    expect((await statuses())[0]).toBe(200)
+    await seats(0)
+    await registry.follow(await store.listProviders())
+    expect(await statuses()).toEqual(all(404))
+    await seats(3)
+    expect(await statuses()).toEqual(all(503))
+    await deleted()
+    expect(await statuses()).toEqual(all(404))
+    expect(await statuses('B')).toEqual(all(404))
+    // A provider no Gateway of this version can build never starts: not an outage.
+    await store.upsertProvider({ tenantId: 'C', type: 'asterisk', config: {} })
+    expect(await statuses('C')).toEqual(all(404))
+  })
+
   it('is not said of an organisation that was deleted, nor of one that never had the phone', async () => {
     const { deleted, ask, app } = await start()
     await deleted()
