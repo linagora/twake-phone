@@ -164,7 +164,7 @@ export const Sites = () => {
   return (
     <>
       <Section id="sites" title={t('admin.nav.sites')}>
-        <Typography component="p" gutterBottom>
+        <Typography component="p" className="u-mb-1">
           {t('admin.site.help')}
         </Typography>
         <ReadState ready={sites !== null} problem={unread} onRetry={retry} />

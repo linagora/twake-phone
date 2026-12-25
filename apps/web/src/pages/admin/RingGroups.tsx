@@ -132,7 +132,7 @@ export const RingGroups = () => {
   return (
     <>
       <Section id="groups" title={t('admin.groups')}>
-        <Typography component="p" gutterBottom>
+        <Typography component="p" className="u-mb-1">
           {t('admin.groupsHelp')}
         </Typography>
         <ReadState ready={groups !== null} problem={unread} onRetry={retry} />

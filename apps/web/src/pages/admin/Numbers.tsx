@@ -161,7 +161,7 @@ export const Numbers = () => {
   return (
     <>
       <Section id="numbers" title={t('admin.nav.numbers')}>
-        <Typography component="p" gutterBottom>
+        <Typography component="p" className="u-mb-1">
           {t('admin.did.help')}
         </Typography>
         <ReadState ready={dids !== null} problem={unread} onRetry={retry} />

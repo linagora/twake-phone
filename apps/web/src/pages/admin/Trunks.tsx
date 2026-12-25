@@ -1,4 +1,4 @@
-import { Alert, Button, Chip, FormControl, FormControlLabel, List, ListItem, ListItemText, Radio, RadioGroup, Stack, Typography } from '@linagora/twake-mui'
+import { Alert, Button, FormControl, FormControlLabel, List, ListItem, ListItemText, Radio, RadioGroup, Stack, Typography } from '@linagora/twake-mui'
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import {
   TRUNK_CODECS,
@@ -23,6 +23,7 @@ import { CheckBox, CheckGroup, ConfirmDelete, NoteLine, ProblemSummary, ReadStat
 import { TRUNK_FIELDS, checkTrunk, droppedOperatorLines, emptyTrunk, newOperatorLines, passwordNeededAgain, readProblem, refusalStatus, refusalWords, trunkForm, trunkRefusal, type Problem, type Problems, type TrunkField, type TrunkForm } from '../../admin/validate.js'
 import { EntityRow, Fact, Facts } from '../../ds/EntityRow/EntityRow.js'
 import { Legend } from '../../ds/Legend/Legend.js'
+import { WrapChip } from '../../ds/WrapChip/WrapChip.js'
 import { useGateway } from '../../gateway.js'
 import type { Key } from '../../i18n/index.js'
 import { useT } from '../../i18n/useT.js'
@@ -42,7 +43,7 @@ const defaultOf = (trunks: readonly Trunk[]) => trunks.find(t => t.default) ?? t
 
 /** The colour of a state word: green when up, red when down or refused, plain otherwise. */
 const toneOf = (state: string) => (['registered', 'up'].includes(state) ? 'success' : ['refused', 'timeout', 'error', 'unregistered', 'failed'].includes(state) ? 'error' : 'default')
-const State = ({ state, children }: { state: string; children: string }) => <Chip component="span" size="small" variant="outlined" color={toneOf(state)} label={children} />
+const State = ({ state, children }: { state: string; children: string }) => <WrapChip color={toneOf(state)} label={children} />
 
 /** A plain list of lines (status, forwards, removals). */
 const Lines = ({ label, children }: { label?: string | undefined; children: ReactNode }) => (
@@ -292,7 +293,7 @@ const OperatorRecords = ({ status, onSync, onAbandon, busy }: { status: Operator
     : []
   return (
     <>
-      <Typography component="p">{t('admin.operator.help')}</Typography>
+      <Typography component="p" className="u-mb-1">{t('admin.operator.help')}</Typography>
       {status.removals?.length ? <Removals removals={status.removals} onAbandon={onAbandon} busy={busy} /> : null}
       {status.closedRemovals?.length ? <ClosedRemovals removals={status.closedRemovals} /> : null}
       <Typography component="p">
@@ -661,7 +662,7 @@ export const Trunks = () => {
   return (
     <>
       <Section id="trunks" title={t('admin.nav.trunks')}>
-        <Typography component="p" gutterBottom>
+        <Typography component="p" className="u-mb-1">
           {t('admin.trunk.help')}
         </Typography>
         <ReadState ready={trunks !== null} problem={unread} onRetry={retry} />

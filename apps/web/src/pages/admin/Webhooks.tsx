@@ -337,7 +337,7 @@ export const Webhooks = () => {
   return (
     <>
       <Section id="webhooks" title={t('admin.webhooks')}>
-        <Typography component="p" gutterBottom>
+        <Typography component="p" className="u-mb-1">
           {t('admin.webhooks.help')}
         </Typography>
         <Typography variant="h6" component="h3" id="webhooks-domains-title" className="u-mb-1">

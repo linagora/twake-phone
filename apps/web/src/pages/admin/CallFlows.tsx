@@ -137,7 +137,7 @@ export const CallFlows = () => {
   return (
     <>
       <Section id="flows" title={t('admin.flows')}>
-        <Typography component="p" gutterBottom>
+        <Typography component="p" className="u-mb-1">
           {t('admin.flowsHelp')}
         </Typography>
         <ReadState ready={flows !== null} problem={unread} onRetry={retry} />
