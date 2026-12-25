@@ -8,7 +8,9 @@ import type { useGateway } from '../../gateway.js'
 import { I18nProvider, useT } from '../../i18n/useT.js'
 import { Admin } from './Admin.js'
 import { CallFlows } from './CallFlows.js'
-import { ALERTS_REFRESH_MS, Alerts } from './Alerts.js'
+import en from '../../i18n/en.json'
+import fr from '../../i18n/fr.json'
+import { ALERTS_REFRESH_MS, Alerts, CAUSES } from './Alerts.js'
 import { Limits } from './Limits.js'
 import { Numbers } from './Numbers.js'
 import { Rights } from './Rights.js'
@@ -483,8 +485,22 @@ describe('the administration screens (step 7)', () => {
     expect(text()).toContain("Les appelants sans numéro ont atteint leur plafond d'appels simultanés vers cette boîte : 5 pour 5")
     // A set-aside held back: who waits for a mailbox, and the voicemail off for everyone, said.
     expect(facts[2]).toMatchObject({ 'Boîtes vocales': '6 sur 6', "Personnes sans boîte d'ici là": '6', 'Messagerie vocale': "coupée d'ici là pour toute l'organisation" })
-    const causes = [...host.querySelectorAll('option')].map(o => o.value)
-    for (const param of ['sync-failing', 'flows-failing', 'sync-fenced', 'boxes-refused', 'hidden-calls', 'hidden-hour', 'hidden-all', 'calls-all', 'held-back', 'held-back-remove']) expect(causes).toContain(param)
+  })
+
+  it('offers every cause in the filter by a short name of its own, in both languages, and keeps the sentence in the list', async () => {
+    const at = { scope: 'tenant', at: '2026-10-18T08:00:00.000Z', lastAt: '2026-10-18T08:05:00.000Z', count: 1, first: {} }
+    admin({ listAlerts: vi.fn(async () => ({ items: [{ id: '8', kind: 'voicemail', param: 'sync-failing', value: 30, ...at }] as unknown as AdminAlert[] })) })
+    await render('/admin/alerts', <Alerts />)
+    const options = [...host.querySelectorAll<HTMLOptionElement>('#alerts-param option')].slice(1)
+    expect(options.map(o => o.value)).toEqual(CAUSES)
+    expect(options.find(o => o.value === 'sync-failing')?.text).toBe('Boîtes vocales non synchronisées')
+    expect(text()).toContain('Les boîtes vocales ne sont plus synchronisées avec le serveur de messagerie vocale')
+    for (const dict of [fr, en] as Record<string, string>[]) {
+      const names = CAUSES.map(c => dict[`admin.cause.${c}`])
+      expect(CAUSES.filter((_, i) => !names[i])).toEqual([])
+      expect(new Set(names).size).toBe(names.length)
+      expect(names.filter(n => n!.length > 34)).toEqual([])
+    }
   })
 
   it.each([

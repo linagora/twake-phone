@@ -420,3 +420,12 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: an alert keeps the numbers it was raised with. After a refusal because the number changed, the row said 9 and the question 10.
 - Scope: `apps/web` (`pages/admin/Alerts.tsx`), `packages/telephony-client`.
+
+## 2026-12-25, [UX] The filter of the alerts gives each cause a short name
+
+- Decision: in the filter, each cause has a short name of its own, whole in the closed field at 360 px, in French and in English. The list keeps the full sentence.
+- Every cause the page has a sentence for is in the filter, those of the webhooks, the transcriptions and the notices included.
+- Two causes never have the same name: a threshold starts with "Seuil", a cap with "Plafond". A cause without a short name fails the types and a test.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: the sentences were cut in the closed field, and two causes were both called "Appels simultanés".
+- Scope: `apps/web` (`pages/admin/Alerts.tsx`).
