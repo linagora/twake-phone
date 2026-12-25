@@ -1926,6 +1926,55 @@ try {
       await restart('8')
     }
   })
+
+  await step('an address past PHONE_ADDRESS_DENSITY (OpenSIPS started again with 60 a moment): its new requests get no answer, the call it has goes on and ends, and it is answered again once it slows down', async () => {
+    if (!RESTART) {
+      console.log('     (skipped: OPENSIPS_RESTART is not set)')
+      return
+    }
+    const restart = async density => {
+      execSync(RESTART, { stdio: 'inherit', shell: '/bin/sh', env: { ...process.env, PHONE_ADDRESS_DENSITY: density } })
+      await until('OpenSIPS back (its MI)', () => mi('version').then(() => true, () => false), 60_000)
+      for (const p of [p301, p303, p115]) expect(`registration of ${p.user} again`, (await p.register()) === 200)
+    }
+    const [host, port] = SIP_UDP.split(':')
+    const socket = createSocket('udp4')
+    let answers = 0
+    socket.on('message', () => answers++)
+    await new Promise(resolve => socket.bind(0, '127.0.0.1', resolve))
+    const register = count => {
+      answers = 0
+      for (let i = 0; i < count; i++) {
+        const id = randomBytes(6).toString('hex')
+        socket.send(`REGISTER sip:${SIP_DOMAIN} SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:${socket.address().port};branch=z9hG4bK${id}\r\nMax-Forwards: 70\r\nFrom: <sip:390@${SIP_DOMAIN}>;tag=${id}\r\nTo: <sip:390@${SIP_DOMAIN}>\r\nCall-ID: ${id}\r\nCSeq: 1 REGISTER\r\nContact: <sip:390@127.0.0.1:${socket.address().port}>\r\nContent-Length: 0\r\n\r\n`, Number(port), host)
+      }
+    }
+    await restart('60')
+    try {
+      const call = await p301.dial('0199000004')
+      expect('a call to the operator, answered', call.final.status === 200, call.final.first)
+      // The counts of the registrations and of the call end first: the 2 s of the address begin with the burst.
+      await sleep(2_200)
+      for (let sent = 0; sent < 300; sent += 50) {
+        register(50)
+        await sleep(5)
+      }
+      await sleep(200)
+      register(20)
+      await sleep(300)
+      expect('the answers to new requests of the address past the limit', answers === 0, `${answers}`)
+      const bye = await p301.hangup(call)
+      hungUp.push(call.callId)
+      expect('the BYE of its call in progress, answered', bye.status === 200, bye.first)
+      await sleep(2_500)
+      register(20)
+      await sleep(300)
+      expect('the answers to the address once slowed down', answers === 20, `${answers}`)
+    } finally {
+      socket.close()
+      await restart('0')
+    }
+  })
 } finally {
   for (const p of phones) await p.close().catch(() => undefined)
   for (const e of ALERT_EVENTS) await mi('event_subscribe', [e, alertAddress, 0]).catch(() => undefined)

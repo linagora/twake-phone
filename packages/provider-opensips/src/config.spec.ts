@@ -2003,6 +2003,21 @@ describe.skipIf(!hasEnvsubst)('docker/opensips', () => {
     for (const v of ['', '9', '10001', '1e3', 'x']) expect(render({ PHONE_DENSITY: v }).status, v).toBe(v ? 1 : 0)
   })
 
+  it('counts by address only when told to, and only the requests that begin something', () => {
+    const { cfg } = render({ PHONE_ADDRESS_DENSITY: '2000' })
+    const main = cfg.slice(cfg.indexOf('\nroute {'))
+    const perPhone = main.indexOf('cache_add("local", "phone_rate:$si:$sp", 1, 2, $var(rate));')
+    const count = main.indexOf('cache_add("local", "phone_address_rate:$si", 1, 2, $var(rate));')
+    expect(count).toBeGreaterThan(perPhone)
+    expect(main.slice(perPhone, count)).toMatch(/\$var\(address_density\) = 2000;\n\t\tif \(\$var\(address_density\) > 0 && !has_totag\(\) && !is_method\("CANCEL"\)\) \{\s*$/)
+    expect(main.slice(count)).toMatch(/^[^\n]+\n\t\t\tif \(\$var\(rate\) > \$var\(address_density\)\) \{[^}]*exit;\n\t\t\t\}/)
+    expect(count).toBeLessThan(main.indexOf('loose_route()'))
+    expect(render().cfg).toContain('$var(address_density) = 0;')
+    expect(cfg).toContain('modparam("cachedb_local", "cache_clean_period", 10)')
+    for (const v of ['0', '60', '100000']) expect(render({ PHONE_ADDRESS_DENSITY: v }).status, v).toBe(0)
+    for (const v of ['59', '100001', '1e3', 'x']) expect(render({ PHONE_ADDRESS_DENSITY: v }).status, v).toBe(1)
+  })
+
   it('refuses a PUSH_WAIT_SEC that is no number of seconds from 5 to 120', () => {
     for (const v of ['4', '121', 'abc', '10s', '-5']) {
       const { status, stderr } = render({ PUSH_WAIT_SEC: v })
