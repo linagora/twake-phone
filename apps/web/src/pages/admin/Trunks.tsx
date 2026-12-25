@@ -21,6 +21,7 @@ import { TargetList } from '../../admin/TargetList.js'
 import { targetLabel, useTargets } from '../../admin/targets.js'
 import { CheckBox, CheckGroup, ConfirmDelete, NoteLine, ProblemSummary, Section, SelectField, TextField, useFocusLater, useProblem, useRefresh, type Note } from '../../admin/ui.js'
 import { TRUNK_FIELDS, checkTrunk, droppedOperatorLines, emptyTrunk, newOperatorLines, passwordNeededAgain, refusalStatus, refusalWords, trunkForm, trunkRefusal, type Problems, type TrunkField, type TrunkForm } from '../../admin/validate.js'
+import { EntityRow, Fact, Facts } from '../../ds/EntityRow/EntityRow.js'
 import { useGateway } from '../../gateway.js'
 import type { Key } from '../../i18n/index.js'
 import { useT } from '../../i18n/useT.js'
@@ -52,23 +53,6 @@ const Line = ({ error, children }: { error?: boolean | undefined; children: Reac
   <ListItem disableGutters>
     <ListItemText primary={children} slotProps={{ primary: { color: error ? 'error' : undefined } }} />
   </ListItem>
-)
-
-/** Facts as a description list. */
-const Facts = ({ label, children }: { label?: string; children: ReactNode }) => (
-  <Typography component="dl" aria-label={label} className="u-m-0">
-    {children}
-  </Typography>
-)
-const Fact = ({ term, children }: { term: string; children: ReactNode }) => (
-  <div className="u-mb-half">
-    <Typography component="dt" variant="body2" color="textSecondary">
-      {term}
-    </Typography>
-    <Typography component="dd" className="u-m-0">
-      {children}
-    </Typography>
-  </div>
 )
 
 /** What the Gateway says of the trunks; `active` is known once it answered. */
@@ -674,56 +658,53 @@ export const Trunks = () => {
         {trunks === null ? null : trunks.length ? (
           <List disablePadding data-testid="admin-list" aria-label={t('admin.trunk.list')}>
             {trunks.map(trunk => (
-              <ListItem key={trunk.id} divider disableGutters className="u-flex-wrap">
-                <div className="u-flex-grow-1" style={{ flexBasis: '16rem' }}>
-                  <Typography variant="h6" component="h3" gutterBottom>
-                    {trunk.name ? `${trunk.name} (${trunk.id})` : trunk.id}
-                    {def?.id === trunk.id ? (
-                      <Typography component="span" variant="body2" color="textSecondary">
-                        {' '}
-                        · {t('admin.trunk.isDefault')}
-                      </Typography>
+              <EntityRow
+                key={trunk.id}
+                title={trunk.name ? `${trunk.name} (${trunk.id})` : trunk.id}
+                note={def?.id === trunk.id ? t('admin.trunk.isDefault') : undefined}
+                actions={
+                  <>
+                    <Button variant="outlined" onClick={() => edit(trunk)} disabled={busy} aria-label={t('admin.trunk.edit', { id: trunk.id })}>
+                      {t('admin.edit')}
+                    </Button>
+                    {removable(trunk) ? (
+                      <ConfirmDelete
+                        label={t('admin.operator.removeOf', { id: trunk.id })}
+                        question={[t(trunk.operator?.fallback ? 'admin.operator.removeConfirm' : 'admin.operator.removeConfirmSet', { id: trunk.id }), restoring(trunk)].filter(s => !!s).join(' ')}
+                        action="admin.operator.remove"
+                        yes="admin.operator.removeYes"
+                        tone="plain"
+                        onConfirm={() => void removeFallback(trunk)}
+                        disabled={busy}
+                      />
                     ) : null}
-                  </Typography>
-                  <Facts>
-                    <Fact term={t('admin.trunk.auth')}>{t(trunk.auth === 'register' ? 'admin.trunk.authRegister' : 'admin.trunk.authIp')}</Fact>
-                    <Fact term={t('admin.trunk.domain')}>{trunk.domain}</Fact>
-                    {trunk.proxies?.length ? <Fact term={t('admin.trunk.proxies')}>{trunk.proxies.join(', ')}</Fact> : null}
-                    {trunk.username ? <Fact term={t('admin.trunk.username')}>{trunk.username}</Fact> : null}
-                    <Fact term={t('admin.trunk.password')}>{t(trunk.hasPassword ? 'admin.trunk.passwordKept' : 'admin.trunk.passwordNone')}</Fact>
-                    <Fact term={t('admin.trunk.defaultNumber')}>{trunk.defaultNumber}</Fact>
-                    <Fact term={t('admin.trunk.allowed')}>
-                      {(trunk.allowed ?? []).map(classLabel).join(', ') || t('admin.trunk.allowedDefault')}
-                      {trunk.countries?.length ? ` (${trunk.countries.map(c => `+${c}`).join(', ')})` : ''}
-                    </Fact>
-                    {trunk.fallbackTarget ? <Fact term={t('admin.trunk.fallbackTarget')}>{targetLabel(targets, trunk.fallbackTarget)}</Fact> : null}
-                  </Facts>
-                  <TrunkState id={trunk.id} of={status} />
-                  {operator?.trunks?.find(o => o.id === trunk.id)?.lines.length ? <OperatorLines lines={operator.trunks.find(o => o.id === trunk.id)!.lines} /> : null}
-                </div>
-                <Stack direction="row" spacing={1} useFlexGap className="u-flex-wrap">
-                  <Button variant="outlined" onClick={() => edit(trunk)} disabled={busy} aria-label={t('admin.trunk.edit', { id: trunk.id })}>
-                    {t('admin.edit')}
-                  </Button>
-                  {removable(trunk) ? (
                     <ConfirmDelete
-                      label={t('admin.operator.removeOf', { id: trunk.id })}
-                      question={[t(trunk.operator?.fallback ? 'admin.operator.removeConfirm' : 'admin.operator.removeConfirmSet', { id: trunk.id }), restoring(trunk)].filter(s => !!s).join(' ')}
-                      action="admin.operator.remove"
-                      yes="admin.operator.removeYes"
-                      tone="plain"
-                      onConfirm={() => void removeFallback(trunk)}
+                      label={t('admin.trunk.delete', { id: trunk.id })}
+                      question={[t(operator?.configured && trunk.operator?.fallback ? 'admin.trunk.deleteConfirmOperator' : 'admin.trunk.deleteConfirm', { id: trunk.id }), operator?.configured && trunk.operator?.fallback ? restoring(trunk) : ''].filter(s => !!s).join(' ')}
+                      onConfirm={() => void remove(trunk)}
                       disabled={busy}
                     />
-                  ) : null}
-                  <ConfirmDelete
-                    label={t('admin.trunk.delete', { id: trunk.id })}
-                    question={[t(operator?.configured && trunk.operator?.fallback ? 'admin.trunk.deleteConfirmOperator' : 'admin.trunk.deleteConfirm', { id: trunk.id }), operator?.configured && trunk.operator?.fallback ? restoring(trunk) : ''].filter(s => !!s).join(' ')}
-                    onConfirm={() => void remove(trunk)}
-                    disabled={busy}
-                  />
-                </Stack>
-              </ListItem>
+                  </>
+                }
+              >
+                <Facts>
+                  <Fact term={t('admin.trunk.auth')}>{t(trunk.auth === 'register' ? 'admin.trunk.authRegister' : 'admin.trunk.authIp')}</Fact>
+                  <Fact term={t('admin.trunk.domain')}>{trunk.domain}</Fact>
+                  {trunk.proxies?.length ? <Fact term={t('admin.trunk.proxies')}>{trunk.proxies.join(', ')}</Fact> : null}
+                  {trunk.username ? <Fact term={t('admin.trunk.username')}>{trunk.username}</Fact> : null}
+                  <Fact term={t('admin.trunk.password')} empty={!trunk.hasPassword}>
+                    {t(trunk.hasPassword ? 'admin.trunk.passwordKept' : 'admin.trunk.passwordNone')}
+                  </Fact>
+                  <Fact term={t('admin.trunk.defaultNumber')}>{trunk.defaultNumber}</Fact>
+                  <Fact term={t('admin.trunk.allowed')} empty={!trunk.allowed?.length && !trunk.countries?.length}>
+                    {(trunk.allowed ?? []).map(classLabel).join(', ') || t('admin.trunk.allowedDefault')}
+                    {trunk.countries?.length ? ` (${trunk.countries.map(c => `+${c}`).join(', ')})` : ''}
+                  </Fact>
+                  {trunk.fallbackTarget ? <Fact term={t('admin.trunk.fallbackTarget')}>{targetLabel(targets, trunk.fallbackTarget)}</Fact> : null}
+                </Facts>
+                <TrunkState id={trunk.id} of={status} />
+                {operator?.trunks?.find(o => o.id === trunk.id)?.lines.length ? <OperatorLines lines={operator.trunks.find(o => o.id === trunk.id)!.lines} /> : null}
+              </EntityRow>
             ))}
           </List>
         ) : (

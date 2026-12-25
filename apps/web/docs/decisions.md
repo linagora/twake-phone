@@ -273,3 +273,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: follows "The app has a dark theme" (same date). The contacts and the keypad are on the same page.
 - Scope: `apps/web` (`components/ContactsFrame.tsx`).
+
+## 2026-12-24, [UI] The trunks, groups, flows and webhooks have the rows of the administration
+
+- Decision: they use the row of "The administration has open lists on a small screen, and one kind of row" (same date). The title of a group or a flow is its number and its name, and the state of a flow follows it. What stops a webhook is a line of text in the error color, no longer a chip.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: a group or a flow was one line, cut before its members, and the text of a chip does not wrap.
+- Scope: `apps/web` (`pages/admin`).

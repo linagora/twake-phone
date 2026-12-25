@@ -1,8 +1,10 @@
-import { Alert, Button, Card, CardContent, Chip, FormHelperText, List, ListItem, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField as MuiTextField, Typography } from '@linagora/twake-mui'
+import { Alert, Button, CardContent, Chip, FormHelperText, List, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField as MuiTextField, Typography } from '@linagora/twake-mui'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { WEBHOOK_EVENT_TYPES, type WebhookDelivery, type WebhookSubscription } from '@twake/telephony-client'
 import { CheckBox, CheckGroup, ConfirmDelete, FieldError, NoteLine, ProblemSummary, Section, TextField, useFocusLater, useLatest, useProblem, type Note } from '../../admin/ui.js'
 import { WEBHOOK_FIELDS, checkWebhook, checkWebhookDomains, emptyWebhook, refusalOf, refusalStatus, webhookRefusal, type Problem, type Problems, type WebhookField, type WebhookForm } from '../../admin/validate.js'
+import { EntityRow, Fact, Facts } from '../../ds/EntityRow/EntityRow.js'
+import { OpenCard } from '../../ds/OpenCard/OpenCard.js'
 import { useGateway } from '../../gateway.js'
 import type { Key } from '../../i18n/index.js'
 import { useT } from '../../i18n/useT.js'
@@ -306,6 +308,20 @@ export const Webhooks = () => {
       </Section>
     )
   const count = Object.keys(problems).length
+  const date = (at: string) => when.format(new Date(at))
+  const problemsOf = (w: WebhookSubscription) =>
+    [
+      !w.enabled
+        ? t(w.disabledReason === 'failing' ? 'admin.webhooks.disabledFailing' : 'admin.webhooks.disabled')
+        : !w.deliverable
+          ? t('admin.webhooks.notDeliverable')
+          : w.pausedUntil
+            ? t('admin.webhooks.paused', { count: w.failures ?? 0, date: date(w.pausedUntil) })
+            : w.failures
+              ? t('admin.webhooks.failing', { count: w.failures })
+              : '',
+      w.backlog ? t('admin.webhooks.backlog', { count: w.backlog, date: w.backlogAt ? date(w.backlogAt) : '—' }) : ''
+    ].filter(Boolean)
   return (
     <>
       <Section id="webhooks" title={t('admin.webhooks')}>
@@ -396,72 +412,46 @@ export const Webhooks = () => {
         {items === null ? null : items.length ? (
           <List disablePadding data-testid="admin-list" aria-label={t('admin.webhooks.list')}>
             {items.map(w => (
-              <ListItem key={w.id} divider disableGutters className="u-flex-wrap">
-                <div className="u-flex-grow-1">
-                  <strong>{w.url}</strong>
-                  {w.description ? ` (${w.description})` : ''}
-                  {t('admin.webhooks.itemEvents', {
-                    events: w.events.map(eventName).join(', ')
-                  })}{' '}
-                  {!w.enabled ? (
-                    <Chip component="span" size="small" variant="outlined" color="error" label={t(w.disabledReason === 'failing' ? 'admin.webhooks.disabledFailing' : 'admin.webhooks.disabled')} />
-                  ) : !w.deliverable ? (
-                    <Chip component="span" size="small" variant="outlined" color="error" label={t('admin.webhooks.notDeliverable')} />
-                  ) : w.pausedUntil ? (
-                    <Chip
-                      component="span"
-                      size="small"
-                      variant="outlined"
-                      color="error"
-                      label={t('admin.webhooks.paused', {
-                        count: w.failures ?? 0,
-                        date: when.format(new Date(w.pausedUntil))
-                      })}
-                    />
-                  ) : w.failures ? (
-                    <Chip component="span" size="small" variant="outlined" color="error" label={t('admin.webhooks.failing', { count: w.failures })} />
-                  ) : null}
-                  {w.backlog ? (
-                    <Chip
-                      component="span"
-                      size="small"
-                      variant="outlined"
-                      color="error"
-                      label={t('admin.webhooks.backlog', {
-                        count: w.backlog,
-                        date: w.backlogAt ? when.format(new Date(w.backlogAt)) : '—'
-                      })}
-                    />
-                  ) : null}
-                  {w.previousSecretUntil ? (
-                    <Typography component="span" variant="body2" color="textSecondary">
-                      {' '}
-                      {t('admin.webhooks.previousSecret', {
-                        date: when.format(new Date(w.previousSecretUntil))
-                      })}
-                    </Typography>
-                  ) : null}
-                </div>
-                <Stack direction="row" spacing={1} useFlexGap className="u-flex-wrap">
-                  <Button variant="outlined" onClick={() => edit(w)} disabled={busy} aria-label={t('admin.webhooks.editOf', { url: w.url })}>
-                    {t('admin.webhooks.edit')}
-                  </Button>
-                  <Button variant="outlined" onClick={() => void test(w)} disabled={busy || !w.enabled} aria-label={t('admin.webhooks.testOf', { url: w.url })}>
-                    {t('admin.webhooks.test')}
-                  </Button>
-                  <Button variant="outlined" onClick={() => showLog(w)} disabled={busy} aria-label={t('admin.webhooks.logOf', { url: w.url })}>
-                    {t('admin.webhooks.log')}
-                  </Button>
-                  {w.enabled && (w.pausedUntil || w.failures || w.backlog) ? (
-                    <Button variant="outlined" onClick={() => void resume(w)} disabled={busy} aria-label={t('admin.webhooks.resumeOf', { url: w.url })}>
-                      {t('admin.webhooks.resume')}
+              <EntityRow
+                key={w.id}
+                title={w.url}
+                note={w.description}
+                actions={
+                  <>
+                    <Button variant="outlined" onClick={() => edit(w)} disabled={busy} aria-label={t('admin.webhooks.editOf', { url: w.url })}>
+                      {t('admin.edit')}
                     </Button>
-                  ) : null}
-                  <ConfirmDelete action="admin.webhooks.renew" tone="plain" yes="admin.webhooks.renewYes" label={t('admin.webhooks.renewOf', { url: w.url })} question={t('admin.webhooks.renewConfirm', { url: w.url })} onConfirm={() => void renew(w)} disabled={busy} />
-                  <ConfirmDelete action="admin.webhooks.revoke" yes="admin.webhooks.revokeYes" label={t('admin.webhooks.revokeOf', { url: w.url })} question={t('admin.webhooks.revokeConfirm', { url: w.url })} onConfirm={() => void renew(w, true)} disabled={busy} />
-                  <ConfirmDelete label={t('admin.webhooks.deleteOf', { url: w.url })} question={t('admin.webhooks.deleteConfirm', { url: w.url })} onConfirm={() => void remove(w)} disabled={busy} />
-                </Stack>
-              </ListItem>
+                    <Button variant="outlined" onClick={() => void test(w)} disabled={busy || !w.enabled} aria-label={t('admin.webhooks.testOf', { url: w.url })}>
+                      {t('admin.webhooks.test')}
+                    </Button>
+                    <Button variant="outlined" onClick={() => showLog(w)} disabled={busy} aria-label={t('admin.webhooks.logOf', { url: w.url })}>
+                      {t('admin.webhooks.log')}
+                    </Button>
+                    {w.enabled && (w.pausedUntil || w.failures || w.backlog) ? (
+                      <Button variant="outlined" onClick={() => void resume(w)} disabled={busy} aria-label={t('admin.webhooks.resumeOf', { url: w.url })}>
+                        {t('admin.webhooks.resume')}
+                      </Button>
+                    ) : null}
+                    <ConfirmDelete action="admin.webhooks.renew" tone="plain" yes="admin.webhooks.renewYes" label={t('admin.webhooks.renewOf', { url: w.url })} question={t('admin.webhooks.renewConfirm', { url: w.url })} onConfirm={() => void renew(w)} disabled={busy} />
+                    <ConfirmDelete action="admin.webhooks.revoke" yes="admin.webhooks.revokeYes" label={t('admin.webhooks.revokeOf', { url: w.url })} question={t('admin.webhooks.revokeConfirm', { url: w.url })} onConfirm={() => void renew(w, true)} disabled={busy} />
+                    <ConfirmDelete label={t('admin.webhooks.deleteOf', { url: w.url })} question={t('admin.webhooks.deleteConfirm', { url: w.url })} onConfirm={() => void remove(w)} disabled={busy} />
+                  </>
+                }
+              >
+                <Facts>
+                  <Fact term={t('admin.webhooks.events')}>{w.events.map(eventName).join(', ')}</Fact>
+                </Facts>
+                {problemsOf(w).map(words => (
+                  <Typography key={words} component="p" variant="body2" color="error">
+                    {words}
+                  </Typography>
+                ))}
+                {w.previousSecretUntil ? (
+                  <Typography component="p" variant="body2" color="textSecondary">
+                    {t('admin.webhooks.previousSecret', { date: date(w.previousSecretUntil) })}
+                  </Typography>
+                ) : null}
+              </EntityRow>
             ))}
           </List>
         ) : (
@@ -493,7 +483,7 @@ export const Webhooks = () => {
       </Section>
 
       {logOf ? (
-        <Card component="section" variant="outlined" aria-labelledby="webhook-log" className="u-mb-1">
+        <OpenCard component="section" variant="outlined" aria-labelledby="webhook-log" className="u-mb-1">
           <CardContent>
             <Typography variant="h5" component="h2" id="webhook-log" ref={logHeading} tabIndex={-1} gutterBottom>
               {t('admin.webhooks.logTitle', { url: logOf.url })}
@@ -568,7 +558,7 @@ export const Webhooks = () => {
             </Stack>
             <NoteLine note={logNote} />
           </CardContent>
-        </Card>
+        </OpenCard>
       ) : null}
     </>
   )

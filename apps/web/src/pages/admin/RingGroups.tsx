@@ -1,8 +1,9 @@
-import { Alert, Button, List, ListItem, ListItemText, Stack, Typography } from '@linagora/twake-mui'
+import { Alert, Button, List, Stack, Typography } from '@linagora/twake-mui'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import type { RingGroup } from '@twake/telephony-client'
 import { ConfirmDelete, NoteLine, ProblemSummary, Section, TextField, useFocusLater, useProblem, type Note } from '../../admin/ui.js'
 import { GROUP_FIELDS, checkGroup, emptyGroup, groupRefusal, refusalOf, refusalStatus, type GroupField, type GroupForm, type Problems } from '../../admin/validate.js'
+import { EntityRow, Fact, Facts } from '../../ds/EntityRow/EntityRow.js'
 import { useGateway } from '../../gateway.js'
 import { useT } from '../../i18n/useT.js'
 
@@ -129,29 +130,24 @@ export const RingGroups = () => {
         {groups === null ? null : groups.length ? (
           <List aria-label={t('admin.groupsList')}>
             {groups.map(g => (
-              <ListItem key={g.number} divider>
-                <ListItemText
-                  primary={
-                    <>
-                      <strong>{g.number}</strong> {g.name} :{' '}
-                      {g.members.length ? g.members.map(m => `${m}${g.vacant?.includes(m) ? ` ${t('admin.groupMemberVacant')}` : ''}`).join(', ') : t('admin.groupNoMembers')}
-                    </>
-                  }
-                />
-                <Stack direction="row" spacing={1} useFlexGap className="u-flex-wrap">
-                  <Button variant="outlined" onClick={() => edit(g)} disabled={busy} aria-label={t('admin.groupEdit', { number: g.number })}>
-                    {t('admin.groupEditShort')}
-                  </Button>
-                  <ConfirmDelete
-                    label={t('admin.groupDelete', { number: g.number })}
-                    question={t('admin.groupDeleteConfirm', {
-                      number: g.number
-                    })}
-                    onConfirm={() => void remove(g)}
-                    disabled={busy}
-                  />
-                </Stack>
-              </ListItem>
+              <EntityRow
+                key={g.number}
+                title={`${g.number} ${g.name}`}
+                actions={
+                  <>
+                    <Button variant="outlined" onClick={() => edit(g)} disabled={busy} aria-label={t('admin.groupEdit', { number: g.number })}>
+                      {t('admin.edit')}
+                    </Button>
+                    <ConfirmDelete label={t('admin.groupDelete', { number: g.number })} question={t('admin.groupDeleteConfirm', { number: g.number })} onConfirm={() => void remove(g)} disabled={busy} />
+                  </>
+                }
+              >
+                <Facts>
+                  <Fact term={t('admin.groupMembers')} empty={!g.members.length}>
+                    {g.members.length ? g.members.map(m => `${m}${g.vacant?.includes(m) ? ` ${t('admin.groupMemberVacant')}` : ''}`).join(', ') : t('admin.groupNoMembers')}
+                  </Fact>
+                </Facts>
+              </EntityRow>
             ))}
           </List>
         ) : (
