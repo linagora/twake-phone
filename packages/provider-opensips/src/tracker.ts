@@ -268,7 +268,7 @@ export class CallTracker {
    * progress (states 1 to 4: unconfirmed, ringing, answered, confirmed), and one we track that went further
    * meanwhile is told so. A call that started while the answer was on its way is left alone.
    */
-  seedDialogs(dialogs: { callid: string; state: number; caller: string; callee: string; dialled?: string; startedAt?: string }[], known = this.knownCalls()) {
+  seedDialogs(dialogs: { callid: string; state: number; caller: string; callee: string; dialled?: string; startedAt?: string; voicemail?: boolean }[], known = this.knownCalls()) {
     const live = dialogs.filter(d => d.state >= 1 && d.state <= 4)
     const alive = new Set(live.map(d => d.callid))
     for (const id of known) {
@@ -282,6 +282,12 @@ export class CallTracker {
         if (!d.caller || !d.callee) continue
         call = this.start(d.callid, d.caller, d.callee, d.startedAt ?? this.now(), d.dialled)
         if (d.state === 1) this.tell(call, call.caller, 'call.created', 'new')
+        // The mailbox has it: its holder is not in a call.
+        if (d.voicemail && d.state >= 3) {
+          call.voicemail = true
+          call.connectedAt = d.startedAt ?? this.now()
+          this.tell(call, call.caller, 'call.connected', 'connected')
+        }
       }
       if (d.state >= 3 && !call.connectedAt) {
         this.rings(call)

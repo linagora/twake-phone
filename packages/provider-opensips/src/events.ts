@@ -618,6 +618,17 @@ export const parseDlgContext = (result: unknown): { callid: string; state: numbe
 }
 
 /**
+ * The parties of a call as the events name them, from the values the script keeps in its dialog. A caller of the
+ * operator is its `cli`, not written when it asked not to be shown: the From still has its number.
+ */
+export const dialogParties = ({ trunk, cli, callee, dialled, voicemail }: Record<string, string>): { caller?: string; callee?: string; dialled?: string; voicemail?: boolean } => ({
+  ...(trunk === 'caller' ? { caller: cli ?? 'anonymous' } : {}),
+  ...(callee ? { callee } : {}),
+  ...(dialled ? { dialled } : {}),
+  ...(voicemail === '1' ? { voicemail: true } : {})
+})
+
+/**
  * The dialogs OpenSIPS follows, as `dlg_list` reports them. States: 1 unconfirmed, 2 early (ringing), 3 answered
  * but not acknowledged, 4 confirmed, 5 deleted. `timestart` is when the dialog was answered (0 before).
  */
