@@ -23,7 +23,7 @@ import { CALL_ROOM, GATEWAY_ROOM } from './conference-sweep.js'
 import { StoreDirectory, seedUserMap, type UserDirectory } from './directory.js'
 import { EventBus, PgEventBus } from './events.js'
 import { historyEntryFor } from './history.js'
-import { ENDED_TTL_SEC, MISSED_TTL_SEC, type PushMessage, type WebPush } from './push.js'
+import { ENDED_TTL_SEC, MISSED_TTL_SEC, forgetBrowsers, type PushMessage, type WebPush } from './push.js'
 import { MEMBER, type MemberAccounts, type MemberRecord } from './member-events.js'
 import { MemberNames, type Colleague } from './member-names.js'
 import type { ContactSearch } from './contact-search.js'
@@ -1680,7 +1680,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         continue
       }
       if (now - since < purgeGraceMs) continue
-      for (const s of await store.listPushSubscriptions(tenantId, userId)) await store.deletePushSubscription(tenantId, userId, s.endpoint)
+      await forgetBrowsers(store, tenantId, [userId])
       withoutExtension.delete(key)
       app.log.info({ tenantId, userId }, 'push subscriptions of someone who holds no extension any more removed')
     }

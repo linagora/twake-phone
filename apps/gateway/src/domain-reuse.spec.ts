@@ -107,15 +107,18 @@ describe('a mail domain that passes from a deleted organisation to a new one', (
     expect((await as('new', 'POST', '/people/lookup', { number: '101' })).json()).toMatchObject({ person: { name: 'Alice After' } })
   })
 
-  it('never gives the new organisation the browser the deleted one still has: another subscription of it is taken', async () => {
-    const { store, as, handOver } = await setup()
+  it('gives the new organisation a browser of the deleted one, which keeps none, and never while the old one is only suspended', async () => {
+    const { store, seats, member, as, handOver } = await setup()
     const browser = service.subscribe()
     expect((await as('old', 'POST', '/me/push-subscriptions', browser)).statusCode).toBe(201)
-    await handOver()
+    await seats('old', 0, '2026-12-02T10:00:00.000Z')
+    await seats('new', 5, '2026-12-02T10:01:00.000Z')
+    await member('created', 'new', '2026-12-02T10:02:00.000Z', { extension: '101' })
     const refused = await as('new', 'POST', '/me/push-subscriptions', browser)
     expect([refused.statusCode, refused.json().code]).toEqual([409, 'PUSH_SUBSCRIPTION_TAKEN'])
-    expect((await as('new', 'POST', '/me/push-subscriptions', service.subscribe())).statusCode).toBe(201)
-    expect(await store.listPushUsers('new')).toEqual(['alice'])
+    await handOver()
+    expect((await as('new', 'POST', '/me/push-subscriptions', browser)).statusCode).toBe(201)
+    expect([await store.listPushUsers('old'), await store.listPushUsers('new')]).toEqual([[], ['alice']])
   })
 
   it('starts the language of a person again: the one of the same address before is not theirs', async () => {

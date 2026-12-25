@@ -1,5 +1,6 @@
 import { readPlatformQueue, type PlatformQueueClient, type PlatformQueueOptions } from './platform-queue.js'
 import type { StoredOpensipsConfig } from './providers.js'
+import { forgetBrowsers } from './push.js'
 import type { ProviderRegistry } from './registry.js'
 import type { ProviderRecord, Store } from './store/types.js'
 
@@ -86,6 +87,7 @@ export class OrganisationPhones {
       changed = true
     }
     await this.follow()
+    if (event === 'b2b.organization.deleted') await forgetBrowsers(store, tenantId, await store.listPushUsers(tenantId))
     // Each time, not only when it changed: a crash after the record was suspended left the domain served.
     if (!has) {
       try {
