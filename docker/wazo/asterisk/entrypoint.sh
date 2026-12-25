@@ -19,6 +19,8 @@
 #                      and MixMonitor; Originate (the recording notice, a supervisor's call), nothing else
 #   WAZO_ARI_PASSWORD  the password of the ARI account of wazo-calld and wazo-confd (this stack's own, as in theirs)
 #   WAZO_DB            Wazo's database (ip:port, 127.0.0.1:54330 by default), WAZO_DB_PASSWORD its password
+#   WAZO_BUS           Wazo's bus (RabbitMQ, ip:port, 127.0.0.1:5672 by default), WAZO_BUS_PASSWORD the password of its
+#                      account, wazo
 #   VOICEMAIL_MAX_CALL_SEC
 #                      the longest a call to a mailbox lasts, Asterisk's side (300 s by default, OpenSIPS's too)
 #
@@ -44,15 +46,17 @@ set -euo pipefail
 : "${WAZO_ARI_PASSWORD:=twake-wazo-dev-only-ari}"
 : "${WAZO_DB:=127.0.0.1:54330}"
 : "${WAZO_DB_PASSWORD:=twake-wazo-dev-only-db}"
+: "${WAZO_BUS:=127.0.0.1:5672}"
+: "${WAZO_BUS_PASSWORD:=twake-wazo-dev-only-bus}"
 : "${VOICEMAIL_MAX_CALL_SEC:=300}"
 
 ip_port='^([0-9]{1,3}\.){3}[0-9]{1,3}:[0-9]{1,5}$'
-for v in WAZO_SIP_LISTEN WAZO_OPENSIPS WAZO_CONFGEND WAZO_DB; do
+for v in WAZO_SIP_LISTEN WAZO_OPENSIPS WAZO_CONFGEND WAZO_DB WAZO_BUS; do
   [[ ${!v} =~ $ip_port ]] || { echo "$v must be ip:port (got ${!v})" >&2; exit 1; }
 done
 [[ $WAZO_RTP_ADDRESS =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || { echo "WAZO_RTP_ADDRESS must be an IPv4 address" >&2; exit 1; }
 [[ $WAZO_RTP_MIN =~ ^[0-9]+$ && $WAZO_RTP_MAX =~ ^[0-9]+$ && $WAZO_RTP_MIN -lt $WAZO_RTP_MAX ]] || { echo "WAZO_RTP_MIN and WAZO_RTP_MAX must be ports, the first below the second" >&2; exit 1; }
-for v in WAZO_AMI_PASSWORD WAZO_SYSCONFD_AMI_PASSWORD WAZO_GATEWAY_AMI_PASSWORD WAZO_GATEWAY_ORIGINATE_PASSWORD WAZO_ARI_PASSWORD WAZO_DB_PASSWORD; do
+for v in WAZO_AMI_PASSWORD WAZO_SYSCONFD_AMI_PASSWORD WAZO_GATEWAY_AMI_PASSWORD WAZO_GATEWAY_ORIGINATE_PASSWORD WAZO_ARI_PASSWORD WAZO_DB_PASSWORD WAZO_BUS_PASSWORD; do
   [[ ${!v} =~ ^[A-Za-z0-9._-]{8,64}$ ]] || { echo "$v: 8 to 64 letters, digits, '.', '_' or '-'" >&2; exit 1; }
 done
 [[ $VOICEMAIL_MAX_CALL_SEC =~ ^[0-9]{2,4}$ && $VOICEMAIL_MAX_CALL_SEC -ge 30 && $VOICEMAIL_MAX_CALL_SEC -le 3600 ]] || { echo "VOICEMAIL_MAX_CALL_SEC must be 30 to 3600 seconds" >&2; exit 1; }
@@ -292,6 +296,16 @@ Servername = ${WAZO_DB%:*}
 Port = ${WAZO_DB#*:}
 EOF
 sed -i -E "s/^password[[:space:]]*=>.*/password => ${WAZO_DB_PASSWORD}/" /etc/asterisk/res_odbc.d/01-wazo.conf
+
+# Wazo's bus, with this stack's account: Asterisk keeps a file open for each login RabbitMQ refuses. The password is in
+# the URL: given in the `password` option instead, RabbitMQ refuses the login.
+cat > /etc/asterisk/amqp.d/01-wazo.conf <<EOF
+[general]
+
+[wazo]
+type = connection
+url = amqp://wazo:${WAZO_BUS_PASSWORD}@${WAZO_BUS}
+EOF
 
 # The mailboxes: wazo-calld reads them under its own account (www-data), as the files Asterisk makes are (0644).
 install -d -o asterisk -g asterisk -m 0755 /var/spool/asterisk/voicemail

@@ -5245,6 +5245,17 @@ try {
     failed = true
     console.error('the log of wazo-sysconfd not read or not settled:', err)
   }
+  // Asterisk published its events on the bus in the whole run: a login RabbitMQ refuses is only in Asterisk's log.
+  try {
+    const refused = execFileSync('docker', ['compose', '-f', fileURLToPath(new URL('../../../docker/docker-compose.sip.yml', import.meta.url)), 'logs', '--no-log-prefix', '--since', RUN_START, 'wazo-asterisk'], { encoding: 'utf8', timeout: 30_000, maxBuffer: 64 * 1024 * 1024 }).split('\n').filter(l => /Error logging into AMQP|Failed to get an AMQP connection/.test(l))
+    if (refused.length) {
+      failed = true
+      console.error(`Asterisk could not publish on the bus (${refused.length} lines):\n${refused.slice(0, 5).join('\n')}`)
+    }
+  } catch (err) {
+    failed = true
+    console.error('the log of Asterisk not read:', err)
+  }
   await db.end()
 }
 process.exit(failed ? 1 : 0)
