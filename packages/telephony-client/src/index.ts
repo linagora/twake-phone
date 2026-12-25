@@ -285,6 +285,15 @@ export type AdminAlert = TelephonyAlert & {
 }
 
 /**
+ * The mailboxes held back: `park` to set aside with their messages, `remove` to remove for good, out of `of`; `release`
+ * once an administrator confirmed and until it is applied.
+ */
+export interface HeldBackMailboxes {
+  heldBack?: { park?: number; remove?: number; of: number }
+  release?: { by: string; at: string }
+}
+
+/**
  * A subscription to the events of the organisation (step 10a): where they are sent, which ones. `deliverable`: false
  * when its domain is no longer allowed (nothing is sent to it then). Its secret is never read back.
  */
@@ -683,6 +692,19 @@ export class TelephonyClient {
    */
   acknowledgeAlert(id: string, lastAt: string, count: number) {
     return this.request<AdminAlert>(`/admin/alerts/${encodeURIComponent(id)}/acknowledge`, { method: 'POST', body: JSON.stringify({ lastAt, count }) })
+  }
+
+  /** The mailboxes held back, too many at once, until an administrator confirms. */
+  getHeldBackMailboxes() {
+    return this.request<HeldBackMailboxes>('/admin/voicemail')
+  }
+
+  /**
+   * Confirms what is held back, with the counts that were read: refused (409 VOICEMAIL_HELD_CHANGED) when they are no
+   * longer those, and (409 VOICEMAIL_NOTHING_HELD) when nothing is held. Applied at the next synchronisation.
+   */
+  releaseHeldBackMailboxes({ park, remove, of }: NonNullable<HeldBackMailboxes['heldBack']>) {
+    return this.request<{ release: 'asked' }>('/admin/voicemail/release', { method: 'POST', body: JSON.stringify({ park, remove, of }) })
   }
 
   getMediaSession(signal?: AbortSignal) {
