@@ -33,45 +33,50 @@ export interface MemberErasureOptions {
  * back. The messages of their mailbox and the recordings of their calls follow their own settings.
  */
 export class MemberErasure {
+  /** Those a round of this Gateway could not finish (a failure, a room under way): the others go first at the next ones. */
+  private readonly unfinished = new Set<string>()
+
   constructor(private readonly opts: MemberErasureOptions) {}
 
   /** One round, to run on one Gateway at a time. Returns how many members it erased. */
   async round(): Promise<number> {
     const { store, log } = this.opts
     const now = (this.opts.now ?? Date.now)()
-    let left = this.opts.batch ?? 20
     let erased = 0
+    const due: { tenantId: string; key: string; record: MemberRecord; since: number; unchanged: { key: string; value: unknown }[] }[] = []
     for (const tenantId of await store.tenantsWithState(MEMBER)) {
-      if (left <= 0) break
       let start = ((await store.getOperatorState(tenantId, ERASURE_START)) as { at?: number } | undefined)?.at
       if (typeof start !== 'number') {
         start = now
         await store.putOperatorState(tenantId, ERASURE_START, { at: start })
       }
       const organisation = (await store.getOperatorState(tenantId, ORGANISATION)) as { at?: number; deleted?: boolean } | undefined
-      const due: { key: string; record: MemberRecord; since: number; unchanged: { key: string; value: unknown }[] }[] = []
       for (const { key, value } of await store.listOperatorState(tenantId, MEMBER)) {
         const record = value as MemberRecord
         if (!record.deleted && !organisation?.deleted) continue
         const since = (record.deleted ? record.at?.account : organisation?.at) ?? 0
         if (record.erased === since || Math.max(since, start) + this.opts.days * DAY_MS > now) continue
-        due.push({ key, record, since, unchanged: [{ key, value }, ...(record.deleted ? [] : [{ key: ORGANISATION, value: organisation }])] })
+        due.push({ tenantId, key, record, since, unchanged: [{ key, value }, ...(record.deleted ? [] : [{ key: ORGANISATION, value: organisation }])] })
       }
-      for (const { key, record, since, unchanged } of due.sort((a, b) => a.since - b.since).slice(0, left)) {
-        left--
-        const userId = key.slice(MEMBER.length)
-        try {
-          const rooms = [...(await store.listConferences(tenantId, userId)).map(c => c.meetingId), ...(await store.listVisios(tenantId, userId)).map(v => v.meetRoom)]
-          const keep = rooms.length && this.opts.openRooms ? [...(await this.opts.openRooms(tenantId, rooms))] : []
-          const done = await store.eraseLeft(tenantId, userId, { while: unchanged, keep, mark: { key, value: { ...record, erased: since } } })
-          // They came back, or were told of again, meanwhile: nothing was erased.
-          if (!done) continue
-          this.opts.onErased?.(tenantId, userId)
-          log?.info({ tenantId, ...done }, done.roomsKept ? 'member erasure: erased but the rooms under way, which wait for a later round' : 'member erasure: what a deleted member left is erased')
-          erased++
-        } catch (err) {
-          log?.error({ err, tenantId }, 'member erasure: not erased, tried again at the next round')
-        }
+    }
+    const id = (d: { tenantId: string; key: string }) => `${d.tenantId}\u0000${d.key}`
+    const waited = (d: { tenantId: string; key: string }) => Number(this.unfinished.has(id(d)))
+    for (const d of due.sort((a, b) => waited(a) - waited(b) || a.since - b.since).slice(0, this.opts.batch ?? 20)) {
+      const { tenantId, key, record, since, unchanged } = d
+      const userId = key.slice(MEMBER.length)
+      this.unfinished.add(id(d))
+      try {
+        const rooms = [...(await store.listConferences(tenantId, userId)).map(c => c.meetingId), ...(await store.listVisios(tenantId, userId)).map(v => v.meetRoom)]
+        const keep = rooms.length && this.opts.openRooms ? [...(await this.opts.openRooms(tenantId, rooms))] : []
+        const done = await store.eraseLeft(tenantId, userId, { while: unchanged, keep, mark: { key, value: { ...record, erased: since } } })
+        if (!done?.roomsKept) this.unfinished.delete(id(d))
+        // They came back, or were told of again, meanwhile: nothing was erased.
+        if (!done) continue
+        this.opts.onErased?.(tenantId, userId)
+        log?.info({ tenantId, ...done }, done.roomsKept ? 'member erasure: erased but the rooms under way, which wait for a later round' : 'member erasure: what a deleted member left is erased')
+        erased++
+      } catch (err) {
+        log?.error({ err, tenantId }, 'member erasure: not erased, tried again at a later round')
       }
     }
     return erased

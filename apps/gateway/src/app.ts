@@ -41,7 +41,7 @@ import { LiveIntegrations, publicIntegration, sealOperator, sealVoicemail, type 
 import { TrunkAddressWatch, type TrunkAddresses } from './trunk-addresses.js'
 import { TrunkWatch } from './trunk-health.js'
 import { MemberErasure } from './member-erasure.js'
-import { OPERATOR_KEPT_MS,OperatorRoundError, OperatorSync, askKey, erasedNumbersOf, type OperatorRemoval, type OperatorRestoreRefusal } from './operator.js'
+import { OPERATOR_KEPT_MS, OperatorRoundError, OperatorSync, askKey, erasedNumbersOf, type OperatorRemoval, type OperatorRestoreRefusal } from './operator.js'
 import { e164Of } from './e164.js'
 import { encrypt } from './crypto.js'
 import { newWebhookSecret, parseWebhookDomains } from './webhook-delivery.js'

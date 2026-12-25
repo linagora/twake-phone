@@ -935,8 +935,8 @@ describe('the transcription of the messages and the notices in Chat (step 11b)',
 const EXTENSION: Record<string, string> = { jean: '102', bob: '103' }
 
 /** VoicemailTranscripts on its own, its lease in the test's hands: Jean's mailbox, or those of `holders`. */
-const unit = async (o: Partial<VoicemailTranscriptsOptions> & { transcribe?: TranscriptionProvider['transcribe']; hs?: ReturnType<typeof homeserver>; queueMax?: number; holders?: string[] } = {}) => {
-  const store = new MemoryStore()
+const unit = async (o: Partial<VoicemailTranscriptsOptions> & { transcribe?: TranscriptionProvider['transcribe']; hs?: ReturnType<typeof homeserver>; queueMax?: number; holders?: string[]; clock?: () => number } = {}) => {
+  const store = new MemoryStore(o.clock)
   const taken = await store.takeWebhookLease('voicemail:A', 'gw_1', 60_000)
   const lease: FencedLease = { role: 'voicemail:A', holder: 'gw_1', generation: taken!.generation }
   const boxes = mailboxes()
@@ -1398,16 +1398,20 @@ describe('VoicemailTranscripts', () => {
     const m2 = (await u.store.listTranscripts('A', 'jean', ['m2']))[0]!
     expect(m2).toMatchObject({ status: 'pending', notice: 'pending' })
     expect(Date.parse(m2.nextAt)).toBeGreaterThan(Date.now() + 60_000)
-    expect(await u.store.dueTranscripts('A', 'notice', 10, 0)).toEqual([])
+    // With the wait of the unit: past a wait of 0, a row not transcribed yet is due for its notice.
+    expect(await u.store.dueTranscripts('A', 'notice', 10, 600_000)).toEqual([])
   })
 
   it('transcribes and tells the others\' messages however many rows of an unreadable mailbox are due (third review)', async () => {
     const hs = homeserver()
-    const u = await unit({ hs, holders: ['jean', 'bob'], noticeWaitMs: 1 })
+    // The store's clock, moved by the test: Jean's rows are past the wait of a notice, Bob's is not, whatever the time
+    // its transcription takes (past the wait, a notice leaves without its text and is completed after: two events).
+    let ahead = 0
+    const u = await unit({ hs, holders: ['jean', 'bob'], noticeWaitMs: 10_000, clock: () => Date.now() + ahead })
     u.boxes.state.failing.add('jean')
     for (let i = 1; i <= 20; i++) await u.add(`m${i}`)
     await u.t.settled('A')
-    await sleep(5)
+    ahead = 20_000
     await u.add('b1', 'bob')
     await u.t.settled('A')
     expect((await u.store.listTranscripts('A', 'bob')).map(r => [r.messageId, r.status, r.notice])).toEqual([['b1', 'done', 'sent']])
