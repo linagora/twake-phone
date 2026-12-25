@@ -1070,6 +1070,17 @@ describe('the administration screens (step 7)', () => {
     expect(text()).toContain('32 profils au plus')
   })
 
+  it('keeps the name of a threshold in sight once it is filled', async () => {
+    admin()
+    await render('/admin/limits', <Limits />)
+    choose($('#limits-national-callsPerMinute-mode'), 'custom')
+    type($('#limits-national-callsPerMinute'), '9')
+    type($('#limits-national-callsPerMinute-critical'), '30')
+    expect($('label[for="limits-national-callsPerMinute"]')?.textContent).toBe('Alerte')
+    expect($('label[for="limits-national-callsPerMinute-critical"]')?.textContent).toBe('Refus')
+    expect($('#limits-national-callsPerMinute')?.getAttribute('aria-label')).toBe("Appels par minute : seuil d'alerte (vide : aucun)")
+  })
+
   it('sends the caps with the version read; changed meanwhile, shows them as they are now and says what was typed, never sending it (review 7 n°1; review 7 ter n°2)', async () => {
     // A opens the page: 10 calls at once for the organisation.
     const getOutbound = vi.fn(async () => outbound({ policy: { caps: { concurrent: 10 } } }))

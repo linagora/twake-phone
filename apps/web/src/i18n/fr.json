@@ -591,7 +591,7 @@
   "admin.fraud.concurrentCalls": "Appels simultanés",
   "admin.fraud.sequentialCalls": "Appels de suite au même numéro",
   "admin.fraud.callSeconds": "Durée d'un appel (secondes)",
-  "admin.fraud.default": "Par défaut (alerte : {warning}, refus : {critical})",
+  "admin.fraud.default": "Défaut (alerte : {warning}, refus : {critical})",
   "admin.fraud.custom": "Personnalisé",
   "admin.fraud.noLevel": "aucun",
   "admin.fraud.warning": "Alerte",
