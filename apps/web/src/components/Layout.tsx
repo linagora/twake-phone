@@ -1,5 +1,5 @@
 import { Eye, Gear, History, Shield, Sound, Telephone } from '@linagora/twake-icons'
-import { Container, Nav, NavIcon, NavItem, NavText, Sidebar } from '@linagora/twake-mui'
+import { Container, Nav, NavIcon, NavItem, NavText, Sidebar, useBreakpoints } from '@linagora/twake-mui'
 import { useEffect, useMemo, useRef } from 'react'
 import { Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { adminSectionOf } from '../admin/sections.js'
@@ -25,12 +25,15 @@ const LINKS: [string, Key, typeof Telephone][] = [
   ['/settings', 'nav.settings', Gear],
   ['/admin', 'nav.admin', Shield]
 ]
+/** What the bottom bar of a small screen shows of the long names: up to six links are side by side there. */
+const SHORT: Partial<Record<Key, Key>> = { 'nav.voicemail': 'nav.voicemailShort', 'nav.admin': 'nav.adminShort' }
 
 export const Layout = () => {
   const { t } = useT()
   const { signOut } = useAuth()
   const { me, client, onConnected, onEvent } = useGateway()
   const phone = usePhone()
+  const { isDesktop } = useBreakpoints()
   const push = useMemo(() => browserPush(), [])
   const navigate = useNavigate()
   // The mailbox (step 11a) shows only where the platform has one for this person (capability `voicemail`), with the
@@ -102,11 +105,12 @@ export const Layout = () => {
             {links.map(([to, key, icon]) => (
               <NavItem
                 key={to}
+                sx={theme => ({ [theme.breakpoints.down('sm')]: { mx: '4px' } })}
                 {...(to === '/voicemail' && voicemail.unread ? { badge: <span aria-hidden="true" data-testid="voicemail-unread">{voicemail.unread}</span> } : {})}
               >
-                <NavRouteLink to={to} end={to === '/'} {...(to === '/voicemail' && voicemail.unread ? { 'aria-label': t(voicemail.unread === 1 ? 'nav.voicemailUnreadOne' : 'nav.voicemailUnread', { count: voicemail.unread }) } : {})}>
+                <NavRouteLink to={to} end={to === '/'} {...(to === '/voicemail' && voicemail.unread ? { 'aria-label': t(voicemail.unread === 1 ? 'nav.voicemailUnreadOne' : 'nav.voicemailUnread', { count: voicemail.unread }) } : { 'aria-label': t(key) })}>
                   <NavIcon icon={icon} />
-                  <NavText>{t(key)}</NavText>
+                  <NavText>{t((!isDesktop && SHORT[key]) || key)}</NavText>
                 </NavRouteLink>
               </NavItem>
             ))}

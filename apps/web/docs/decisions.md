@@ -287,3 +287,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: these tables scrolled sideways, on a phone for the three of them and on a large screen for the alerts, whose button was then out of view.
 - Scope: `apps/web` (`pages/admin/Alerts.tsx`, `pages/admin/Rights.tsx`, `pages/admin/Webhooks.tsx`).
+
+## 2026-12-25, [UI] Supervision has lists, and one title size on every page
+
+- Decision: the calls in progress and the journal of the supervision are lists, as the recordings of the same page: the person first, then the facts on one line, then the buttons. Below the `md` width the title of the dialer has the size of the other page titles. The bottom bar shows a short name for Administration and for the voicemail; a screen reader still gets the full one.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: follows "The administration has open lists on a small screen, and one kind of row" (2026-12-24). A table of five columns scrolls sideways on a phone, and its buttons are out of the screen. With five links in the bottom bar, the last name was cut.
+- Scope: `apps/web` (`pages/Supervision.tsx`, `pages/Dialer.tsx`, `ds/Panel`, `components/Layout.tsx`).
