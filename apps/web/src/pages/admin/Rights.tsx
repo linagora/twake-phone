@@ -273,7 +273,7 @@ export const Rights = () => {
   if (!settings)
     return (
       <Section id="rights" title={t('admin.nav.rights')}>
-        <Typography component="p" gutterBottom>
+        <Typography component="p" className="u-mb-1">
           {t('admin.rights.help')}
         </Typography>
         <ReadState ready={false} problem={unread} onRetry={retry} />
@@ -298,7 +298,7 @@ export const Rights = () => {
   return (
     <>
       <Section id="rights" title={t('admin.nav.rights')}>
-        <Typography component="p" gutterBottom>
+        <Typography component="p" className="u-mb-1">
           {t('admin.rights.help')}
         </Typography>
         <ReadState ready problem={unread} onRetry={retry} />
@@ -400,7 +400,7 @@ export const Rights = () => {
         <NoteLine note={note} />
       </Section>
       <Section id="rights-people" title={t('admin.rights.people')}>
-        <Typography component="p" gutterBottom>
+        <Typography component="p" className="u-mb-1">
           {t('admin.rights.peopleHelp')}
         </Typography>
         {users.length ? (

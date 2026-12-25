@@ -623,6 +623,8 @@ try {
         const names = await select.locator('option').allTextContents()
         expectEqual(names.length, 9, `sections in the select at ${width} px`)
         for (const name of names) {
+          // As a person does: selectOption alone leaves the focus where it was.
+          await select.focus()
           await select.selectOption({ label: name })
           await page.getByRole('heading', { level: 2, name, exact: true }).first().waitFor()
           expectEqual(await page.evaluate(() => document.activeElement?.id), 'admin-section', `focus kept on the select at ${name}`)

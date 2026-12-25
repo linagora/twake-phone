@@ -287,7 +287,7 @@ export const Limits = () => {
   if (!settings || !form)
     return (
       <Section id="limits" title={t('admin.nav.limits')}>
-        <Typography component="p" gutterBottom>
+        <Typography component="p" className="u-mb-1">
           {t('admin.limits.help')}
         </Typography>
         <ReadState ready={false} problem={unread} onRetry={retry} />
@@ -295,7 +295,7 @@ export const Limits = () => {
     )
   return (
     <Section id="limits" title={t('admin.nav.limits')}>
-      <Typography component="p" gutterBottom>
+      <Typography component="p" className="u-mb-1">
         {t('admin.limits.help')}
       </Typography>
       <ReadState ready problem={unread} onRetry={retry} />
