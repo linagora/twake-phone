@@ -163,23 +163,29 @@ describe.each(stores)('what a deleted member left (%s)', (_, open) => {
   it('erases at the next round with a delay of 0, and a few members a round', async () => {
     const { store, clock, said, keeps } = await setup(open, 0)
     const erasure = new MemberErasure({ store, days: 0, batch: 1, now: () => clock.now })
-    await said('deleted', 'alice', T0 - DAY)
-    await said('deleted', 'bob', T0 - 2 * DAY)
+    // A round takes the oldest of the whole database, which the tests share: these two tests date theirs before
+    // everybody else's, each at its own dates, and leave nobody to erase behind them.
+    await said('deleted', 'alice', T0 - 5 * DAY)
+    await said('deleted', 'bob', T0 - 6 * DAY)
     expect(await erasure.round()).toBe(1)
     expect([await keeps('alice'), await keeps('bob')]).toEqual([ALL, NOTHING])
+    expect(await erasure.round()).toBe(1)
+    expect(await keeps('alice')).toEqual(NOTHING)
   })
 
   it('tries the others before a member a round could not finish, whose room never ends', async () => {
     const { store, tenantId, clock, said, keeps } = await setup(open, 0)
     const erasure = new MemberErasure({ store, days: 0, batch: 1, now: () => clock.now, openRooms: async () => new Set([`room-${tenantId}-alice`]) })
-    await said('deleted', 'alice', T0 - 2 * DAY)
-    await said('deleted', 'bob', T0 - DAY)
+    await said('deleted', 'alice', T0 - 4 * DAY)
+    await said('deleted', 'bob', T0 - 3 * DAY)
     await erasure.round()
     expect([await keeps('alice'), await keeps('bob')]).toEqual([{ ...NOTHING, rooms: 1 }, ALL])
     await erasure.round()
     expect(await keeps('bob')).toEqual(NOTHING)
     // Nobody else is due: the one who waits is tried again.
     expect(await erasure.round()).toBe(1)
+    await new MemberErasure({ store, days: 0, batch: 1, now: () => clock.now }).round()
+    expect(await keeps('alice')).toEqual(NOTHING)
   })
 })
 
