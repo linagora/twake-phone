@@ -474,3 +474,11 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: the end of a name can be what tells two people apart, and a touch screen has no tooltip to show it.
 - Scope: `apps/web` (`components/CallPanel.tsx`).
+
+## 2026-12-25, [UX] The settings and the dialer ask again until they have an answer
+
+- Decision: the forward of calls, the emergency site, the notifications of this browser and what the platform can call are asked again, by themselves, while the service does not answer. The error stays on screen meanwhile and goes with the first answer. After that they are not read again while the page is open, so nothing being typed is replaced.
+- "Not offered here" (a 404) is an answer: nothing is shown and nothing is asked again.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: an outage as the page opened left an error, or a missing section, until the page was loaded again.
+- Scope: `apps/web` (`useUntilRead.ts`, `pages/CallRulesSettings.tsx`, `pages/NotificationSettings.tsx`, `pages/Dialer.tsx`).

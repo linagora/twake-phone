@@ -1,5 +1,5 @@
 import { Alert, Button, FormControl, Stack, TextField, Typography } from '@linagora/twake-mui'
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
+import { useCallback, useState, type FormEvent, type ReactNode } from 'react'
 import { chosenStatus, DEFAULT_DELAY_SEC, DELAY_SEC, delayValid, formFromRules, fromLocalInput, refusalKey, rulesFromForm, statusOptions, timedStatus, toLocalInput, type ChosenStatus, type ForwardingForm } from '../callRules.js'
 import { formatNumber } from '../format.js'
 import { Legend } from '../ds/Legend/Legend.js'
@@ -7,6 +7,7 @@ import { SettingsSection } from '../ds/SettingsSection/SettingsSection.js'
 import { useGateway } from '../gateway.js'
 import { useT } from '../i18n/useT.js'
 import { useMyPresence } from '../presence.js'
+import { useUntilRead } from '../useUntilRead.js'
 
 type Note = { kind: 'ok' | 'error'; text: string } | null
 
@@ -156,37 +157,23 @@ const EMPTY: ForwardingForm = { always: '', busy: '', noAnswer: '', delaySec: St
 export const ForwardingSettings = () => {
   const { t } = useT()
   const { client, me } = useGateway()
-  const [available, setAvailable] = useState<boolean | null>(null)
-  const [form, setForm] = useState<ForwardingForm>(EMPTY)
-  const [loaded, setLoaded] = useState(false)
+  const [changed, setForm] = useState<ForwardingForm | null>(null)
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<Note>(null)
   const extension = me?.extension
-  useEffect(() => {
-    if (!extension) return
-    let cancelled = false
-    client
-      .getCapabilities()
-      .then(async caps => {
-        if (cancelled) return
-        setAvailable(!!caps.forwarding)
-        if (!caps.forwarding) return
-        const rules = await client.getForwarding()
-        if (cancelled) return
-        setForm(formFromRules(rules))
-        setLoaded(true)
-      })
-      .catch(err => {
-        if (cancelled) return
-        if (absent(err)) setAvailable(false)
-        else setNote({ kind: 'error', text: t('settings.forwardingLoadError') })
-      })
-    return () => {
-      cancelled = true
+  const read = useCallback(async () => {
+    if (!extension) return null
+    try {
+      return (await client.getCapabilities()).forwarding ? formFromRules(await client.getForwarding()) : null
+    } catch (err) {
+      if (absent(err)) return null
+      throw err
     }
-  }, [client, extension, t])
-  if (!extension || available === false) return null
-  const set = (key: keyof ForwardingForm) => (e: { target: { value: string } }) => setForm(f => ({ ...f, [key]: e.target.value }))
+  }, [client, extension])
+  const { value: rules, error } = useUntilRead(read)
+  if (!extension || rules === null || (!rules && !error)) return null
+  const form = changed ?? rules ?? EMPTY
+  const set = (key: keyof ForwardingForm) => (e: { target: { value: string } }) => setForm({ ...form, [key]: e.target.value })
   const save = async (e: FormEvent) => {
     e.preventDefault()
     setNote(null)
@@ -219,7 +206,7 @@ export const ForwardingSettings = () => {
   )
   return (
     <SettingsSection id="forwarding" title={t('settings.forwarding')} hint={t('settings.forwardingHint')}>
-      {loaded ? (
+      {rules ? (
         <form onSubmit={e => void save(e)}>
           {field('always', 'settings.forwardAlways')}
           {field('busy', 'settings.forwardBusy')}
@@ -245,7 +232,7 @@ export const ForwardingSettings = () => {
           </Stack>
         </form>
       ) : null}
-      <Outcome note={note} />
+      <Outcome note={error ? { kind: 'error', text: t('settings.forwardingLoadError') } : note} />
     </SettingsSection>
   )
 }
@@ -257,26 +244,24 @@ export const ForwardingSettings = () => {
 export const EmergencySiteSettings = () => {
   const { t } = useT()
   const { client } = useGateway()
-  const [state, setState] = useState<{ enabled: boolean; site?: { name: string; address: string; number: string } } | 'error' | null>(null)
-  useEffect(() => {
-    let cancelled = false
-    client
-      .getEmergencySite()
-      .then(r => !cancelled && setState(r))
-      .catch(err => !cancelled && setState(absent(err) ? { enabled: false } : 'error'))
-    return () => {
-      cancelled = true
+  const read = useCallback(async () => {
+    try {
+      return await client.getEmergencySite()
+    } catch (err) {
+      if (absent(err)) return { enabled: false, site: undefined }
+      throw err
     }
   }, [client])
-  if (state === null || (state !== 'error' && !state.enabled)) return null
+  const { value, error } = useUntilRead(read)
+  if (!value?.enabled && !error) return null
   return (
     <SettingsSection id="emergency" title={t('settings.emergency.title')}>
-      {state === 'error' ? (
+      {value ? (
+        <Typography component="p">{value.site ? t('settings.emergency.site', { ...value.site, number: formatNumber(value.site.number) }) : t('settings.emergency.none')}</Typography>
+      ) : (
         <Alert severity="error" role="alert">
           {t('settings.emergency.error')}
         </Alert>
-      ) : (
-        <Typography component="p">{state.site ? t('settings.emergency.site', { ...state.site, number: formatNumber(state.site.number) }) : t('settings.emergency.none')}</Typography>
       )}
     </SettingsSection>
   )

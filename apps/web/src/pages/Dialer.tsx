@@ -1,6 +1,6 @@
 import { Telephone } from '@linagora/twake-icons'
 import { Alert, Button, IconButton, SvgIcon } from '@linagora/twake-mui'
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { formatNumber, isEmergencyNumber, toDialTarget } from '@twake/telephony-client'
 import { useGateway } from '../gateway.js'
@@ -9,6 +9,7 @@ import { describeCallError, describeReason } from '../components/callErrors.js'
 import { tellIfWaiting } from '../microphoneWait.js'
 import { usePhone } from '../softphone.js'
 import { usePeopleField } from '../usePeopleField.js'
+import { useUntilRead } from '../useUntilRead.js'
 import { PeopleResults } from '../components/PeopleResults.js'
 import { CallButton } from '../ds/CallButton/CallButton.js'
 import { BackspaceIcon, CallRow, Key, Keypad, NumberField } from '../ds/Keypad/Keypad.js'
@@ -55,10 +56,24 @@ export const Dialer = () => {
   const { form, field, search, searchable, searching, toFirstFound, onEscape } = usePeopleField(number, () => typed(''))
   // One call at a time: the browser may be asking for the microphone.
   const [placing, setPlacing] = useState(false)
+  const capabilities = useUntilRead(
+    useCallback(
+      () =>
+        client.getCapabilities().then(
+          caps => ({ outbound: !!caps.calling?.outbound, onPhone: !!caps.clickToCall }),
+          (err: unknown) => {
+            // 404 is the Gateway saying "no telephony provider on this platform": calling is not configured, which is not an error.
+            if (err instanceof Error && /Gateway 404 /.test(err.message)) return { outbound: false, onPhone: false }
+            throw err
+          }
+        ),
+      [client]
+    )
+  )
   // The Gateway can place the call for us (click-to-call) or the browser does it itself (softphone registered).
-  const [gatewayCalls, setGatewayCalls] = useState<boolean | null>(null)
+  const gatewayCalls = capabilities.value?.outbound
   // Click-to-call (ADR 0033): the Gateway can also ring the person's own phone (desk phone, Linphone) and have it call.
-  const [onPhone, setOnPhone] = useState(false)
+  const onPhone = !!capabilities.value?.onPhone
   // One click-to-call at a time: a second click would ring the phone twice.
   const [ringing, setRinging] = useState(false)
   // The dialer places the first call; a second one (a consultation before a transfer) is placed from the call panel.
@@ -71,7 +86,8 @@ export const Dialer = () => {
   // Said as soon as the number is there: the Call button is off, and nothing else would answer the person.
   const emergencyElsewhere = isEmergencyNumber(number.trim()) && !canCall && (suspended || (phone.state !== 'connecting' && phone.state !== 'registered')) && !ringing
   const noCalls = gatewayCalls === false && phone.state === 'off'
-  const [status, setStatus] = useState<{ kind: 'info' | 'error'; text: string } | null>(null)
+  const [told, setStatus] = useState<{ kind: 'info' | 'error'; text: string } | null>(null)
+  const status = told ?? (capabilities.error ? { kind: 'error' as const, text: t('dialer.capabilitiesFailed', { reason: describeReason(capabilities.error, t) }) } : null)
   const callButton = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     if (!focusCall.current || !canCall) return
@@ -79,29 +95,6 @@ export const Dialer = () => {
     callButton.current?.focus()
     // params: the same link twice on a keypad already shown changes neither the number nor canCall.
   }, [number, canCall, params])
-
-  useEffect(() => {
-    let cancelled = false
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- an older message goes as the capabilities are asked again
-    setStatus(null)
-    client
-      .getCapabilities()
-      .then(caps => {
-        if (cancelled) return
-        setGatewayCalls(!!caps.calling?.outbound)
-        setOnPhone(!!caps.clickToCall)
-      })
-      .catch((err: unknown) => {
-        if (cancelled) return
-        // 404 is the Gateway saying "no telephony provider on this platform": calling is not configured, which is not an error.
-        // Anything else (401, network) is reported as such, and calling stays possible to retry.
-        if (err instanceof Error && /Gateway 404 /.test(err.message)) setGatewayCalls(false)
-        else setStatus({ kind: 'error', text: t('dialer.capabilitiesFailed', { reason: describeReason(err, t) }) })
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [client, t])
 
   const press = (k: string) => {
     setDialed(undefined)

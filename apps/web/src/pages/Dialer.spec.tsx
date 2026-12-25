@@ -13,7 +13,7 @@ const BOB: Person = { name: 'Bob Durand', email: 'bob@example.org' }
 
 const { gateway } = vi.hoisted(() => {
   const features: { peopleSearch?: boolean } = {}
-  return { gateway: { client: { searchPeople: vi.fn<(q: string) => Promise<Person[]>>(), getCapabilities: async () => ({}) }, me: { extension: '101', features } } }
+  return { gateway: { client: { searchPeople: vi.fn<(q: string) => Promise<Person[]>>(), getCapabilities: async () => ({}) }, me: { extension: '101', features }, onConnected: () => () => undefined } }
 })
 let phone: Pick<ReturnType<typeof usePhone>, 'state' | 'calls' | 'call'>
 vi.mock('../gateway.js', () => ({ useGateway: () => gateway }))
@@ -162,6 +162,19 @@ describe('the search of the dialer', () => {
     expect(alerts()).toEqual(['dialer.suspended'])
     await type('112')
     expect(alerts()).toEqual(['call.endedRefusedEmergency 112'])
+    vi.restoreAllMocks()
+  })
+
+  it('says the Gateway does not answer, then calls through it once it does', async () => {
+    const alerts = () => [...host.querySelectorAll('.MuiAlert-message')].map(a => a.textContent)
+    phone.state = 'off'
+    const down = Object.assign(new Error('Gateway 503 on /capabilities'), { status: 503 })
+    vi.spyOn(gateway.client, 'getCapabilities').mockRejectedValueOnce(down).mockResolvedValue({ calling: { outbound: true } })
+    await render('/?number=201')
+    expect(alerts()).toEqual([expect.stringContaining('dialer.capabilitiesFailed')])
+    await act(() => vi.advanceTimersByTimeAsync(60_000))
+    expect(alerts()).toEqual([])
+    expect(host.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(false)
     vi.restoreAllMocks()
   })
 

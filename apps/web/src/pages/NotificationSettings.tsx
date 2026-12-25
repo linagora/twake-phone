@@ -1,10 +1,11 @@
 import { Alert, Button, Stack, Typography } from '@linagora/twake-mui'
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { SettingsSection } from '../ds/SettingsSection/SettingsSection.js'
 import { useGateway } from '../gateway.js'
 import type { Key } from '../i18n/index.js'
 import { useT } from '../i18n/useT.js'
 import { browserPush, disablePush, enablePush, pushStatus, type PushStatus } from '../push.js'
+import { useUntilRead } from '../useUntilRead.js'
 
 const SAYS: Record<PushStatus, Key> = {
   unsupported: 'settings.notificationsUnsupported',
@@ -22,19 +23,12 @@ export const NotificationSettings = ({ userId }: { userId: string }) => {
   const { t } = useT()
   const { client } = useGateway()
   const browser = useMemo(() => browserPush(), [])
-  const [status, setStatus] = useState<PushStatus | null>(null)
+  const [changed, setStatus] = useState<PushStatus | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(false)
-  useEffect(() => {
-    let cancelled = false
-    pushStatus(client, browser, userId)
-      .then(s => !cancelled && setStatus(s))
-      .catch(() => !cancelled && setStatus('unavailable'))
-    return () => {
-      cancelled = true
-    }
-  }, [client, browser, userId])
-  if (status === null || status === 'unavailable') return null
+  const read = useUntilRead(useCallback(() => pushStatus(client, browser, userId), [client, browser, userId]))
+  const status = changed ?? read.value
+  if (!status || status === 'unavailable') return null
   const change = async (on: boolean) => {
     setBusy(true)
     setError(false)

@@ -8,7 +8,8 @@ import { I18nProvider } from '../i18n/useT.js'
 import { EmergencySiteSettings } from './CallRulesSettings.js'
 
 type Gateway = ReturnType<typeof useGateway>
-let gateway: Pick<Gateway, 'client'>
+let gateway: Pick<Gateway, 'client' | 'onConnected'>
+let connected: () => void
 vi.mock('../gateway.js', () => ({ useGateway: () => gateway }))
 vi.mock('../i18n/index.js', async original => (await import('../i18n/plainSpaces.fixture.js')).plainSpaces(original))
 
@@ -19,7 +20,13 @@ describe('the emergency site in the settings (step 6c)', () => {
   let host: HTMLDivElement
   const show = async (getEmergencySite: () => Promise<unknown>, lang = 'fr') => {
     localStorage.setItem('twakephone.lang', lang)
-    gateway = { client: { getEmergencySite } as unknown as Gateway['client'] }
+    gateway = {
+      client: { getEmergencySite } as unknown as Gateway['client'],
+      onConnected: listener => {
+        connected = listener
+        return () => undefined
+      }
+    }
     // The language is read when the provider starts.
     act(() => root.unmount())
     root = createRoot(host)
@@ -63,5 +70,15 @@ describe('the emergency site in the settings (step 6c)', () => {
     expect(host.textContent).toBe('')
     await show(async () => Promise.reject(new Error('down')))
     expect(host.querySelector('[role="alert"]')?.textContent).toContain('Impossible de lire votre site')
+  })
+
+  it('shows the site once the Gateway is back, without the error', async () => {
+    const read = vi.fn(async () => ({ enabled: true })).mockRejectedValueOnce(Object.assign(new Error('x'), { status: 503 }))
+    await show(read)
+    expect(host.querySelector('[role="alert"]')).not.toBeNull()
+    await act(async () => connected())
+    await flush()
+    expect(host.querySelector('[role="alert"]')).toBeNull()
+    expect(host.textContent).toContain('Aucun site ne vous est attribué')
   })
 })
