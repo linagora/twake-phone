@@ -5,19 +5,20 @@ export type CallButtonTone = 'plain' | 'answer' | 'hangup'
 
 const PALETTE = { answer: 'success', hangup: 'error' } as const
 
-/** Green answers, red hangs up; a plain one is filled while on (aria-pressed). */
-export const CallButton = styled(ButtonBase, { shouldForwardProp: prop => prop !== 'tone' })<{ tone?: CallButtonTone }>(({ theme, tone = 'plain' }) => ({
+/** Green answers, red hangs up; a plain one is filled while `on`. */
+export const CallButton = styled(ButtonBase, { shouldForwardProp: prop => prop !== 'tone' && prop !== 'on' })<{ tone?: CallButtonTone; on?: boolean }>(({ theme, tone = 'plain', on }) => ({
   width: 56,
   height: 56,
   borderRadius: '50%',
   transition: theme.transitions.create('background-color', { duration: theme.transitions.duration.shortest }),
   ...(tone === 'plain'
-    ? {
-        color: theme.vars.palette.text.primary,
-        backgroundColor: theme.vars.palette.action.selected,
-        '&:hover': { backgroundColor: theme.vars.palette.action.focus },
-        '&[aria-pressed="true"]': { color: theme.vars.palette.background.default, backgroundColor: theme.vars.palette.text.primary }
-      }
+    ? on
+      ? { color: theme.vars.palette.background.default, backgroundColor: theme.vars.palette.text.primary }
+      : {
+          color: theme.vars.palette.text.primary,
+          backgroundColor: theme.vars.palette.action.selected,
+          '&:hover': { backgroundColor: theme.vars.palette.action.focus }
+        }
     : {
         color: theme.vars.palette.common.white,
         backgroundColor: theme.vars.palette[PALETTE[tone]].dark,
