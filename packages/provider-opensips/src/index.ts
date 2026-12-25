@@ -10,7 +10,7 @@ import type { VoicemailBoxes } from './voicemail-boxes.js'
 import type { WazoLines } from './wazo-lines.js'
 import type { CallFlows } from './call-flows.js'
 import { trunkStatusFrom, type TrunkTables } from './trunks.js'
-import { OpensipsEvents, parseDlgContext, parseDlgList, parseUlDump, type EventsLogger } from './events.js'
+import { OpensipsEvents, parseDlgContext, parseDlgList, parseUlDump, registrantOf, type EventsLogger } from './events.js'
 import { classify } from './numbering.js'
 import { AsyncQueue } from './queue.js'
 import { CallTracker } from './tracker.js'
@@ -706,15 +706,20 @@ export class OpensipsProvider implements TelephonyProvider, MediaProvider {
 
   /**
    * How the tenant's trunks are doing (step 7): OpenSIPS is asked through the MI (`ds_list`, `reg_list`) how it sees
-   * the servers and registrations of the trunks the database holds for the tenant. Undefined without the MI.
+   * the servers and registrations of the trunks the database holds for the tenant. Undefined without the MI. The
+   * registrations are asked for one by one: those of every tenant may not fit in one MI datagram.
    */
   async getTrunkStatus(): Promise<TrunkStatus[] | undefined> {
     if (!this.config.trunks) throw Object.assign(new Error('Trunks are not available on this platform'), { statusCode: 501 })
-    if (!this.events) return undefined
+    if (!this.events || !this.config.events) return undefined
+    const { miUrl, timeoutMs } = this.config.events
     const sets = await this.config.trunks.sets()
     if (!sets.length) return []
-    const [ds, reg] = await Promise.all([this.events.call('ds_list'), sets.some(s => s.aor) ? this.events.call('reg_list').catch((err: unknown) => { if (!isMethodNotFound(err)) throw err }) : Promise.resolve(undefined)])
-    return trunkStatusFrom(sets, ds, reg)
+    const [servers, registrants] = await Promise.all([
+      this.events.call('ds_list'),
+      Promise.all(sets.map(async s => [s.id, s.registration && (await registrantOf(miUrl, s.registration, timeoutMs))] as const))
+    ])
+    return trunkStatusFrom(sets, servers, new Map(registrants))
   }
 
   /**

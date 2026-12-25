@@ -98,6 +98,8 @@ const RESYNC_ALERT = 3
 
 type Rpc = { id?: unknown; method?: unknown; params?: unknown; result?: unknown; error?: { code?: number; message?: string } }
 
+const unreadable = (method: string, raw: Buffer) => new Error(`OpenSIPS MI ${method}: unreadable answer (${raw.length} bytes, not JSON)`)
+
 /**
  * Keeps the Gateway subscribed to the events of one OpenSIPS and hands them over as they come. OpenSIPS forgets
  * its subscribers when it restarts and after their expiry: the subscription is renewed on a timer, and a renewal
@@ -112,7 +114,7 @@ export class OpensipsEvents {
   private readonly advertise?: { host: string; port: number }
   /** Why this configuration cannot work, logged once; nothing is started. */
   private readonly broken?: string
-  private readonly pending = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }>()
+  private readonly pending = new Map<string, { method: string; resolve: (v: unknown) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }>()
   /** The addresses datagrams are accepted from: the MI host's and those of `from`. */
   private sources = new Set<string>()
   /** Since the last renewal: events read, datagrams ignored (and the last address they came from). */
@@ -269,7 +271,7 @@ export class OpensipsEvents {
         this.pending.delete(id)
         reject(new Error(`OpenSIPS MI ${method}: no reply within ${timeoutMs} ms`))
       }, timeoutMs)
-      this.pending.set(id, { resolve: v => resolve(v as T), reject, timer })
+      this.pending.set(id, { method, resolve: v => resolve(v as T), reject, timer })
       socket.send(JSON.stringify({ jsonrpc: '2.0', id, method, params }), this.mi.port, this.mi.host, err => {
         if (!err) return
         clearTimeout(timer)
@@ -289,7 +291,15 @@ export class OpensipsEvents {
     try {
       parsed = JSON.parse(raw.toString('utf8'))
     } catch {
-      this.log.warn(`OpenSIPS events: not JSON (${raw.length} bytes)`)
+      const waiting = [...this.pending]
+      this.log.warn(`OpenSIPS events: not JSON (${raw.length} bytes)${waiting.length ? `, while waiting for ${waiting.map(([, p]) => p.method).join(', ')}` : ''}`)
+      // OpenSIPS answers so, without the id, when its reply does not fit in one datagram.
+      if (waiting.length === 1) {
+        const [id, p] = waiting[0]!
+        this.pending.delete(id)
+        clearTimeout(p.timer)
+        p.reject(unreadable(p.method, raw))
+      }
       return
     }
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
@@ -488,7 +498,12 @@ export interface TrunkRegistration {
   registrar: string
 }
 
-/** One MI request on a socket of its own, for a tenant whose provider is closed. The errors `expected` are no failure: undefined. */
+export interface Registrant {
+  state?: unknown
+  enabled?: unknown
+}
+
+/** One MI request on a socket of its own. The errors `expected` are no failure: undefined. */
 const askOnce = async (miUrl: string, method: string, params: object | undefined, timeoutMs: number, expected: readonly number[]): Promise<unknown> => {
   const { host, port } = parseUdpUrl(miUrl, 'OpenSIPS MI URL')
   const id = randomBytes(12).toString('hex')
@@ -503,7 +518,7 @@ const askOnce = async (miUrl: string, method: string, params: object | undefined
           const reply = JSON.parse(raw.toString('utf8')) as Rpc | null
           if (reply?.id === id) resolve(reply)
         } catch {
-          // Not a reply of the MI.
+          reject(unreadable(method, raw))
         }
       })
       socket.send(JSON.stringify({ jsonrpc: '2.0', id, method, params }), port, host, err => err && reject(err))
@@ -527,10 +542,16 @@ export const disableRegistration = async (miUrl: string, { aor, contact, registr
   await askOnce(miUrl, 'reg_disable', { aor, contact, registrar }, timeoutMs, [METHOD_NOT_FOUND, 404])
 }
 
-const isUnregistering = async (miUrl: string, { aor, contact, registrar }: TrunkRegistration, timeoutMs: number) => {
-  const result = (await askOnce(miUrl, 'reg_list', { aor, contact, registrar }, timeoutMs, [METHOD_NOT_FOUND, 404])) as { Registrant?: { state?: unknown } } | null | undefined
-  if (result === undefined) return false
-  const state = result?.Registrant?.state
+/** What OpenSIPS says of one registration (MI `reg_list`); undefined for one it does not have, and for a standby. */
+export const registrantOf = async (miUrl: string, { aor, contact, registrar }: TrunkRegistration, timeoutMs = 2_000): Promise<Registrant | undefined> => {
+  const result = (await askOnce(miUrl, 'reg_list', { aor, contact, registrar }, timeoutMs, [METHOD_NOT_FOUND, 404])) as { Registrant?: Registrant } | null | undefined
+  return result === undefined ? undefined : (result?.Registrant ?? {})
+}
+
+const isUnregistering = async (miUrl: string, registration: TrunkRegistration, timeoutMs: number) => {
+  const registrant = await registrantOf(miUrl, registration, timeoutMs)
+  if (!registrant) return false
+  const { state } = registrant
   if (typeof state !== 'string') throw new Error('OpenSIPS MI reg_list: no state in the reply')
   return state === 'UNREGISTERING_STATE' || state === 'AUTHENTICATING_UNREGISTER_STATE'
 }

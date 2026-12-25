@@ -587,9 +587,10 @@ describe('OpensipsProvider call rules', () => {
   })
 
   it('asks OpenSIPS how the trunks are doing (step 7): its servers and registrations, nothing else of its answers', async () => {
-    let sets = [
-      { id: 'operator', setid: 1, aor: 'sip:0033199000100@operator.example' },
-      { id: 'backup', setid: 2, aor: '' }
+    const registration = { aor: 'sip:0033199000100@operator.example', contact: 'sip:0033199000100@192.0.2.10:5070', registrar: 'sip:operator.example' }
+    let sets: Awaited<ReturnType<TrunkTables['sets']>> = [
+      { id: 'operator', setid: 1, registration },
+      { id: 'backup', setid: 2 }
     ]
     const trunks = { set: async () => ({ dispatcher: false, registrant: false }), sets: async () => sets } as unknown as TrunkTables
     const sips = await fakeOpensips()
@@ -599,7 +600,7 @@ describe('OpensipsProvider call rules', () => {
       { id: 1001, Destinations: [{ URI: 'sip:192.0.2.30', state: 'Active' }] },
       { id: 2, Destinations: [{ URI: 'sip:backup.operator.example', state: 'Inactive' }] }
     )
-    sips.state.registrations.Records.push({ AOR: 'sip:0033199000100@operator.example', expires: 600, state: 'REGISTERED_STATE', enabled: 'yes', binding: 'sip:0033199000100@192.0.2.10:5070' })
+    sips.state.registrants.set(registration.aor, ['REGISTERED_STATE'])
     const p = new OpensipsProvider({ websocketUrl: 'wss://sip.example.test', domain: 'sip.example.test', sipSecretFor: async () => 's', events: { miUrl: sips.url, timeoutMs: 300 }, trunks, logger: quiet })
     cleanups.push(() => p.close())
     await until('the subscription', () => p.getStatus() === 'CONNECTED')
@@ -610,8 +611,13 @@ describe('OpensipsProvider call rules', () => {
     ])
     // Nothing of the address of record, the binding or the sockets goes out.
     expect(JSON.stringify(status)).not.toMatch(/0033199000100|5070|192\.0\.2\.30/)
+    // Only the tenant's registration is asked for: all those of the platform do not fit in one answer of the MI.
+    expect(sips.requests.filter(r => r.method === 'reg_list').map(r => r.params)).toEqual([registration])
+    // OpenSIPS has not loaded it yet: the servers alone.
+    sips.state.registrants.clear()
+    expect((await p.getTrunkStatus())![0]).toEqual({ id: 'operator', servers: status![0]!.servers })
     // Without a trunk that registers, reg_list is not asked; without trunks, nothing is.
-    sets = [{ id: 'backup', setid: 2, aor: '' }]
+    sets = [{ id: 'backup', setid: 2 }]
     const asked = sips.requests.length
     await p.getTrunkStatus()
     expect(sips.requests.slice(asked).map(r => r.method)).toEqual(['ds_list'])
@@ -619,7 +625,7 @@ describe('OpensipsProvider call rules', () => {
     expect(await p.getTrunkStatus()).toEqual([])
     expect(sips.requests.length).toBe(asked + 1)
     // OpenSIPS not answering: it fails, not a status made up.
-    sets = [{ id: 'backup', setid: 2, aor: '' }]
+    sets = [{ id: 'backup', setid: 2 }]
     sips.state.down = true
     await expect(p.getTrunkStatus()).rejects.toThrow()
     // Without the MI: unknown; without the tables: no trunk on this platform.

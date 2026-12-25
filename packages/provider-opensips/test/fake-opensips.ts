@@ -20,9 +20,10 @@ export const fakeOpensips = async () => {
     dialogs: { Dialogs: [] as unknown[] },
     /** What MI dlg_list_ctx answers for a Call-ID (step 8b): the dialog, with its context; 404 for any other. */
     dialogContexts: new Map<string, unknown>(),
-    /** What MI ds_list and reg_list answer (step 7): the servers of the trunks, their registrations. */
+    /** The methods whose answer does not fit in one datagram: OpenSIPS sends this text instead. */
+    unreadable: new Set<string>(),
+    /** What MI ds_list answers (step 7): the servers of the trunks. */
     dispatcher: { PARTITIONS: [{ name: 'default', SETS: [] as unknown[] }] },
-    registrations: { Records: [] as unknown[] },
     /** What MI reg_list answers for one registration, by its address of record: a state per request, the last one stays. */
     registrants: new Map<string, unknown[]>(),
     /** An MI error for reg_reload, reg_list and reg_disable: -32601 is a standby without uac_registrant (REGISTRANT_ENABLED=0). */
@@ -41,6 +42,7 @@ export const fakeOpensips = async () => {
     const req = JSON.parse(raw.toString()) as { id: string; method: string; params: unknown[] }
     requests.push({ id: req.id, method: req.method, params: req.params })
     const reply = (body: Record<string, unknown>) => socket.send(JSON.stringify({ jsonrpc: '2.0', id: req.id, ...body }), rinfo.port, rinfo.address)
+    if (state.unreadable.has(req.method)) return socket.send('500 Internal error', rinfo.port, rinfo.address)
     if (req.method === 'event_subscribe') {
       const [event, to, expire] = req.params as [string, string, number]
       if (event === 'E_NOPE') return reply({ error: { code: -32602, message: 'Event not found' } })
@@ -82,11 +84,10 @@ export const fakeOpensips = async () => {
     if (state.regError && ['reg_reload', 'reg_list', 'reg_disable'].includes(req.method)) return reply({ error: state.regError })
     if (req.method === 'ds_list') return reply({ result: state.dispatcher })
     if (req.method === 'reg_list') {
-      const aor = (req.params as unknown as { aor?: string } | undefined)?.aor
-      if (!aor) return reply({ result: state.registrations })
+      const { aor, contact } = req.params as unknown as { aor: string; contact: string }
       const states = state.registrants.get(aor)
       if (!states) return reply({ error: { code: 404, message: 'No such registrant' } })
-      return reply({ result: { Registrant: { AOR: aor, state: states.length > 1 ? states.shift() : states[0] } } })
+      return reply({ result: { Registrant: { AOR: aor, state: states.length > 1 ? states.shift() : states[0], enabled: 'yes', binding: contact } } })
     }
     // As OpenSIPS 3.6 answers it: a list of lists of variables (shvAs 'VARs': the shape of other versions).
     if (req.method === 'shv_get' && state.shv) return reply({ result: state.shvAs === 'VARs' ? { VARs: state.shv } : [state.shv] })

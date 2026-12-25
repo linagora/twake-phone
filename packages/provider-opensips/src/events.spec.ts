@@ -141,6 +141,22 @@ describe('OpensipsEvents', () => {
     expect(warnings.filter(w => /not JSON/.test(w))).toHaveLength(1)
   })
 
+  it('fails a request at once when its answer cannot be read, and logs which one, without the content', async () => {
+    const sips = await fakeOpensips()
+    cleanups.push(sips.close)
+    const warnings: string[] = []
+    const events = new OpensipsEvents({ miUrl: sips.url, events: ['E_ACC_CDR'], timeoutMs: 400, onEvent: () => undefined, logger: { ...quiet, warn: m => warnings.push(m) } })
+    cleanups.push(() => events.stop())
+    await events.start()
+    sips.state.unreadable.add('ds_list').add('ul_dump')
+    await expect(events.call('ds_list')).rejects.toThrow('OpenSIPS MI ds_list: unreadable answer (18 bytes, not JSON)')
+    expect(warnings).toEqual(['OpenSIPS events: not JSON (18 bytes), while waiting for ds_list'])
+    // Two are waited for: nothing in the answer says which one it is for.
+    const answers = await Promise.allSettled([events.call('ds_list'), events.call('uptime'), events.call('ul_dump')])
+    expect(answers.map(a => a.status)).toEqual(['rejected', 'fulfilled', 'rejected'])
+    expect(warnings[1]).toBe('OpenSIPS events: not JSON (18 bytes), while waiting for ds_list, uptime, ul_dump')
+  })
+
   it('ignores datagrams that do not come from the MI host, and asks with ids nobody can guess', async () => {
     const sips = await fakeOpensips()
     cleanups.push(sips.close)

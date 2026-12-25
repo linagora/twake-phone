@@ -487,3 +487,12 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: for a member known by their events, the mapping is what the platform said, not a listing that can be incomplete.
 - Scope: `apps/gateway` (`app.ts`, `providers.ts`), `packages/provider-sdk` (`syncExtensions`), `packages/provider-opensips` (`subscriber.ts`, `index.ts`).
+
+## 2026-12-25, [Architecture] The state of a trunk's registration is asked for alone
+
+- Decision: for the state of the trunks, the Gateway asks OpenSIPS for the organisation's own registrations, one MI `reg_list` each, instead of the list of the whole platform.
+- When OpenSIPS answers something that is not JSON, the log names the request and the size of the answer, never its content. The request fails at once if it is the only one waiting, otherwise at its time-out.
+- Limit: `ds_list` has no such filter in OpenSIPS 3.6. The state of the trunks is unavailable for everyone past about 300 servers on the platform (measured: 308 with one address each).
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: an MI answer over UDP holds 65,457 bytes, fixed when OpenSIPS is compiled. The whole list stops at 190 registrations (measured), for all the organisations at once.
+- Scope: `packages/provider-opensips` (`events.ts`, `trunks.ts`, `index.ts`).

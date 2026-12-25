@@ -3,7 +3,7 @@ import { TRUNK_COUNTRY, TRUNK_COUNTRY_EXCLUDED, TRUNK_OUTBOUND_CLASSES, TRUNK_OU
 import { DIALPLAN_SQL } from './numbering.js'
 import { DIAL_OUT_GRANTS_SCHEMA } from './dial-out-grants.js'
 import { ACC_EXTERNAL_SQL, OUTBOUND_SCHEMA } from './outbound.js'
-import type { TrunkRegistration } from './events.js'
+import type { Registrant, TrunkRegistration } from './events.js'
 import type { Queryable } from './subscriber.js'
 
 // Everything about the trunks in OpenSIPS's database lives here (step 6, ADR 0016). The Gateway keeps the trunks and
@@ -294,24 +294,22 @@ const REGISTRATION_STATES: Record<string, TrunkRegistrationState> = {
 const SERVER_STATES: Record<string, TrunkServerState> = { Active: 'up', Probing: 'probing', Inactive: 'disabled' }
 
 /**
- * How the trunks are doing (step 7), from what OpenSIPS answers to MI `ds_list` (its servers, by set) and `reg_list`
- * (its registrations, by address of record), for the trunks `sets` names (TrunkTables.sets: id, set, address of record
- * of a trunk that registers). A server or a registration OpenSIPS does not list (not loaded yet) is left out; nothing
- * else of the answers goes out (no address of record, no socket).
+ * How the trunks `sets` names are doing (step 7), from what OpenSIPS answers to MI `ds_list` (its servers, by set) and
+ * `reg_list` (`registrants`, by trunk id). A server or a registration OpenSIPS does not have (not loaded yet) is left
+ * out; nothing else of the answers goes out (no address of record, no socket).
  */
-export const trunkStatusFrom = (sets: readonly { id: string; setid: number; aor: string }[], dsList: unknown, regList: unknown): TrunkStatus[] => {
+export const trunkStatusFrom = (sets: readonly { id: string; setid: number }[], dsList: unknown, registrants: ReadonlyMap<string, Registrant | undefined>): TrunkStatus[] => {
   type Dest = { URI?: unknown; state?: unknown }
   const partitions = (dsList as { PARTITIONS?: { SETS?: { id?: unknown; Destinations?: Dest[] }[] }[] } | null)?.PARTITIONS ?? []
   const bySet = new Map<number, Dest[]>()
   for (const p of partitions) for (const set of p.SETS ?? []) if (typeof set.id === 'number') bySet.set(set.id, [...(bySet.get(set.id) ?? []), ...(set.Destinations ?? [])])
-  const records = (regList as { Records?: { AOR?: unknown; state?: unknown; enabled?: unknown }[] } | null)?.Records ?? []
   return sets.map(t => {
     const servers = (bySet.get(t.setid) ?? []).flatMap(d => {
       const state = typeof d.state === 'string' ? SERVER_STATES[d.state] : undefined
       return typeof d.URI === 'string' && state ? [{ address: d.URI.replace(/^sips?:/, ''), state }] : []
     })
-    const record = t.aor ? records.find(r => r.AOR === t.aor) : undefined
-    const state = record && (record.enabled === 'no' ? 'disabled' : typeof record.state === 'string' ? REGISTRATION_STATES[record.state] : undefined)
+    const registrant = registrants.get(t.id)
+    const state = registrant && (registrant.enabled === 'no' ? 'disabled' : typeof registrant.state === 'string' ? REGISTRATION_STATES[registrant.state] : undefined)
     return { id: t.id, ...(state ? { registration: { state } } : {}), servers }
   })
 }
@@ -417,11 +415,15 @@ export class TrunkTables {
     return !!r?.rows?.length
   }
 
-  /** The tenant's trunks as OpenSIPS knows them: id, set of `dispatcher`, address of record when it registers ('' otherwise). */
-  async sets(): Promise<{ id: string; setid: number; aor: string }[]> {
+  /** The tenant's trunks as OpenSIPS knows them: id, set of `dispatcher`, registration when it registers. */
+  async sets(): Promise<{ id: string; setid: number; registration?: TrunkRegistration }[]> {
     await this.opts.ready?.()
-    const r = (await this.opts.pool.query('SELECT id, setid, reg_aor FROM trunks WHERE tenant_id = $1 ORDER BY position', [this.tenantId])) as { rows?: { id: string; setid: number; reg_aor: string }[] } | undefined
-    return (r?.rows ?? []).map(row => ({ id: row.id, setid: Number(row.setid), aor: row.reg_aor ?? '' }))
+    // Two trunks may share an address of record (one user name, two registrars): both are given the first registration.
+    const r = (await this.opts.pool.query(
+      "SELECT t.id, t.setid, r.aor, r.binding_uri AS contact, r.registrar FROM trunks t LEFT JOIN LATERAL (SELECT * FROM registrant WHERE t.reg_aor <> '' AND aor = t.reg_aor ORDER BY id LIMIT 1) r ON true WHERE t.tenant_id = $1 ORDER BY t.position",
+      [this.tenantId]
+    )) as { rows?: ({ id: string; setid: number } & { [K in keyof TrunkRegistration]: string | null })[] } | undefined
+    return (r?.rows ?? []).map(({ id, setid, aor, contact, registrar }) => ({ id, setid: Number(setid), ...(aor && contact && registrar ? { registration: { aor, contact, registrar } } : {}) }))
   }
 
   /**
