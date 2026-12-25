@@ -421,6 +421,39 @@ try {
       if (before) await page.setViewportSize(before)
     }
   })
+  await step('the names of the six links are whole on 320 px, with a text twice as large too, in the bar and in the side menu', async () => {
+    const before = page.viewportSize()
+    const answers = {
+      '**/v1/me': { id: 'amartin', displayName: 'Alice Martin', extension: '101', features: { admin: true, supervision: true } },
+      '**/v1/capabilities': { voicemail: true },
+      '**/v1/voicemails': { items: [{ id: 'v', from: '102', receivedAt: new Date().toISOString(), durationSec: 5, unread: true }] }
+    }
+    try {
+      for (const [url, json] of Object.entries(answers)) await page.route(url, route => route.fulfill({ json }))
+      await page.goto(`${appOrigin}/settings`)
+      await page.getByTestId('voicemail-unread').waitFor()
+      for (const lang of ['fr', 'en']) {
+        await page.locator('#main select').filter({ has: page.locator('option[value=en]') }).selectOption(lang)
+        for (const [width, size] of [[320, '100%'], [320, '200%'], [768, '200%'], [1280, '200%']]) {
+          await page.setViewportSize({ width, height: 720 })
+          await page.evaluate(s => { document.documentElement.style.fontSize = s }, size)
+          const names = await page.locator('aside nav a').evaluateAll(links => links.map(a => {
+            const text = document.createRange()
+            text.selectNodeContents(a)
+            const { left, right, bottom } = text.getBoundingClientRect()
+            const bar = a.closest('aside').getBoundingClientRect()
+            return left >= bar.left && right <= bar.right && bottom <= bar.bottom
+          }))
+          expectEqual(names.join(), Array(6).fill(true).join(), `names whole in ${width} px, text at ${size}, ${lang}`)
+        }
+      }
+    } finally {
+      for (const url of Object.keys(answers)) await page.unroute(url)
+      if (before) await page.setViewportSize(before)
+      await page.locator('#main select').filter({ has: page.locator('option[value=en]') }).selectOption('fr')
+      await page.goto(`${appOrigin}/`)
+    }
+  })
   await step('switching the language to English changes the UI, the title and the document language', async () => {
     await page.getByRole('link', { name: 'Réglages' }).click()
     // The audio devices live here too; without a phone on this platform the ringtone cannot be tested.

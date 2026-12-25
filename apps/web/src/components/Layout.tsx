@@ -108,7 +108,7 @@ export const Layout = () => {
             {links.map(([to, key, icon]) => (
               <NavItem
                 key={to}
-                sx={theme => ({ [theme.breakpoints.down('sm')]: { mx: '1px' } })}
+                sx={theme => ({ [theme.breakpoints.down('sm')]: { mx: '1px', '& .MuiBadge-badge': { fontSize: 12 } } })}
                 {...(to === '/voicemail' && voicemail.unread ? { badge: <span aria-hidden="true" data-testid="voicemail-unread">{voicemail.unread}</span> } : {})}
               >
                 <NavRouteLink to={to} end={to === '/'} {...(to === '/voicemail' && voicemail.unread ? { 'aria-label': t(voicemail.unread === 1 ? 'nav.voicemailUnreadOne' : 'nav.voicemailUnread', { count: voicemail.unread }) } : { 'aria-label': t(key) })}>
