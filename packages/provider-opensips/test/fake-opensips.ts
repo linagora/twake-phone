@@ -23,6 +23,8 @@ export const fakeOpensips = async () => {
     /** What MI ds_list and reg_list answer (step 7): the servers of the trunks, their registrations. */
     dispatcher: { PARTITIONS: [{ name: 'default', SETS: [] as unknown[] }] },
     registrations: { Records: [] as unknown[] },
+    /** What MI reg_list answers for one registration, by its address of record: a state per request, the last one stays. */
+    registrants: new Map<string, unknown[]>(),
     /** An MI error for reg_reload, reg_list and reg_disable: -32601 is a standby without uac_registrant (REGISTRANT_ENABLED=0). */
     regError: undefined as { code: number; message: string } | undefined,
     unknownEvents: new Set<string>(),
@@ -79,7 +81,13 @@ export const fakeOpensips = async () => {
     }
     if (state.regError && ['reg_reload', 'reg_list', 'reg_disable'].includes(req.method)) return reply({ error: state.regError })
     if (req.method === 'ds_list') return reply({ result: state.dispatcher })
-    if (req.method === 'reg_list') return reply({ result: state.registrations })
+    if (req.method === 'reg_list') {
+      const aor = (req.params as unknown as { aor?: string } | undefined)?.aor
+      if (!aor) return reply({ result: state.registrations })
+      const states = state.registrants.get(aor)
+      if (!states) return reply({ error: { code: 404, message: 'No such registrant' } })
+      return reply({ result: { Registrant: { AOR: aor, state: states.length > 1 ? states.shift() : states[0] } } })
+    }
     // As OpenSIPS 3.6 answers it: a list of lists of variables (shvAs 'VARs': the shape of other versions).
     if (req.method === 'shv_get' && state.shv) return reply({ result: state.shvAs === 'VARs' ? { VARs: state.shv } : [state.shv] })
     // The trunks (step 6): OpenSIPS reads its tables again.

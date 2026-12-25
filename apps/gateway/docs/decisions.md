@@ -458,3 +458,14 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: an operator can give a number of a deleted organisation to another customer. The mark, rather than the date of the deletion, makes the return a choice of the administrator: nothing registers at the operator before they have looked at the trunk.
 - Scope: `packages/telephony-types` (`Trunk.freed`), `packages/provider-sdk` (`forget`), `packages/provider-opensips` (`trunks.ts`, `events.ts`), `apps/gateway` (`organisation-phones.ts`, `providers.ts`, `registry.ts`, `operator.ts`, `app.ts`, the store). No table or column changes. Without `events.miUrl`, OpenSIPS drops the trunks at its next reload or restart, and their numbers are free before that. The trunks of organisations deleted before this change are not freed.
+
+## 2026-12-25, [Architecture] A deletion waits for the operator's answer to the un-REGISTER
+
+- Decision: at `b2b.organization.deleted`, OpenSIPS reloads its trunks only once the un-REGISTER of each trunk of the organisation is over. The Gateway asks for the state of each one (MI `reg_list`), for 10 s in all.
+- After 10 s the deletion goes on, and the log names the organisation and the trunks. The registration then stays at the operator until it expires.
+- During the wait, the organisation's rows are still in OpenSIPS's database, so another organisation cannot have its numbers or its registration yet. No lock is held. The organisation events that follow wait too.
+- An OpenSIPS that does not know the registration, or has no registrations at all (a standby), has nothing to wait for. If it does not answer, the event fails and comes back.
+- Limit: another organisation that saves a trunk during the wait reloads the registrations too, which can stop the un-REGISTER (deduced from how the reload works, not tested). The registration then expires by itself. An organisation that has the same user name takes it over when it registers. With another user name, what the operator does with it is not tested.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: `reg_disable` answers before the operator does, and the operator asks for the credentials first. A reload in between drops the exchange. An operator that does not answer at all is given up by OpenSIPS after about 6 s, within the 10 s.
+- Scope: `packages/provider-opensips` (`events.ts`, `trunks.ts`), `apps/gateway` (`providers.ts`). A suspension does not reload, so it does not wait.

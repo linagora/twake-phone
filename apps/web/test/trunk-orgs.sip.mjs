@@ -14,6 +14,8 @@ import { SubscriberProvisioner } from '../../../packages/provider-opensips/dist/
 import { buildApp } from '../../gateway/dist/app.js'
 import { encrypt } from '../../gateway/dist/crypto.js'
 import { MemberAccounts } from '../../gateway/dist/member-events.js'
+import { OrganisationPhones } from '../../gateway/dist/organisation-phones.js'
+import { storedOpensipsFactory } from '../../gateway/dist/providers.js'
 import { ProviderRegistry } from '../../gateway/dist/registry.js'
 import { MemoryStore } from '../../gateway/dist/store/memory.js'
 import { sipPhone } from './sip-phone.mjs'
@@ -71,7 +73,7 @@ const reload = async () => {
 }
 
 const nat = TRUNK_ADVERTISE ? { [TRUNK_ADVERTISE.includes(':') ? TRUNK_ADVERTISE : `${TRUNK_ADVERTISE}:${SIP_TRUNK.split(':')[1]}`]: SIP_TRUNK } : {}
-const org = async (name, { user, number, sources, extensions = ['101', '102'] }) => {
+const org = async (name, { user, number, sources, extensions = ['101', '102'], registerDelayMs }) => {
   const tenantId = `trunk-orgs-${name}`
   const domain = `${name}.trunk-orgs.test`
   const prov = new SubscriberProvisioner({ databaseUrl: DB_URL, realm: domain })
@@ -86,9 +88,9 @@ const org = async (name, { user, number, sources, extensions = ['101', '102'] })
     phones[ext] = await sipPhone({ proxy: SIP_UDP, domain, user: ext, password: secret })
   }
   const grants = prov.dialOutGrants({ tenantId })
-  if (!user) return { tenantId, prov, tables, phones, grants }
+  if (!user) return { tenantId, domain, prov, tables, phones, secrets, grants }
   // The operator's side of this customer: its own account and port, the address every customer has.
-  const operator = await startOperator({ opensips: SIP_TRUNK, user, password: PASSWORD, nat })
+  const operator = await startOperator({ opensips: SIP_TRUNK, user, password: PASSWORD, nat, registerDelayMs })
   // The same ids in both organisations: they are only unique within one.
   const trunk = { id: 'main', auth: 'register', domain: 'operator.example', proxies: [operator.address], ...(sources ? { sources } : {}), username: user, password: PASSWORD, codecs: ['PCMA'], numberFormat: 'e164', defaultNumber: `${number}0` }
   const did = { id: 'desk', trunkId: 'main', first: `${number}1`, last: `${number}1`, target: '101' }
@@ -210,6 +212,44 @@ const gatewayOf = async o => {
       })
       expect('the decision', answer.statusCode === 200, answer.body)
     },
+    close: () => app.close()
+  }
+}
+
+/** A platform that gives the phone to organisations and takes it back, from its events, with the providers of a deployment. */
+const platformOf = async members => {
+  const secretsKey = randomBytes(32)
+  const platformToken = randomBytes(24).toString('hex')
+  const store = new MemoryStore()
+  const env = { OPENSIPS_DB_URL: DB_URL, OPENSIPS_TRUNK_SOCKET: `udp:${SIP_TRUNK}`, OPENSIPS_TRUNK_ADVERTISE: TRUNK_ADVERTISE }
+  const registry = new ProviderRegistry([], [storedOpensipsFactory({ store, key: secretsKey, env })])
+  const settingsFor = tenantId => ({
+    type: 'opensips',
+    config: { websocketUrl: 'ws://127.0.0.1', domain: members.find(o => o.tenantId === tenantId).domain, subscriberDbUrlRef: 'env:OPENSIPS_DB_URL', events: { miUrl: `udp:${miHost}:${miPort}` } }
+  })
+  const phones = new OrganisationPhones({ store, registry, settingsFor, log: { warn: console.warn, error: console.error } })
+  const app = await buildApp(registry, {
+    store,
+    secretsKey,
+    confirmNumbers: true,
+    sharedPlatform: true,
+    admin: { adminRole: 'twakephone-admin', adminUsers: new Set(), orgAdminRoles: new Set(['owner']), platformToken }
+  })
+  for (const o of members) await store.upsertMapping({ tenantId: o.tenantId, userId: `${o.tenantId}-101`, extension: '101' })
+  const ask = async (method, url, headers, payload) => {
+    const answer = await app.inject({ method, url: `/api/v1/admin/${url}`, headers, ...(payload ? { payload } : {}) })
+    return { status: answer.statusCode, body: answer.json() }
+  }
+  const owner = o => ({ 'x-dev-user': 'olivia', 'x-dev-tenant': o.tenantId, 'x-dev-org-role': 'owner' })
+  const event = (name, o, fields) => phones.apply(`b2b.organization.${name}`, { organizationId: o.tenantId, timestamp: new Date().toISOString(), ...fields })
+  return {
+    seats: (o, phoneSeats) => event('updated', o, { phoneSeats }),
+    deleted: o => event('deleted', o),
+    saves: (o, { id, ...trunk }) => ask('PUT', `trunks/${id}`, owner(o), trunk),
+    directs: (o, { id, ...did }) => ask('PUT', `dids/${id}`, owner(o), did),
+    confirms: (o, { first, last }) =>
+      ask('PUT', 'numbers/decisions', { authorization: `Bearer ${platformToken}`, 'x-organization-id': o.tenantId }, { first, last, state: 'confirmed', decidedBy: 'trunk-orgs' }),
+    refusals: async o => ((await ask('GET', 'trunks/status', owner(o))).body.refused ?? []).map(r => r.code),
     close: () => app.close()
   }
 }
@@ -492,6 +532,79 @@ try {
     expect('registration of 101', (await acme.phones['101'].register()) === 200)
     await comesIn(acme.operator, acme.did.first, acme, beta)
   })
+
+  const delta = await org('delta', { user: 'delta-line', number: '+3319900060', extensions: ['101'], registerDelayMs: 150 })
+  orgs.push(delta)
+  const epsilon = await org('epsilon', { extensions: ['101'] })
+  orgs.push(epsilon)
+  const returned = await startOperator({ opensips: SIP_TRUNK, user: 'returned-line', password: PASSWORD, nat })
+  const platform = await platformOf([delta, epsilon])
+  try {
+    const { registrations } = delta.operator.state
+    const line = { ...delta.trunk, numbers: [{ first: '+33199000600', last: '+33199000609' }] }
+    const number = delta.did.first
+    const done = (what, { status, body }) => expect(what, status < 300, `${status} ${JSON.stringify(body)}`)
+    const registeredAs = async user => ((await mi('reg_list')).result?.Records ?? []).filter(r => r.AOR === `sip:${user}@operator.example`).length
+    const serversAt = async ({ address }) => (await mi('ds_list')).result.PARTITIONS.flatMap(p => p.SETS.flatMap(s => s.Destinations)).filter(d => new RegExp(`:${address.replaceAll('.', '\\.')}(?!\\d)`).test(`:${d.URI.replace(/^sips?:/, '')}`)).length
+    const phoneOf = async o => {
+      await o.prov.setSipSecret('101', o.secrets['101'], `${o.tenantId}-101`)
+      expect(`registration of the 101 of ${o.tenantId}`, (await o.phones['101'].register()) === 200)
+    }
+
+    await step('a deleted organisation: its trunk is un-REGISTERed, OpenSIPS lists neither its registration nor its server, and its number rings nobody', async () => {
+      for (const o of [delta, epsilon]) {
+        await platform.seats(o, 5)
+        await phoneOf(o)
+      }
+      done('the trunk', await platform.saves(delta, line))
+      done('the confirmation', await platform.confirms(delta, line.numbers[0]))
+      done('the direct number', await platform.directs(delta, delta.did))
+      await delta.operator.registered(1)
+      await comesIn(delta.operator, number, delta, epsilon)
+      expect('listed before', (await registeredAs('delta-line')) === 1 && (await serversAt(delta.operator)) > 0)
+
+      await platform.deleted(delta)
+      await delta.operator.until('the un-REGISTER', () => registrations.at(-1)?.expires === 0)
+      expect('the registrations listed', (await registeredAs('delta-line')) === 0, `${await registeredAs('delta-line')}`)
+      expect('the servers listed', (await serversAt(delta.operator)) === 0, `${await serversAt(delta.operator)}`)
+      await isRefused(delta.operator, number, 404)
+    })
+
+    await step('another organisation takes its user name and its number: it registers, and the next call rings there', async () => {
+      const seen = registrations.length
+      done('the trunk', await platform.saves(epsilon, line))
+      done('the confirmation', await platform.confirms(epsilon, line.numbers[0]))
+      done('the direct number', await platform.directs(epsilon, delta.did))
+      await delta.operator.until('the REGISTER', () => registrations.slice(seen).some(r => r.expires > 0))
+      await comesIn(delta.operator, number, epsilon, delta)
+    })
+
+    await step('the deleted organisation comes back: its trunk does not register until it is saved again, and what the other one took stays there', async () => {
+      const seen = registrations.length
+      await platform.seats(delta, 5)
+      await sleep(12_000)
+      await mi('cache_remove_chunk', { glob: '*dom:*' })
+      await phoneOf(delta)
+      expect('no REGISTER', registrations.length === seen, `${registrations.length - seen}`)
+      expect('one registration', (await registeredAs('delta-line')) === 1, `${await registeredAs('delta-line')}`)
+      const refusals = await platform.refusals(delta)
+      expect('its trunk waits', refusals.join() === 'TRUNK_FREED', refusals.join())
+      await comesIn(delta.operator, number, epsilon, delta)
+
+      const same = await platform.saves(delta, line)
+      expect('the same user name', same.status === 409 && same.body.code === 'REGISTRATION_OTHER_TENANT', `${same.status} ${same.body.code}`)
+      const own = { first: '+33199000700', last: '+33199000709' }
+      done('its trunk saved again', await platform.saves(delta, { ...line, username: 'returned-line', proxies: [returned.address], defaultNumber: own.first, numbers: [own] }))
+      done('the confirmation', await platform.confirms(delta, own))
+      done('its direct number', await platform.directs(delta, { ...delta.did, first: '+33199000701', last: '+33199000701' }))
+      await returned.registered(1)
+      await comesIn(returned, '+33199000701', delta, epsilon)
+      await comesIn(delta.operator, number, epsilon, delta)
+    })
+  } finally {
+    await platform.close()
+    await returned.close()
+  }
 
   await step("an organisation that removes its trunk leaves the other's in service", async () => {
     await acme.tables.set([], [])

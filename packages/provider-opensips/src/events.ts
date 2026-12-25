@@ -488,14 +488,14 @@ export interface TrunkRegistration {
   registrar: string
 }
 
-/** One MI request on a socket of its own, for a tenant whose provider is closed. The errors `expected` are no failure. */
-const askOnce = async (miUrl: string, method: string, params: object | undefined, timeoutMs: number, expected: readonly number[]): Promise<void> => {
+/** One MI request on a socket of its own, for a tenant whose provider is closed. The errors `expected` are no failure: undefined. */
+const askOnce = async (miUrl: string, method: string, params: object | undefined, timeoutMs: number, expected: readonly number[]): Promise<unknown> => {
   const { host, port } = parseUdpUrl(miUrl, 'OpenSIPS MI URL')
   const id = randomBytes(12).toString('hex')
   const socket = dgram.createSocket('udp4')
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
-    const { error } = await new Promise<Rpc>((resolve, reject) => {
+    const { error, result } = await new Promise<Rpc>((resolve, reject) => {
       timer = setTimeout(() => reject(new Error(`OpenSIPS MI ${method}: no reply within ${timeoutMs} ms`)), timeoutMs)
       socket.on('error', reject)
       socket.on('message', raw => {
@@ -509,6 +509,7 @@ const askOnce = async (miUrl: string, method: string, params: object | undefined
       socket.send(JSON.stringify({ jsonrpc: '2.0', id, method, params }), port, host, err => err && reject(err))
     })
     if (error && !expected.includes(error.code ?? 0)) throw new Error(`OpenSIPS MI ${method}: ${error.message ?? 'error'}`)
+    return error ? undefined : result
   } finally {
     clearTimeout(timer)
     socket.close()
@@ -522,7 +523,31 @@ const METHOD_NOT_FOUND = -32601
  * Has OpenSIPS end a registration at its operator (MI `reg_disable`: un-REGISTER, not registered again). One it does
  * not have, or a standby, has nothing to end.
  */
-export const disableRegistration = (miUrl: string, { aor, contact, registrar }: TrunkRegistration, timeoutMs = 2_000) => askOnce(miUrl, 'reg_disable', { aor, contact, registrar }, timeoutMs, [METHOD_NOT_FOUND, 404])
+export const disableRegistration = async (miUrl: string, { aor, contact, registrar }: TrunkRegistration, timeoutMs = 2_000) => {
+  await askOnce(miUrl, 'reg_disable', { aor, contact, registrar }, timeoutMs, [METHOD_NOT_FOUND, 404])
+}
+
+const isUnregistering = async (miUrl: string, { aor, contact, registrar }: TrunkRegistration, timeoutMs: number) => {
+  const result = (await askOnce(miUrl, 'reg_list', { aor, contact, registrar }, timeoutMs, [METHOD_NOT_FOUND, 404])) as { Registrant?: { state?: unknown } } | null | undefined
+  if (result === undefined) return false
+  const state = result?.Registrant?.state
+  if (typeof state !== 'string') throw new Error('OpenSIPS MI reg_list: no state in the reply')
+  return state === 'UNREGISTERING_STATE' || state === 'AUTHENTICATING_UNREGISTER_STATE'
+}
+
+/**
+ * Waits until the un-REGISTER of each registration is over (MI `reg_disable` answers before the operator does), for
+ * `withinMs` in all, and gives those that are not. A `reg_reload` before that drops the un-REGISTER.
+ */
+export const stillUnregistering = async <R extends TrunkRegistration>(miUrl: string, registrations: readonly R[], { withinMs = 10_000, timeoutMs = 2_000 } = {}): Promise<R[]> => {
+  const deadline = Date.now() + withinMs
+  for (let left = registrations; ; await new Promise(resolve => setTimeout(resolve, 50))) {
+    const still: R[] = []
+    for (const registration of left) if (await isUnregistering(miUrl, registration, timeoutMs)) still.push(registration)
+    if (!still.length || Date.now() >= deadline) return still
+    left = still
+  }
+}
 
 /** Has OpenSIPS read its trunks again, by the MI methods given (`ds_reload`, `reg_reload`). */
 export const reloadTrunks = async (miUrl: string, methods: readonly string[], timeoutMs = 2_000) => {

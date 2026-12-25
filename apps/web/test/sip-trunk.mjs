@@ -191,8 +191,9 @@ const media = async () => {
  * `user` and `password` the trunk's credentials, `realm` the realm of its challenges, `challenge` how it challenges
  * the calls ('proxy': 407, 'www': 401). `bind` another loopback address plays someone who is not the operator. `nat`:
  * addresses OpenSIPS announces ("host:port") and where they really are, as a NAT in front of it would map them.
+ * `registerDelayMs`: how long it takes to answer each REGISTER, as a distant operator does.
  */
-export const startOperator = async ({ opensips, user, password, realm = 'operator.example', domain = 'operator.example', bind = '127.0.0.1', port = 0, answerDelayMs = 300, challenge = 'proxy', nat = {} }) => {
+export const startOperator = async ({ opensips, user, password, realm = 'operator.example', domain = 'operator.example', bind = '127.0.0.1', port = 0, answerDelayMs = 300, registerDelayMs = 0, challenge = 'proxy', nat = {} }) => {
   const [osHost, osPort] = opensips.split(':')
   const socket = createSocket('udp4')
   await new Promise((resolve, reject) => {
@@ -354,6 +355,7 @@ export const startOperator = async ({ opensips, user, password, realm = 'operato
         changed()
         break
       case 'REGISTER': {
+        if (registerDelayMs) await new Promise(resolve => setTimeout(resolve, registerDelayMs))
         if (!authorized(one(msg, 'authorization'), 'REGISTER')) {
           await reply(msg, '401 Unauthorized', { headers: [`WWW-Authenticate: ${challengeHeader()}`] })
           break

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { OpensipsProvider, disableRegistration, reloadTrunks, type TrunkTables } from './index.js'
+import { OpensipsProvider, disableRegistration, reloadTrunks, stillUnregistering, type TrunkTables } from './index.js'
 import { fakeOpensips } from '../test/fake-opensips.js'
 
 const quiet = { info: () => undefined, warn: () => undefined }
@@ -75,6 +75,43 @@ describe('ending a registration (reg_disable)', () => {
     const silent = await answering()
     silent.state.down = true
     await expect(disableRegistration(silent.url, registration, 100)).rejects.toThrow(/reg_disable: no reply/)
+  })
+
+  it('waits until the operator has answered the un-REGISTER, asking for that registration alone', async () => {
+    const sips = await answering()
+    sips.state.registrants.set(registration.aor, ['UNREGISTERING_STATE', 'AUTHENTICATING_UNREGISTER_STATE', 'NOT_REGISTERED_STATE'])
+    expect(await stillUnregistering(sips.url, [registration])).toEqual([])
+    expect(sips.requests).toMatchObject(Array(3).fill({ method: 'reg_list', params: registration }))
+  })
+
+  it('has nothing to wait for when the un-REGISTER ended before, without an answer, or is not known to OpenSIPS', async () => {
+    for (const state of ['NOT_REGISTERED_STATE', 'REGISTER_TIMEOUT_STATE', undefined]) {
+      const sips = await answering()
+      if (state) sips.state.registrants.set(registration.aor, [state])
+      expect(await stillUnregistering(sips.url, [registration])).toEqual([])
+      expect(sips.requests).toHaveLength(1)
+    }
+    expect(await stillUnregistering((await answering(NOT_FOUND)).url, [registration])).toEqual([])
+  })
+
+  it('gives all the registrations one time to end, and says which did not', async () => {
+    const sips = await answering()
+    const others = ['sip:slow@operator.example', 'sip:slower@operator.example'].map(aor => ({ ...registration, aor }))
+    sips.state.registrants.set(registration.aor, ['UNREGISTERING_STATE', 'NOT_REGISTERED_STATE'])
+    for (const { aor } of others) sips.state.registrants.set(aor, ['UNREGISTERING_STATE'])
+    const start = Date.now()
+    expect(await stillUnregistering(sips.url, [registration, ...others], { withinMs: 300 })).toEqual(others)
+    expect(Date.now() - start).toBeLessThan(550)
+  })
+
+  it('does not take an error, no answer or one without the state as the end', async () => {
+    await expect(stillUnregistering((await answering({ code: 500, message: 'Internal error' })).url, [registration])).rejects.toThrow('Internal error')
+    const silent = await answering()
+    silent.state.down = true
+    await expect(stillUnregistering(silent.url, [registration], { timeoutMs: 100 })).rejects.toThrow(/reg_list: no reply/)
+    const partial = await answering()
+    partial.state.registrants.set(registration.aor, [undefined])
+    await expect(stillUnregistering(partial.url, [registration])).rejects.toThrow(/reg_list: no state/)
   })
 
   it('has OpenSIPS load its trunks again without a provider: a standby has no registration to load, any other error fails', async () => {
