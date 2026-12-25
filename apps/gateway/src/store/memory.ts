@@ -765,7 +765,7 @@ export class MemoryStore implements ReplicaStore {
   }
 
   async forgetUndeclaredNumbers(tenantId: string) {
-    const trunks = this.trunks.filter(t => t.tenantId === tenantId).map(t => ({ id: t.id, defaultNumber: t.config.defaultNumber, numbers: t.config.numbers }))
+    const trunks = this.trunks.filter(t => t.tenantId === tenantId).map(t => ({ id: t.id, ...t.config }))
     const declared = claimsOf(trunks, [...this.dids.values()].filter(d => d.tenantId === tenantId))
     this.changeNumberDecisions(tenantId, mine => stillDecided(mine, declared))
   }
@@ -778,7 +778,7 @@ export class MemoryStore implements ReplicaStore {
       return name.startsWith(MEMBER) ? [{ tenantId, key: name, value: JSON.parse(v) as unknown }] : []
     })
     const work = workNumbersInUse({ trunks: this.trunks, dids, mappings: [...this.mappings.values()], members })
-    const claims = claimsInUse(this.trunks.map(t => ({ tenantId: t.tenantId, id: t.id, defaultNumber: t.config.defaultNumber, numbers: t.config.numbers })), [...dids, ...work])
+    const claims = claimsInUse(this.trunks.map(t => ({ tenantId: t.tenantId, id: t.id, ...t.config })), [...dids, ...work])
     const { decisions, conflicts } = confirmedInUse(claims, this.numberDecisions, { ...by, decidedAt: new Date(by.decidedAt).toISOString() })
     this.numberDecisions = decisions
     this.numbersInUseConfirmed = true

@@ -9,6 +9,8 @@ export class ProviderRegistry {
   onCreate?: (tenantId: string, provider: TelephonyProvider) => void
   /** Called when a tenant's provider is closed because its record went or was suspended. */
   onStop?: (tenantId: string) => void
+  /** Called when the telephony server may have lost the numbers of a tenant: removed here, or by another Gateway (follow). */
+  onForget?: () => void
 
   constructor(
     private records: ProviderRecord[],
@@ -83,6 +85,7 @@ export class ProviderRegistry {
         failed.push({ tenantId, err })
       }
     }
+    this.onForget?.()
     return failed
   }
 
@@ -90,6 +93,13 @@ export class ProviderRegistry {
   async release(tenantId: string) {
     const record = this.records.find(r => r.tenantId === tenantId && r.suspended)
     if (record) await this.factories.get(record.type)?.release?.(record.config, { tenantId, site: record.site ?? 'default' })
+  }
+
+  /** Removes the trunks and numbers of a suspended tenant from the telephony server, once released. */
+  async forget(tenantId: string) {
+    const record = this.records.find(r => r.tenantId === tenantId && r.suspended)
+    if (record) await this.factories.get(record.type)?.forget?.(record.config, { tenantId, site: record.site ?? 'default' })
+    this.onForget?.()
   }
 
   async closeAll() {

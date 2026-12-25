@@ -175,6 +175,37 @@ describe('OrganisationPhones', () => {
     }
   })
 
+  it("has the SIP server drop the trunks of a deleted organisation before its numbers go, and fails while that server does not", async () => {
+    const mi = createSocket('udp4')
+    const steps: string[] = []
+    let error: object | undefined = { code: 500, message: 'Internal error' }
+    mi.on('message', (raw, from) => {
+      const { id, method } = JSON.parse(raw.toString())
+      steps.push(method)
+      mi.send(JSON.stringify({ jsonrpc: '2.0', id, ...(error ? { error } : { result: 'OK' }) }), from.port, from.address)
+    })
+    await new Promise<void>(resolve => mi.bind(0, '127.0.0.1', resolve))
+    const pool = {
+      query: async (text: string) => {
+        const deleted = /^DELETE FROM (registrant|dispatcher|dids|trunks)\b/.exec(text)
+        if (deleted) steps.push(deleted[1]!)
+        return { rows: /AS held/.test(text) ? [{ held: 1, registered: 1 }] : [] }
+      }
+    }
+    const factory = storedOpensipsFactory({ store: new MemoryStore(), env: { OPENSIPS_DB_URL: 'postgres://x' }, provisionerFor: opts => new SubscriberProvisioner({ pool, realm: opts.realm }) })
+    const config = { ...withoutEvents, domain: 'acme.sip.example.test', events: { miUrl: `udp:127.0.0.1:${mi.address().port}` } }
+    const registry = new ProviderRegistry([{ tenantId: 'acme', type: 'opensips', config, suspended: true }], [factory])
+    try {
+      await expect(registry.forget('acme')).rejects.toThrow('Internal error')
+      expect(steps.splice(0)).toEqual(['registrant', 'dispatcher', 'ds_reload'])
+      error = undefined
+      await registry.forget('acme')
+      expect(steps).toEqual(['registrant', 'dispatcher', 'ds_reload', 'reg_reload', 'dids', 'trunks'])
+    } finally {
+      mi.close()
+    }
+  })
+
   it('says which organisation holds the events that follow, and why, when its suspension fails', async () => {
     const { registry, seats, errors } = await setup()
     await seats('acme', 5)

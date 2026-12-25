@@ -354,6 +354,11 @@ export interface Trunk {
   numbers?: NumberBlock[]
   /** What the Gateway knows of the trunk at its operator (step 10b, ADR 0021): its lines there, the fallback it keeps there. */
   operator?: TrunkOperator
+  /**
+   * Read only. Its organisation was deleted: another one may have its numbers and its registration, and it carries no
+   * call until it is saved again.
+   */
+  freed?: true
   /** Read only. */
   hasPassword?: boolean
 }
@@ -467,10 +472,13 @@ export interface TrunkRefusal {
   message: string
 }
 
-/** Direct numbers that are saved and ring nothing: the platform has not confirmed all of the range, or refused some of it. */
+/**
+ * Direct numbers that are saved and ring nothing: the platform has not confirmed all of the range, or refused some of
+ * it, or their trunk is freed.
+ */
 export interface HeldDid {
   id: string
-  code: 'NUMBERS_WAITING' | 'NUMBERS_REFUSED'
+  code: 'NUMBERS_WAITING' | 'NUMBERS_REFUSED' | 'TRUNK_FREED'
 }
 
 /**

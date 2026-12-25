@@ -15,7 +15,7 @@ import { createLogger, genReqId } from '@linagora/twake-node-telemetry'
 import { LiveKitError, PIN_DIGITS, maskNumber, splitParticipantId, verifyWebhook, type LiveKitConferenceBridge, type MeetApi, type MeetRoom, type ParticipantCall } from '@twake/conference-livekit'
 import { OUTBOUND_ALLOWED, REPLACES, classify, countryAllowed } from '@twake/provider-opensips'
 import type { DialedParticipant, MediaProvider, OperatorProvider, RoomCallGrantToken, SupervisionProvider, TelephonyProvider, VoicemailBox, VoicemailProvider, VoicemailSync } from '@twake/telephony-provider-sdk'
-import { EXTENSION_FORMAT, FRAUD_DEFAULTS, OUTBOUND_CAP_DEFAULTS, isReservedNumber, type CallDirection, type DidRange, type EmergencySite, type Endpoint, type ForwardingRules, type HistoryErasure, type Presence, type PresenceStatus, type RingGroup, type TelephonyEvent, type TrunkRefusal, type TrunkStatus, type User, type Voicemail } from '@twake/telephony-types'
+import { EXTENSION_FORMAT, FRAUD_DEFAULTS, OUTBOUND_CAP_DEFAULTS, isReservedNumber, type CallDirection, type DidRange, type EmergencySite, type Endpoint, type ForwardingRules, type HeldDid, type HistoryErasure, type Presence, type PresenceStatus, type RingGroup, type TelephonyEvent, type TrunkRefusal, type TrunkStatus, type User, type Voicemail } from '@twake/telephony-types'
 import { adminPolicyFromEnv, isAdmin, isTrunkAdmin, platformOrganization, type AdminPolicy } from './admin.js'
 import { authenticatorFromEnv, TicketStore, type Authenticator, type Identity } from './auth.js'
 import { RateLimiter } from './rate-limiter.js'
@@ -30,6 +30,7 @@ import type { ContactSearch } from './contact-search.js'
 import type { UserLanguages } from './user-language.js'
 import { confirmedOnly, statusOf, type NumberBlock } from './number-claims.js'
 import { numberRoutes } from './number-routes.js'
+import { isDeleted } from './organisation-phones.js'
 import { mergePeople } from './people-search.js'
 import { PLATFORM_ALERTS, type Metrics } from './metrics.js'
 import type { ProviderRegistry } from './registry.js'
@@ -1516,9 +1517,12 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
    * trunk at fault (`trunkId`) and has written nothing then; any other failure is thrown. The work number of a member
    * that another organisation has (`numbers`) is always left out: no trunk goes for it.
    */
-  const handTrunks = async (tenantId: string, setTrunks: NonNullable<TelephonyProvider['setTrunks']>, all: Awaited<ReturnType<typeof trunksFor>>, mayBeLeftOut: (trunkId: string) => boolean) => {
-    let set: Omit<typeof all, 'leftOut'> = all
-    const leftOut = new Map(all.leftOut)
+  const handTrunks = async (tenantId: string, setTrunks: NonNullable<TelephonyProvider['setTrunks']>, stored: Awaited<ReturnType<typeof trunksFor>>, mayBeLeftOut: (trunkId: string) => boolean) => {
+    const freed = new Set(stored.trunks.filter(t => t.freed).map(t => t.id))
+    const has = (x: { trunkId: string }) => !freed.has(x.trunkId)
+    const all = { trunks: stored.trunks.filter(t => !t.freed), dids: stored.dids.filter(has), sites: stored.sites.filter(has), work: stored.work.filter(has) }
+    let set = all
+    const leftOut = new Map(stored.leftOut)
     if (options.confirmNumbers) {
       // A trunk whose number the platform has not confirmed stays out, with its direct numbers, its sites and the work
       // numbers that go through it; so does a number of a trunk that goes, when it is not confirmed itself.
@@ -1830,6 +1834,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
     listenTo(tenantId, provider)
   }
   registry.onStop = tenantId => void started.delete(tenantId)
+  registry.onForget = retryTakenNumbers
   // The alerts past their retention go every hour (and once at start), whoever they belong to (step 6b). With them,
   // what erasures and changes of hands keep past OPERATOR_KEPT_MS, with an operator or not (third review 10b, n°3).
   const purgeAlerts = () =>
@@ -2520,16 +2525,24 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       // when the provider cannot say (no control channel) or did not answer (logged): the screen says it does not know.
       // `active`: true once the provider has the trunks; false before: they are saved, and carry no call yet.
       // `refused`: those it was handed without, and why, for an administrator to correct them. `heldDids`: the direct
-      // numbers the platform has not confirmed, each range kept back whole.
+      // numbers the platform has not confirmed, each range kept back whole. Those of a freed trunk come back with it.
+      const HELD = {
+        TRUNK_FREED: 'The organisation was deleted since this trunk was saved: save it again',
+        NUMBERS_REFUSED: 'The platform refused the number this trunk presents',
+        NUMBERS_WAITING: 'The platform has not confirmed the number this trunk presents yet'
+      }
       const heldNumbers = async (tenantId: string) => {
-        const decisions = await store.listNumberDecisions(tenantId)
-        const held = (id: string, range: NumberBlock) => {
-          const { state } = statusOf(tenantId, range, decisions)
-          return state === 'confirmed' ? [] : [{ id, code: state === 'refused' ? ('NUMBERS_REFUSED' as const) : ('NUMBERS_WAITING' as const) }]
+        const trunks = await store.listTrunks(tenantId)
+        const freed = new Set(trunks.filter(t => t.config.freed).map(t => t.id))
+        const decisions = options.confirmNumbers ? await store.listNumberDecisions(tenantId) : undefined
+        const held = (id: string, trunkId: string, range: NumberBlock): HeldDid[] => {
+          if (freed.has(trunkId)) return [{ id, code: 'TRUNK_FREED' }]
+          const state = decisions ? statusOf(tenantId, range, decisions).state : 'confirmed'
+          return state === 'confirmed' ? [] : [{ id, code: state === 'refused' ? 'NUMBERS_REFUSED' : 'NUMBERS_WAITING' }]
         }
         return {
-          trunks: (await store.listTrunks(tenantId)).flatMap(t => held(t.id, { first: t.config.defaultNumber, last: t.config.defaultNumber })),
-          dids: (await store.listDids(tenantId)).flatMap(d => held(d.id, d))
+          trunks: trunks.flatMap(t => held(t.id, t.id, { first: t.config.defaultNumber, last: t.config.defaultNumber })),
+          dids: (await store.listDids(tenantId)).flatMap(d => held(d.id, d.trunkId, d))
         }
       }
       v1.get('/admin/trunks/status', async req => {
@@ -2538,11 +2551,8 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         const provider = providerOf(user.tenantId)
         if (!provider || !trunksHanded.has(user.tenantId)) return { available: false, active: false, items: [] }
         const status = provider.getTrunkStatus ? await trunkStatusOf(user.tenantId, provider) : { available: false, items: [] }
-        const held = options.confirmNumbers ? await heldNumbers(user.tenantId) : { trunks: [], dids: [] }
-        const refused = [
-          ...(trunksRefused.get(user.tenantId)?.values() ?? []),
-          ...held.trunks.map(({ id, code }) => ({ id, code, message: code === 'NUMBERS_REFUSED' ? 'The platform refused the number this trunk presents' : 'The platform has not confirmed the number this trunk presents yet' }))
-        ]
+        const held = await heldNumbers(user.tenantId)
+        const refused = [...(trunksRefused.get(user.tenantId)?.values() ?? []), ...held.trunks.map(({ id, code }) => ({ id, code, message: HELD[code] }))]
         return { active: true, ...status, ...(refused.length ? { refused } : {}), ...(held.dids.length ? { heldDids: held.dids } : {}) }
       })
       v1.put<{ Params: { id: string } }>('/admin/trunks/:id', async (req, reply) => {
@@ -2616,7 +2626,11 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
           const updated = (t: TrunkRecord) => (t.id === id ? record : (unmarked.find(u => u.id === t.id) ?? t))
           const next = current ? records.map(updated) : [...records.map(updated), record]
           // The marks moved together, or not at all.
-          await changeTrunks(user.tenantId, trunksOf(user.tenantId), next, dids, () => store.upsertTrunks([...unmarked, record]))
+          await changeTrunks(user.tenantId, trunksOf(user.tenantId), next, dids, async () => {
+            // Read just before writing: a trunk saved after the deletion would keep its numbers from the others again.
+            if (await isDeleted(store, user.tenantId)) throw Object.assign(new Error('The organisation was deleted: its trunks cannot be changed'), { statusCode: 409, code: 'ORGANISATION_DELETED' })
+            await store.upsertTrunks([...unmarked, record])
+          })
           return { record, created: !current, before: current }
         })
         // The state read before the change is no longer theirs: the screen reads it again at once.
@@ -2878,7 +2892,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         trunksOf(user.tenantId)
         const limit = req.query.limit ? Number(req.query.limit) : 100
         if (!Number.isInteger(limit) || limit < 1 || limit > MAX_FREE_NUMBERS) throw bad(`limit: from 1 to ${MAX_FREE_NUMBERS}`)
-        const trunks = await store.listTrunks(user.tenantId)
+        const trunks = (await store.listTrunks(user.tenantId)).filter(t => !t.config.freed)
         const dids = (await store.listDids(user.tenantId)).map(publicDid)
         return freeNumbers(trunks, withWorkNumbers(dids, await readWorkNumbers(store, user.tenantId, { trunks, dids })), limit)
       })

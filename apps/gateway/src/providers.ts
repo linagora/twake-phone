@@ -1,4 +1,4 @@
-import { DEFAULT_TRUNK_SOCKET, OpensipsProvider, SubscriberProvisioner, disableRegistration, isMiUrl, type EventsLogger, type SubscriberProvisionerOptions, type TurnRelay } from '@twake/provider-opensips'
+import { DEFAULT_TRUNK_SOCKET, OpensipsProvider, SubscriberProvisioner, disableRegistration, isMiUrl, reloadTrunks, type EventsLogger, type SubscriberProvisionerOptions, type TurnRelay } from '@twake/provider-opensips'
 import type { ProviderContext, ProviderFactory } from '@twake/telephony-provider-sdk'
 import { SipSecrets } from './sip-secrets.js'
 import type { ProviderRecord, Store } from './store/types.js'
@@ -109,6 +109,15 @@ export const storedOpensipsFactory = ({ store, key, env = process.env, provision
       try {
         const miUrl = config.events?.miUrl
         await provisioner.releaseDomain(tenantId, miUrl && isMiUrl(miUrl) ? registration => disableRegistration(miUrl, registration) : undefined)
+      } finally {
+        await provisioner.close()
+      }
+    },
+    async forget(config, { tenantId }) {
+      const provisioner = provisionerFor({ databaseUrl: resolveRef(config.subscriberDbUrlRef, env), realm: config.domain })
+      try {
+        const miUrl = config.events?.miUrl
+        await provisioner.trunkTables({ tenantId }).remove(miUrl && isMiUrl(miUrl) ? methods => reloadTrunks(miUrl, methods) : undefined)
       } finally {
         await provisioner.close()
       }

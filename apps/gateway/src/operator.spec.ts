@@ -409,6 +409,13 @@ describe('what the platform keeps in step with the operator', () => {
     expect(JSON.stringify(await sync.fallbackOf('A', 'main'))).not.toContain('39980001')
   })
 
+  it('leaves alone the lines of a trunk whose organisation was deleted: another one may have them', async () => {
+    const { f, store, sync } = await setup()
+    await store.upsertTrunks([{ tenantId: 'A', id: 'main', config: config({ freed: true, operator: { lines: [LINE], fallback: ASKED } }) }])
+    await sync.tick()
+    expect(f.requests.filter(r => r.path.includes(LINE))).toEqual([])
+  })
+
   it('runs its rounds only on the Gateway that leads, and waits for the one under way when stopped (review 10b, n°25)', async () => {
     let leads = false
     const { f, store, sync } = await setup(undefined, { leading: () => leads })

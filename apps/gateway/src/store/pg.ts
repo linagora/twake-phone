@@ -1234,7 +1234,7 @@ export class PgStore implements ReplicaStore {
       if (registrations.length) {
         await client.query(TRUNK_REGISTRATIONS_TURN)
         const taken = await client.query(
-          `SELECT 1 FROM trunk_configs WHERE tenant_id <> $1 AND config->>'auth' = 'register' AND lower((config->>'username') || '@' || (config->>'domain')) = ANY($2::text[]) LIMIT 1`,
+          `SELECT 1 FROM trunk_configs WHERE tenant_id <> $1 AND config->>'auth' = 'register' AND config->>'freed' IS NULL AND lower((config->>'username') || '@' || (config->>'domain')) = ANY($2::text[]) LIMIT 1`,
           [tenantId, registrations]
         )
         if (taken.rowCount) throw registrationTaken()
@@ -1338,7 +1338,7 @@ export class PgStore implements ReplicaStore {
       await client.query(NUMBER_DECISIONS_TURN)
       const trunks = await client.query<{ id: string; config: TrunkRecord['config'] }>('SELECT id, config FROM trunk_configs WHERE tenant_id = $1', [tenantId])
       const dids = await client.query<{ trunkId: string; first: string; last: string }>('SELECT trunk_id AS "trunkId", first_number AS first, last_number AS last FROM direct_numbers WHERE tenant_id = $1', [tenantId])
-      const declared = claimsOf(trunks.rows.map(t => ({ id: t.id, defaultNumber: t.config.defaultNumber, numbers: t.config.numbers })), dids.rows)
+      const declared = claimsOf(trunks.rows.map(t => ({ id: t.id, ...t.config })), dids.rows)
       await this.changeNumberDecisions(client, tenantId, mine => stillDecided(mine, declared))
     })
   }
@@ -1361,7 +1361,7 @@ export class PgStore implements ReplicaStore {
       )
       const work = workNumbersInUse({ trunks: trunks.rows.map(t => ({ tenantId: t.tenant_id, id: t.id, config: t.config })), dids, mappings: mappings.rows, members: members.rows })
       const claims = claimsInUse(
-        trunks.rows.map(t => ({ tenantId: t.tenant_id, id: t.id, defaultNumber: t.config.defaultNumber, numbers: t.config.numbers })),
+        trunks.rows.map(t => ({ tenantId: t.tenant_id, id: t.id, ...t.config })),
         [...dids, ...work]
       )
       const before = await client.query<NumberDecisionRow>('SELECT * FROM number_decisions')

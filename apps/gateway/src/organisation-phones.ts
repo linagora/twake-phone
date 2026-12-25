@@ -16,6 +16,8 @@ export interface OrganisationPhonesOptions {
 }
 
 const ORGANISATION = 'organisation'
+/** Whether the organisation was deleted and has had no seat since. */
+export const isDeleted = async (store: Store, tenantId: string) => !!((await store.getOperatorState(tenantId, ORGANISATION)) as { deleted?: boolean } | undefined)?.deleted
 /** How far the platform's clock may be ahead of this one before the date of an event is no longer believed. */
 const CLOCK_TOLERANCE_MS = 60_000
 /** The account table of OpenSIPS takes no longer domain. */
@@ -45,7 +47,8 @@ export const opensipsSettingsFor =
 /**
  * Which organisations have the phone, kept from the organisation events of the platform: seats give an organisation
  * its provider configuration and start its provider, no seat (or the organisation deleted) suspends it. The
- * configuration, the extensions and the trunks are kept: they serve again when the seats come back.
+ * configuration, the extensions and the trunks are kept: they serve again when the seats come back, but for the trunks
+ * of a deleted organisation, whose numbers are freed (freeNumbers).
  */
 export class OrganisationPhones {
   constructor(private readonly opts: OrganisationPhonesOptions) {}
@@ -65,12 +68,13 @@ export class OrganisationPhones {
     const ahead = said > now + CLOCK_TOLERANCE_MS
     const at = ahead ? now : said
     if (ahead) log?.warn({ tenantId, event }, 'organisation event: dated after now, counted as said now')
-    const known = (await store.getOperatorState(tenantId, ORGANISATION)) as { at?: number } | undefined
+    const known = (await store.getOperatorState(tenantId, ORGANISATION)) as { at?: number; deleted?: boolean } | undefined
     if (at < (known?.at ?? 0)) return 'unchanged'
-    // Before the rest: an event given again after a crash in between is not older than itself, and does it again.
-    await store.putOperatorState(tenantId, ORGANISATION, { seats, at })
-
     const has = seats > 0
+    const deleted = event === 'b2b.organization.deleted'
+    // Before the rest: an event given again after a crash in between is not older than itself, and does it again.
+    await store.putOperatorState(tenantId, ORGANISATION, { seats, at, deleted: deleted || (!has && !!known?.deleted) })
+
     const record = (await store.listProviders()).find(r => r.tenantId === tenantId)
     let changed = false
     if (!record && has) {
@@ -87,17 +91,31 @@ export class OrganisationPhones {
       changed = true
     }
     await this.follow()
-    if (event === 'b2b.organization.deleted') await forgetBrowsers(store, tenantId, await store.listPushUsers(tenantId))
+    if (deleted) await forgetBrowsers(store, tenantId, await store.listPushUsers(tenantId))
     // Each time, not only when it changed: a crash after the record was suspended left the domain served.
     if (!has) {
       try {
         await registry.release(tenantId)
+        if (deleted) await this.freeNumbers(tenantId)
       } catch (err) {
         log?.error({ err, tenantId }, 'organisation event: the organisation is suspended but not released at the SIP server, the event is given again and the events after it wait')
         throw err
       }
     }
     return changed ? 'applied' : 'unchanged'
+  }
+
+  /**
+   * Lets another organisation have the numbers and the registrations of a deleted one, whose trunks are kept. Marked
+   * first: a Gateway that hands them over meanwhile leaves them out. The confirmations go last: nobody is confirmed
+   * for a number the SIP server still gives to this organisation.
+   */
+  private async freeNumbers(tenantId: string) {
+    const { store, registry } = this.opts
+    const trunks = await store.listTrunks(tenantId)
+    await store.upsertTrunks(trunks.map(t => ({ ...t, config: { ...t.config, freed: true } })))
+    await registry.forget(tenantId)
+    await store.forgetUndeclaredNumbers(tenantId)
   }
 
   /** Starts and closes the providers after the stored records: what another Gateway of the deployment applied too. */

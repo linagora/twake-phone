@@ -445,3 +445,16 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: a suspended organisation can come back, and its people would have to turn the notifications on again. The reconciliation, which removes those of a person without an extension, does not run for a suspended organisation.
 - Scope: `apps/gateway` (`organisation-phones.ts`, `member-events.ts`, `push.ts`).
+
+## 2026-12-25, [Architecture] The numbers of a deleted organisation are free for another one
+
+- Decision: at `b2b.organization.deleted`, the trunks and the direct numbers of the organisation stay in the Gateway, and each trunk is marked `freed`. OpenSIPS's database loses them, and the confirmations of the numbers are withdrawn. A refusal stays. An organisation suspended with 0 seats keeps its numbers.
+- A freed trunk is not handed to OpenSIPS, and its numbers and registration no longer keep another organisation from having them.
+- The Gateway also stops reading and setting the forwards of its lines at the operator. Those already set there stay.
+- While the organisation is deleted, saving a trunk is refused (409 `ORGANISATION_DELETED`). With several Gateways, a save that passed this check just before the deletion can still be written after the mark: that trunk keeps its numbers, and no other organisation loses any.
+- If the organisation comes back, an administrator saves each trunk again, which removes the mark. Its numbers then wait for a new confirmation. What another organisation took meanwhile is refused by the checks that exist already.
+- Order at the deletion: the registrations end, the trunks are marked, OpenSIPS drops the trunks, the confirmations go. If OpenSIPS does not answer, the event fails and comes back, and no other organisation has the numbers before it is done.
+- After the deletion, a call from the operator to one of these numbers no longer gets 480: the number is nobody's until another organisation has it.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: an operator can give a number of a deleted organisation to another customer. The mark, rather than the date of the deletion, makes the return a choice of the administrator: nothing registers at the operator before they have looked at the trunk.
+- Scope: `packages/telephony-types` (`Trunk.freed`), `packages/provider-sdk` (`forget`), `packages/provider-opensips` (`trunks.ts`, `events.ts`), `apps/gateway` (`organisation-phones.ts`, `providers.ts`, `registry.ts`, `operator.ts`, `app.ts`, the store). No table or column changes. Without `events.miUrl`, OpenSIPS drops the trunks at its next reload or restart, and their numbers are free before that. The trunks of organisations deleted before this change are not freed.
