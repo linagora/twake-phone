@@ -343,3 +343,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: at 360 px the buttons took four rows, and one scrolling row would hide most sections. Someone who changes the select with the arrow keys would lose their place if the focus moved to the page.
 - Scope: `apps/web` (`ds/SectionNav`, `pages/admin/Admin.tsx`, `components/Layout.tsx`).
+
+## 2026-12-25, [UI] A new item of the administration is added from a button under the list
+
+- Decision: trunks, direct numbers, sites, ring groups, call flows and webhooks show their list alone. "Ajouter", under the list, opens the form with the focus in its first field. Escape or "Annuler" closes it and gives the focus back to the button that opened it ("Ajouter" or "Modifier"). Once saved, the form closes and the item is in the list. Escape does nothing while the form is being sent.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: the list is what an administrator comes to read, and an open form under it takes most of a small screen.
+- Scope: `apps/web` (`admin/itemForm.tsx`, the six pages in `pages/admin`). Without a trunk, the pages of direct numbers and sites say to add one first and have no button. A new webhook gives the focus to its secret, shown once.

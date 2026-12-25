@@ -1,6 +1,7 @@
 import { Alert, Button, List, Stack, Typography } from '@linagora/twake-mui'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import type { AdminUser, EmergencySite, Trunk } from '@twake/telephony-client'
+import { AddButton, onEscape, useItemForm } from '../../admin/itemForm.js'
 import { CheckGroup, ConfirmDelete, NoteLine, ProblemSummary, ReadState, Section, SelectField, TextField, useFocusLater, useProblem, type Note } from '../../admin/ui.js'
 import { SITE_FIELDS, checkSite, emptySite, readProblem, refusalStatus, siteForm, siteRefusal, type Problem, type Problems, type SiteField, type SiteForm } from '../../admin/validate.js'
 import { EntityRow, Fact, Facts } from '../../ds/EntityRow/EntityRow.js'
@@ -31,6 +32,7 @@ export const Sites = () => {
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<Note>(null)
   const [search, setSearch] = useState('')
+  const panel = useItemForm('site')
 
   const load = useCallback(() => {
     Promise.all([client.listSites(), client.listTrunks(), client.listAdminUsers()]).then(
@@ -58,11 +60,16 @@ export const Sites = () => {
     <K extends keyof SiteForm>(key: K) =>
     (value: SiteForm[K]) =>
       setForm(f => ({ ...f, [key]: value }))
-  const reset = () => {
+  const close = (back = true) => {
     setEditing(null)
     setForm(emptySite(trunks[0]?.id ?? ''))
     setSearch('')
     setProblems({})
+    panel.close(back)
+  }
+  const cancel = () => {
+    setNote(null)
+    close()
   }
 
   const save = async (e: FormEvent) => {
@@ -82,7 +89,7 @@ export const Sites = () => {
     try {
       const saved = await client.setSite(checked.site)
       setNote({ kind: 'ok', text: t('admin.site.saved', { id: saved.id }) })
-      reset()
+      close()
       load()
     } catch (err) {
       const refusal = siteRefusal(err)
@@ -109,7 +116,7 @@ export const Sites = () => {
       ...siteForm(site),
       members: site.members.filter(m => users.some(u => u.userId === m))
     })
-    setTimeout(() => document.getElementById('site-name')?.focus(), 0)
+    panel.show('name')
   }
 
   const remove = async (site: EmergencySite) => {
@@ -123,7 +130,7 @@ export const Sites = () => {
         text: t('admin.site.deleted', { id: site.id }),
         focus: true
       })
-      if (editing?.id === site.id) reset()
+      if (editing?.id === site.id) close(false)
     } catch (err) {
       setNote({
         kind: 'error',
@@ -200,12 +207,13 @@ export const Sites = () => {
             {t('admin.site.none')}
           </Typography>
         )}
+        {sites && trunks.length ? <AddButton form={panel} first="id" onAdd={() => setNote(null)} disabled={busy} /> : null}
       </Section>
-      <Section id="site-form" ready={sites !== null} title={editing ? t('admin.site.edit', { id: editing.id }) : t('admin.site.new')}>
+      <Section id="site-form" ready={panel.open || (sites !== null && !trunks.length)} title={editing ? t('admin.site.edit', { id: editing.id }) : t('admin.site.new')}>
         {!trunks.length ? (
           <Alert severity="info" role="status">{t('admin.site.noTrunk')}</Alert>
         ) : (
-          <form onSubmit={e => void save(e)} noValidate aria-labelledby="site-form">
+          <form onSubmit={e => void save(e)} onKeyDown={onEscape(busy, cancel)} noValidate aria-labelledby="site-form">
             <ProblemSummary count={count} />
             <TextField
               id="site-id"
@@ -290,16 +298,14 @@ export const Sites = () => {
               <Button type="submit" disabled={busy} aria-busy={busy}>
                 {t('admin.site.save')}
               </Button>
-              {editing ? (
-                <Button variant="outlined" onClick={reset} disabled={busy}>
-                  {t('admin.cancel')}
-                </Button>
-              ) : null}
+              <Button variant="outlined" onClick={cancel} disabled={busy}>
+                {t('admin.cancel')}
+              </Button>
             </Stack>
           </form>
         )}
-        <NoteLine note={note} />
       </Section>
+      <NoteLine note={note} />
     </>
   )
 }

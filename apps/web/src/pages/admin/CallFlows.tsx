@@ -1,6 +1,7 @@
 import { Alert, Button, List, Stack, Typography } from '@linagora/twake-mui'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import type { CallFlow } from '@twake/telephony-client'
+import { AddButton, onEscape, useItemForm } from '../../admin/itemForm.js'
 import { ConfirmDelete, NoteLine, ProblemSummary, ReadState, SelectField, Section, TextField, useFocusLater, useProblem, type Note } from '../../admin/ui.js'
 import { FLOW_FIELDS, FLOW_KINDS, checkFlow, emptyFlow, flowRefusal, readProblem, refusalStatus, type FlowField, type FlowForm, type Problem, type Problems } from '../../admin/validate.js'
 import { EntityRow, Fact, Facts } from '../../ds/EntityRow/EntityRow.js'
@@ -30,6 +31,7 @@ export const CallFlows = () => {
   const [problems, setProblems] = useState<Problems<FlowField>>({})
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<Note>(null)
+  const panel = useItemForm('flow')
 
   const load = useCallback(() => {
     client.listFlows().then(
@@ -51,10 +53,15 @@ export const CallFlows = () => {
   }
 
   const set = (key: keyof FlowForm) => (value: string) => setForm(f => ({ ...f, [key]: value }))
-  const reset = () => {
+  const close = (back = true) => {
     setEditing(null)
     setForm(emptyFlow())
     setProblems({})
+    panel.close(back)
+  }
+  const cancel = () => {
+    setNote(null)
+    close()
   }
 
   const save = async (e: FormEvent) => {
@@ -70,7 +77,7 @@ export const CallFlows = () => {
     try {
       const saved = editing ? await client.setFlow(checked.flow) : await client.createFlow(checked.flow)
       setNote({ kind: 'ok', text: t('admin.flowSaved', { number: saved.number }) })
-      reset()
+      close()
       load()
     } catch (err) {
       const refusal = flowRefusal(err)
@@ -101,7 +108,7 @@ export const CallFlows = () => {
       choices: Object.entries(f.choices ?? {}).map(([k, v]) => `${k}=${v}`).join(', '),
       greeting: f.greeting ?? ''
     })
-    setTimeout(() => document.getElementById('flow-name')?.focus(), 0)
+    panel.show('name')
   }
 
   const remove = async (f: CallFlow) => {
@@ -111,7 +118,7 @@ export const CallFlows = () => {
       await client.deleteFlow(f.number)
       // The row goes, its buttons with it: the focus goes to what is said.
       setNote({ kind: 'ok', text: t('admin.flowDeleted', { number: f.number }), focus: true })
-      if (editing === f.number) reset()
+      if (editing === f.number) close(false)
     } catch (err) {
       setNote({ kind: 'error', text: say(flowRefusal(err).problem)!, focus: true })
     } finally {
@@ -168,9 +175,10 @@ export const CallFlows = () => {
             {t('admin.flowsNone')}
           </Typography>
         )}
+        {flows ? <AddButton form={panel} first="kind" onAdd={() => setNote(null)} disabled={busy} /> : null}
       </Section>
-      <Section id="flow-form" ready={flows !== null} title={editing ? t('admin.flowEdit', { number: editing }) : t('admin.flowNew')}>
-        <form onSubmit={e => void save(e)} noValidate aria-labelledby="flow-form">
+      <Section id="flow-form" ready={panel.open} title={editing ? t('admin.flowEdit', { number: editing }) : t('admin.flowNew')}>
+        <form onSubmit={e => void save(e)} onKeyDown={onEscape(busy, cancel)} noValidate aria-labelledby="flow-form">
           <ProblemSummary count={count} />
           <SelectField id="flow-kind" label={t('admin.flowKind')} value={form.kind} onChange={set('kind')} options={FLOW_KINDS.map(k => ({ value: k, label: t(`admin.flowKind.${k}` as Key) }))} error={say(problems.kind)} disabled={busy} />
           <TextField id="flow-number" label={t('admin.flowNumber')} inputMode="numeric" value={editing ?? form.number} onChange={set('number')} error={say(problems.number)} required disabled={busy || editing !== null} maxLength={6} />
@@ -191,15 +199,13 @@ export const CallFlows = () => {
             <Button type="submit" disabled={busy} aria-busy={busy}>
               {t('admin.flowSave')}
             </Button>
-            {editing ? (
-              <Button variant="outlined" onClick={reset} disabled={busy}>
-                {t('admin.flowCancel')}
-              </Button>
-            ) : null}
+            <Button variant="outlined" onClick={cancel} disabled={busy}>
+              {t('admin.flowCancel')}
+            </Button>
           </Stack>
         </form>
-        <NoteLine note={note} />
       </Section>
+      <NoteLine note={note} />
     </>
   )
 }

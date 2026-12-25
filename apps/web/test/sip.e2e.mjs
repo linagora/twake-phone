@@ -82,6 +82,7 @@ import { PgStore } from '../../gateway/dist/store/pg.js'
 import { parseNetworks } from '../../gateway/dist/webhook-delivery.js'
 import { startPushService } from '../../gateway/test/push-service.mjs'
 import { startWebhookReceiver } from '../../gateway/test/webhook-receiver.mjs'
+import { formClosed, openForm } from './admin-form.mjs'
 import { bearerOf, startOidcMock, watchBearer } from './oidc-mock.mjs'
 import { memberRoster } from './roster.mjs'
 import { serveApp } from '../server/serve.mjs'
@@ -1495,6 +1496,7 @@ try {
     await openAdmin(alice.page, "Groupes d'appel")
     // Fills and sends the form; resolves with what the Gateway answered ("status code"), and the words shown.
     const save = async (number, name = 'Accueil commun') => {
+      await openForm(alice.page)
       await alice.page.getByLabel('Numéro du groupe').fill(number)
       await alice.page.getByLabel('Nom affiché').fill(name)
       await alice.page.getByLabel('Postes membres').fill('101, 102, 103')
@@ -1526,9 +1528,8 @@ try {
     await alice.page.waitForFunction(() => document.activeElement?.id === 'group-number', undefined, { timeout: 5_000 })
     const { rows } = await db.query("SELECT tenant_id, name, members FROM call_groups WHERE number = '200'")
     expectEqual(rows, [{ tenant_id: TENANT, name: 'Accueil commun', members: ['101', '102', '103'] }], 'the group OpenSIPS reads')
-    await alice.page.getByLabel('Numéro du groupe').fill('')
-    await alice.page.getByLabel('Nom affiché').fill('')
-    await alice.page.getByLabel('Postes membres').fill('')
+    await alice.page.getByRole('button', { name: 'Annuler', exact: true }).click()
+    await formClosed(alice.page)
     // Bob is no administrator: no link to the screen, and the Gateway refuses whatever he sends.
     expectEqual(await bob.page.getByRole('link', { name: 'Administration' }).count(), 0, 'Administration links on Bob side')
     const api = await asPerson(bob)
@@ -2125,6 +2126,7 @@ try {
       await paul.context.close()
     }
     await openAdmin(alice.page, "Groupes d'appel")
+    await openForm(alice.page)
     await alice.page.getByLabel('Numéro du groupe').fill('105')
     await alice.page.getByLabel('Nom affiché').fill('Support')
     await alice.page.getByLabel('Postes membres').fill('101')
@@ -2489,6 +2491,7 @@ try {
     const api = await asPerson(alice)
     const page = alice.page
     await openAdmin(page, 'Trunks')
+    await openForm(page)
     await page.getByRole('textbox', { name: 'Identifiant', exact: true }).fill('operator')
     await page.getByLabel('Nom affiché').fill(trunkBody.name)
     await page.getByLabel("Domaine SIP de l'opérateur").fill(trunkBody.domain)
@@ -2509,6 +2512,7 @@ try {
     // number (+33 1 99 00 01 12 would ring 112) is refused before it is sent, naming them; the Gateway refuses it too.
     await openAdmin(page, 'Numéros directs')
     await page.getByText("Aucun numéro direct pour l'instant.").waitFor()
+    await openForm(page)
     await page.getByRole('textbox', { name: 'Identifiant', exact: true }).fill('staff')
     await page.getByLabel('Numéro (ou premier de la plage)').fill('+33 1 99 00 01 00')
     await page.getByLabel('Dernier numéro de la plage').fill('+33 1 99 00 01 99')
@@ -4104,6 +4108,7 @@ try {
       await until('the contacts of 102 and 103 at Wazo', async () => (contactsOf('102').length && contactsOf('103').length ? true : null), { timeout: 30_000 })
       await openAdmin(alice.page, "Parcours d'appel")
       const make = async ({ kind, number, name, members, ring, wait, choices }) => {
+        await openForm(alice.page)
         await alice.page.getByLabel('Type').selectOption(kind)
         await alice.page.getByLabel('Numéro du parcours').fill(number)
         await alice.page.getByLabel('Nom affiché').fill(name)
@@ -4114,6 +4119,7 @@ try {
         const answered = alice.page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/admin/flows'))
         await alice.page.getByRole('button', { name: 'Enregistrer le parcours' }).click()
         const res = await answered
+        if (res.ok()) await formClosed(alice.page)
         return `${res.status()} ${res.ok() ? '' : (await res.json()).code}`.trim()
       }
       // An extension is no flow number; neither is a ring group's (200 was removed, 210 and the like are not: 105 is an account OpenSIPS may keep).

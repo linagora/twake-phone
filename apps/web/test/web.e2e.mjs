@@ -16,6 +16,7 @@ import { parseNetworks } from '../../gateway/dist/webhook-delivery.js'
 import { startWebhookReceiver } from '../../gateway/test/webhook-receiver.mjs'
 import { OvhOperator } from '../../../packages/provider-ovh/dist/index.js'
 import { startFakeOvh } from '../../../packages/provider-ovh/test/fake-ovh.mjs'
+import { openForm } from './admin-form.mjs'
 import { bearerOf, startOidcMock, watchBearer } from './oidc-mock.mjs'
 import { memberRoster } from './roster.mjs'
 import { serveApp } from '../server/serve.mjs'
@@ -447,6 +448,13 @@ try {
     await page.getByRole('heading', { level: 2, name: 'Trunks' }).waitFor()
     expectEqual(await page.title(), 'Trunks – Administration – TwakePhone', 'document title')
     await page.getByText("Aucun trunk pour l'instant").waitFor()
+    // By key: the focus in the first field; Escape gives it back to the button.
+    const add = page.getByRole('button', { name: 'Ajouter', exact: true })
+    await add.press('Enter')
+    await page.waitForFunction(() => document.activeElement?.id === 'trunk-id', undefined, { timeout: 5_000 })
+    await page.keyboard.press('Escape')
+    await page.waitForFunction(() => document.activeElement?.id === 'trunk-add', undefined, { timeout: 5_000 })
+    await openForm(page)
     // Sent empty: every problem said next to its field, the focus on the first one, nothing sent.
     await page.getByRole('button', { name: 'Enregistrer le trunk' }).click()
     await page.getByRole('alert').getByText('Le formulaire a 5 erreurs').waitFor()
@@ -490,6 +498,7 @@ try {
     await page.getByRole('heading', { level: 2, name: 'Numéros directs' }).waitFor()
     expectEqual(await page.title(), 'Numéros directs – Administration – TwakePhone', 'document title')
     await page.getByText("Aucun numéro direct pour l'instant.").waitFor()
+    await openForm(page)
     expectEqual(await page.getByLabel('Trunk', { exact: true }).inputValue(), 'operator', 'trunk chosen')
     await page.getByRole('textbox', { name: 'Identifiant', exact: true }).fill('staff')
     await page.getByLabel('Numéro (ou premier de la plage)').fill('01 99 00 01 00')
@@ -503,6 +512,7 @@ try {
     await page.getByRole('button', { name: 'Enregistrer les numéros directs' }).click()
     await page.getByRole('status').getByText('Numéros directs staff enregistrés.').waitFor()
     // One number to an extension nobody holds: the Gateway refuses it, the screen says so on the field.
+    await openForm(page)
     await page.getByRole('textbox', { name: 'Identifiant', exact: true }).fill('accueil')
     await page.getByLabel('Numéro (ou premier de la plage)').fill('+33 1 99 00 02 00')
     await page.getByRole('combobox', { name: 'Poste ou groupe', exact: true }).fill('555')
@@ -580,6 +590,7 @@ try {
     await page.getByText('Aucun abonnement.').waitFor()
     const url = `${receiver.url}/twakephone`
     // Not among the allowed domains: refused before anything is sent, the focus on the address.
+    await openForm(page)
     await page.getByLabel('Adresse de réception').fill(url)
     await page.getByRole('button', { name: "Enregistrer l'abonnement" }).click()
     await page.locator('#webhook-url-error').getByText("127.0.0.1 n'est pas parmi les domaines autorisés").waitFor()
@@ -901,6 +912,7 @@ try {
     await page.getByRole('navigation', { name: 'Administration sections' }).getByRole('link', { name: 'Direct numbers' }).click()
     await page.getByRole('heading', { level: 2, name: 'Direct numbers' }).waitFor()
     expectEqual(await page.title(), 'Direct numbers – Administration – TwakePhone', 'document title')
+    await openForm(page)
     await page.getByRole('textbox', { name: 'Identifier', exact: true }).fill('other')
     await page.getByLabel('Number (or first of the range)').fill('+33 1 99 00 03 00')
     await page.getByRole('combobox', { name: 'Extension or group', exact: true }).fill('556')

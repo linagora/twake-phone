@@ -134,6 +134,8 @@ describe('the administration screens (step 7)', () => {
   }
   const $ = (selector: string) => host.querySelector(selector)
   const text = () => host.textContent ?? ''
+  /** Opens the form of a new item. */
+  const add = () => click(button(host, 'Ajouter'))
 
   beforeEach(() => {
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -182,16 +184,16 @@ describe('the administration screens (step 7)', () => {
   })
 
   it.each([
-    ['trunks', 'listTrunks', <Trunks />, 'La liste', 'Aucun trunk', 'trunk-form'],
-    ['numbers', 'listDids', <Numbers />, 'La liste', 'Aucun numéro direct', 'did-form'],
-    ['sites', 'listSites', <Sites />, 'La liste', 'Aucun site', 'site-form'],
-    ['groups', 'listGroups', <RingGroups />, 'La liste', 'Aucun groupe', 'group-form'],
-    ['flows', 'listFlows', <CallFlows />, 'La liste', 'Aucun parcours', 'flow-form'],
-    ['alerts', 'listAlerts', <Alerts />, 'La liste', 'Aucune alerte', null],
-    ['webhooks', 'listWebhooks', <Webhooks />, 'La liste', 'Aucun abonnement', 'webhook-form'],
-    ['limits', 'getOutbound', <Limits />, 'Les informations', "Enregistrer les plafonds et les seuils", null],
-    ['rights', 'getOutbound', <Rights />, 'Les informations', 'Nouveau profil', null]
-  ])('says that %s are being read, then that they could not be, in their place, and reads them again when asked', async (path, method, element, what, shown, form) => {
+    ['trunks', 'listTrunks', <Trunks />, 'La liste', 'Aucun trunk', true],
+    ['numbers', 'listDids', <Numbers />, 'La liste', 'Aucun numéro direct', true],
+    ['sites', 'listSites', <Sites />, 'La liste', 'Aucun site', true],
+    ['groups', 'listGroups', <RingGroups />, 'La liste', 'Aucun groupe', true],
+    ['flows', 'listFlows', <CallFlows />, 'La liste', 'Aucun parcours', true],
+    ['alerts', 'listAlerts', <Alerts />, 'La liste', 'Aucune alerte', false],
+    ['webhooks', 'listWebhooks', <Webhooks />, 'La liste', 'Aucun abonnement', true],
+    ['limits', 'getOutbound', <Limits />, 'Les informations', "Enregistrer les plafonds et les seuils", false],
+    ['rights', 'getOutbound', <Rights />, 'Les informations', 'Nouveau profil', false]
+  ])('says that %s are being read, then that they could not be, in their place, and reads them again when asked', async (path, method, element, what, shown, adds) => {
     let fail: (err: Error) => void = () => undefined
     const answer = method === 'getOutbound' ? outbound() : { items: [] }
     const read = vi
@@ -213,13 +215,13 @@ describe('the administration screens (step 7)', () => {
     expect(section).toBeTruthy()
     expect(text()).not.toContain("L'enregistrement a échoué")
     expect(text()).not.toContain('Chargement…')
-    if (form) expect($(`[aria-labelledby="${form}"]`)).toBeNull()
+    expect(button(host, 'Ajouter')).toBeUndefined()
     click(button(alert!, 'Réessayer'))
     await flush()
     expect(read).toHaveBeenCalledTimes(2)
     expect($('[role="alert"]')).toBeNull()
     expect(text()).toContain(shown)
-    if (form) expect($(`[aria-labelledby="${form}"]`)).not.toBeNull()
+    expect(!!button(host, 'Ajouter')).toBe(adds)
     expect(document.activeElement?.closest('section')).toBe(section)
   })
 
@@ -245,6 +247,7 @@ describe('the administration screens (step 7)', () => {
     const setTrunk = vi.fn()
     gateway = { client: client({ setTrunk }), me: { id: 'alice', displayName: 'Alice', features: { admin: true } }, meError: null }
     await render('/admin/trunks', <Trunks />)
+    add()
     await submit($('form'))
     expect(setTrunk).not.toHaveBeenCalled()
     expect($('[role="alert"]')?.textContent).toContain('erreurs')
@@ -260,6 +263,7 @@ describe('the administration screens (step 7)', () => {
     })
     gateway = { client: client({ setTrunk }), me: { id: 'alice', displayName: 'Alice', features: { admin: true } }, meError: null }
     await render('/admin/trunks', <Trunks />)
+    add()
     type($('#trunk-id'), 'second')
     type($('#trunk-domain'), 'sip.other.example')
     type($('#trunk-username'), 'user')
@@ -280,6 +284,7 @@ describe('the administration screens (step 7)', () => {
     gateway = { client: client({ setTrunk, listTrunks }), me: { id: 'alice', displayName: 'Alice', features: { admin: true } }, meError: null }
     await render('/admin/trunks', <Trunks />)
     const read = listTrunks.mock.calls.length
+    add()
     type($('#trunk-id'), 'second')
     type($('#trunk-domain'), 'sip.other.example')
     type($('#trunk-username'), 'user')
@@ -333,6 +338,7 @@ describe('the administration screens (step 7)', () => {
     })
     gateway = { client: client({ setDid }), me: { id: 'alice', displayName: 'Alice', features: { admin: true } }, meError: null }
     await render('/admin/numbers', <Numbers />)
+    add()
     expect(($('#did-trunkId') as HTMLSelectElement).value).toBe('operator')
     type($('#did-id'), 'staff')
     type($('#did-first'), '+33199000100')
@@ -357,6 +363,7 @@ describe('the administration screens (step 7)', () => {
     gateway = { client: client({ setSite }), me: { id: 'alice', displayName: 'Alice', features: { admin: true } }, meError: null }
     await render('/admin/sites', <Sites />)
     expect(text()).toContain('Aucun site pour l\'instant.')
+    add()
     expect(($('#site-trunkId') as HTMLSelectElement).value).toBe('operator')
     // Nothing is sent while a field is wrong, each in words.
     await submit($('form'))
@@ -904,6 +911,7 @@ describe('the administration screens (step 7)', () => {
     admin({ setTrunk })
     await render('/admin/trunks', <Trunks />)
     expect($('#operator')).toBeNull()
+    add()
     expect(($('#trunk-fallbackManaged') as HTMLInputElement).disabled).toBe(true)
     expect($('#trunk-fallbackManaged-hint')?.textContent).toContain("Aucun accès à l'API de l'opérateur")
     // Lines alone: their records are reconciled, the fallback left as it is there.
@@ -1348,6 +1356,7 @@ describe('the administration screens (step 7)', () => {
     })
     admin({ createGroup })
     await render('/admin/groups', <RingGroups />)
+    add()
     type($('#group-number'), '112')
     type($('#group-members'), Array.from({ length: 13 }, (_, i) => String(101 + i)).join(', '))
     await submit($('form'))
@@ -1383,6 +1392,7 @@ describe('the administration screens (step 7)', () => {
       ['800 Standard · en service', 'Standard vocal (SVI)', 'touches : 1=801, 2=810']
     ])
     // Wrong: the problems next to their fields, nothing sent, the focus on the first.
+    add()
     choose($('#flow-kind'), 'queue')
     type($('#flow-number'), '112')
     type($('#flow-ringSec'), '2')
@@ -1412,6 +1422,7 @@ describe('the administration screens (step 7)', () => {
     })
     admin({ createFlow })
     await render('/admin/flows', <CallFlows />)
+    add()
     choose($('#flow-kind'), 'menu')
     // A menu has keys, not members.
     expect($('#flow-members')).toBeNull()
@@ -1501,6 +1512,7 @@ describe('the administration screens (step 7)', () => {
     expect($('[data-testid="admin-list"] h3')?.textContent).toBe('https://crm.example.org/in · CRM')
     expect($('[data-testid="admin-list"] dd')?.textContent).toBe('Appel manqué')
     expect(($('#webhook-domains') as HTMLTextAreaElement).value).toBe('crm.example.org')
+    add()
     type($('#webhook-url'), 'https://other.example.net/in')
     // A missed call is ticked first: untick it, nothing is left.
     click($('[id="webhook-events-call.missed"]'))
@@ -1530,6 +1542,7 @@ describe('the administration screens (step 7)', () => {
     const setWebhookDomains = vi.fn(async (domains: string[]) => ({ domains }))
     admin(webhooksClient({ createWebhook, setWebhookDomains }))
     await render('/admin/webhooks', <Webhooks />)
+    add()
     type($('#webhook-url'), 'http://crm.example.org/in')
     await submit($('#webhook-url')!.closest('form'))
     await flush()
@@ -1649,10 +1662,75 @@ describe('the administration screens (step 7)', () => {
     expect(($('#webhook-secret-value') as HTMLInputElement).value).toBe('whsec_revoked')
     expect(text()).not.toContain("L'ancien secret signe aussi")
     click(button(host, "J'ai copié le secret"))
+    add()
     type($('#webhook-url'), 'https://crm.example.org:8080/in')
     await submit($('#webhook-url')!.closest('form'))
     await flush()
     expect($('#webhook-url-error')?.textContent).toContain("Ce port n'est pas autorisé")
+  })
+
+  it.each([
+    { path: 'trunks', page: <Trunks />, first: 'trunk-id', none: 'Aucun trunk', list: 'listTrunks', send: 'setTrunk', item: trunk, shown: 'Opérateur (operator)', fill: { 'trunk-id': 'operator', 'trunk-domain': 'sip.operator.example', 'trunk-username': 'login', 'trunk-password': 'pa55', 'trunk-defaultNumber': '+33199000100' } },
+    { path: 'numbers', page: <Numbers />, first: 'did-id', none: 'Aucun numéro direct', list: 'listDids', send: 'setDid', item: { id: 'desk', trunkId: 'operator', first: '+33199000101', last: '+33199000101', target: '101' }, shown: '+33 1 99 00 01 01', fill: { 'did-id': 'desk', 'did-first': '+33199000101', 'did-target': '101' } },
+    { path: 'sites', page: <Sites />, first: 'site-id', none: 'Aucun site', list: 'listSites', send: 'setSite', item: { id: 'paris', name: 'Paris', address: '1 rue de Rivoli', trunkId: 'operator', number: '+33199000350', members: ['alice'] }, shown: 'Paris', fill: { 'site-id': 'paris', 'site-name': 'Paris', 'site-address': '1 rue de Rivoli', 'site-number': '+33199000350' } },
+    { path: 'groups', page: <RingGroups />, first: 'group-number', none: 'Aucun groupe', list: 'listGroups', send: 'createGroup', item: { number: '200', name: 'Accueil', members: ['101'] }, shown: 'Accueil', fill: { 'group-number': '200', 'group-name': 'Accueil', 'group-members': '101' } },
+    { path: 'flows', page: <CallFlows />, first: 'flow-kind', none: 'Aucun parcours', list: 'listFlows', send: 'createFlow', item: { number: '810', name: 'Astreinte', kind: 'sequential', members: ['102'], ringSec: 15, vacant: [], ready: true }, shown: 'Astreinte', fill: { 'flow-number': '810', 'flow-name': 'Astreinte', 'flow-members': '102' } },
+    { path: 'webhooks', page: <Webhooks />, first: 'webhook-url', none: 'Aucun abonnement', list: 'listWebhooks', send: 'createWebhook', item: { ...hook, secret: 'whsec_shown-once' }, shown: 'crm.example.org', fill: { 'webhook-url': 'https://crm.example.org/in' } }
+  ])('shows the list of $path alone, opens the form when asked, the focus in it, and closes it on Escape, on "Annuler" and once saved', async ({ path, page, first, none, list, send, item, shown, fill }) => {
+    const items: unknown[] = []
+    const sent = vi.fn(async () => {
+      items.push(item)
+      return item
+    })
+    admin({ ...webhooksClient(), [list]: vi.fn(async () => ({ items: [...items] })), [send]: sent })
+    await render(`/admin/${path}`, page)
+    const field = () => $(`#${first}`)
+    expect(text()).toContain(none)
+    expect(field()).toBeNull()
+    for (const leave of [() => key(field(), 'Escape'), () => click(button(host, 'Annuler'))]) {
+      add()
+      expect(button(host, 'Ajouter')).toBeUndefined()
+      expect(document.activeElement).toBe(field())
+      leave()
+      expect(field()).toBeNull()
+      expect(document.activeElement?.textContent).toBe('Ajouter')
+    }
+    add()
+    for (const [id, value] of Object.entries(fill)) type($(`#${id}`), value)
+    if ($('#site-members')) click($('#site-members'))
+    await submit(field()!.closest('form'))
+    await flush()
+    expect(sent).toHaveBeenCalledTimes(1)
+    expect(field()).toBeNull()
+    expect($('li h3')?.textContent).toContain(shown)
+    expect([...host.querySelectorAll('[role="status"]')].map(s => s.textContent).join()).toMatch(/enregistré|créé/)
+    // The secret of a new subscription is shown once: the focus goes to it.
+    expect(document.activeElement?.id).toBe(path === 'webhooks' ? 'webhook-secret-value' : first.replace(/-.*/, '-add'))
+  })
+
+  it('gives the focus back to the button that opened an item, and keeps the form open while it is being sent', async () => {
+    const group = { number: '200', name: 'Accueil', members: ['101'] }
+    let answer: (saved: typeof group) => void = () => undefined
+    const setGroup = vi.fn(() => new Promise<typeof group>(resolve => (answer = resolve)))
+    admin({ listGroups: vi.fn(async () => ({ items: [group] })), setGroup })
+    await render('/admin/groups', <RingGroups />)
+    const edit = $('[aria-label="Modifier le groupe 200"]') as HTMLButtonElement
+    const open = () => {
+      act(() => edit.focus())
+      click(edit)
+    }
+    open()
+    expect(document.activeElement?.id).toBe('group-name')
+    key($('#group-name'), 'Escape')
+    expect(document.activeElement).toBe(edit)
+    open()
+    await submit($('form'))
+    key($('#group-name'), 'Escape')
+    expect($('#group-name')).not.toBeNull()
+    await act(async () => answer(group))
+    await flush()
+    expect($('#group-name')).toBeNull()
+    expect(document.activeElement).toBe(edit)
   })
 
   it('says webhooks are not available on a platform without SECRETS_KEY (step 10a)', async () => {

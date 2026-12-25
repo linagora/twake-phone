@@ -1,6 +1,7 @@
 import { Alert, Button, List, Stack, Typography } from '@linagora/twake-mui'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import type { RingGroup } from '@twake/telephony-client'
+import { AddButton, onEscape, useItemForm } from '../../admin/itemForm.js'
 import { ConfirmDelete, NoteLine, ProblemSummary, ReadState, Section, TextField, useFocusLater, useProblem, type Note } from '../../admin/ui.js'
 import { GROUP_FIELDS, checkGroup, emptyGroup, groupRefusal, readProblem, refusalOf, refusalStatus, type GroupField, type GroupForm, type Problem, type Problems } from '../../admin/validate.js'
 import { EntityRow, Fact, Facts } from '../../ds/EntityRow/EntityRow.js'
@@ -30,6 +31,7 @@ export const RingGroups = () => {
   const [problems, setProblems] = useState<Problems<GroupField>>({})
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<Note>(null)
+  const panel = useItemForm('group')
 
   const load = useCallback(() => {
     client.listGroups().then(
@@ -51,10 +53,15 @@ export const RingGroups = () => {
   }
 
   const set = (key: keyof GroupForm) => (value: string) => setForm(f => ({ ...f, [key]: value }))
-  const reset = () => {
+  const close = (back = true) => {
     setEditing(null)
     setForm(emptyGroup())
     setProblems({})
+    panel.close(back)
+  }
+  const cancel = () => {
+    setNote(null)
+    close()
   }
 
   const save = async (e: FormEvent) => {
@@ -73,7 +80,7 @@ export const RingGroups = () => {
         kind: 'ok',
         text: t('admin.groupSaved', { number: saved.number })
       })
-      reset()
+      close()
       load()
     } catch (err) {
       const refusal = groupRefusal(err)
@@ -95,7 +102,7 @@ export const RingGroups = () => {
     setProblems({})
     setEditing(g.number)
     setForm({ number: g.number, name: g.name, members: g.members.join(', ') })
-    setTimeout(() => document.getElementById('group-name')?.focus(), 0)
+    panel.show('name')
   }
 
   const remove = async (g: RingGroup) => {
@@ -109,7 +116,7 @@ export const RingGroups = () => {
         text: t('admin.groupDeleted', { number: g.number }),
         focus: true
       })
-      if (editing === g.number) reset()
+      if (editing === g.number) close(false)
     } catch (err) {
       setNote({
         kind: 'error',
@@ -164,9 +171,10 @@ export const RingGroups = () => {
             {t('admin.groupsNone')}
           </Typography>
         )}
+        {groups ? <AddButton form={panel} first="number" onAdd={() => setNote(null)} disabled={busy} /> : null}
       </Section>
-      <Section id="group-form" ready={groups !== null} title={editing ? t('admin.groupEdit', { number: editing }) : t('admin.groupNew')}>
-        <form onSubmit={e => void save(e)} noValidate aria-labelledby="group-form">
+      <Section id="group-form" ready={panel.open} title={editing ? t('admin.groupEdit', { number: editing }) : t('admin.groupNew')}>
+        <form onSubmit={e => void save(e)} onKeyDown={onEscape(busy, cancel)} noValidate aria-labelledby="group-form">
           <ProblemSummary count={count} />
           <TextField
             id="group-number"
@@ -194,15 +202,13 @@ export const RingGroups = () => {
             <Button type="submit" disabled={busy} aria-busy={busy}>
               {t('admin.groupSave')}
             </Button>
-            {editing ? (
-              <Button variant="outlined" onClick={reset} disabled={busy}>
-                {t('admin.groupCancel')}
-              </Button>
-            ) : null}
+            <Button variant="outlined" onClick={cancel} disabled={busy}>
+              {t('admin.groupCancel')}
+            </Button>
           </Stack>
         </form>
-        <NoteLine note={note} />
       </Section>
+      <NoteLine note={note} />
     </>
   )
 }

@@ -293,6 +293,7 @@
   "admin.loadError": "Les informations n'ont pas pu être lues.",
   "admin.listUnread": "La liste n'a pas pu être lue.",
   "admin.retry": "Réessayer",
+  "admin.add": "Ajouter",
   "admin.edit": "Modifier",
   "admin.delete": "Supprimer",
   "admin.cancel": "Annuler",

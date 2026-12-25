@@ -330,7 +330,7 @@ export const SupervisionPage = () => {
                     </Button>
                   )}
                   {MODES.map(m => (
-                    <Button key={m.mode} variant="outlined"aria-label={t(m.named, { who })} aria-disabled={busy.has(c.id) || undefined} onClick={() => void join(c, m.mode)}>
+                    <Button key={m.mode} variant="outlined" aria-label={t(m.named, { who })} aria-disabled={busy.has(c.id) || undefined} onClick={() => void join(c, m.mode)}>
                       {t(m.label)}
                     </Button>
                   ))}
