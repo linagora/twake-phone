@@ -114,6 +114,24 @@ describe('CallPanel, the picture of the other person', () => {
     expect(host.querySelector('[aria-label="call.hangup"]')).not.toBeNull()
   })
 
+  it('breaks a long name without a space wherever it shows, rather than letting it out of the window', async () => {
+    const name = 'A'.repeat(60)
+    const wraps = () => {
+      const texts = [...host.querySelectorAll('p, button')].filter(el => !el.closest('.u-visuallyhidden') && el.textContent.includes(name))
+      return texts.map(el => el.closest<HTMLElement>('[style*="overflow-wrap: anywhere"]') !== null)
+    }
+    await render(ringing({ remoteName: name }))
+    expect(wraps()).toEqual([true])
+    const waiting = ringing({ id: 'first', direction: 'outbound', state: 'held', remoteName: name })
+    await render(waiting, ringing({ id: 'second', direction: 'outbound', state: 'connected', remoteNumber: '202', remoteName: name, consultationOf: 'first' }))
+    expect(wraps()).toEqual([true, true, true])
+    await render(ringing({ state: 'connected', room: 'conference', remoteName: name }))
+    expect(wraps()).toEqual([true])
+    phone = { ...phone, calls: [], lastEnded: ringing({ state: 'ended', endReason: 'rejected', remoteName: name }) }
+    await draw()
+    expect(wraps()).toEqual([true])
+  })
+
   it('shows the initials when nobody has the number, or the Gateway does not answer', async () => {
     await render(ringing({ remoteNumber: '+33612345678', remoteName: 'Anne Roux' }))
     expect([picture(), avatar().textContent]).toEqual([undefined, 'AR'])

@@ -87,6 +87,9 @@ const reasonKey = (call: SoftCall): Key => {
   return REASON_KEY[call.endReason ?? 'hangup']
 }
 
+/** A name or a group without a space in it goes to the next line rather than out of the window. */
+const WRAP = { overflowWrap: 'anywhere' } as const
+
 const Badge = ({ children, ...props }: { children: ReactNode; id?: string; className?: string; role?: string; 'aria-hidden'?: 'true'; 'data-testid'?: string }) => (
   <Typography component="p" variant="body2" color="textSecondary" {...props}>
     {children}
@@ -124,12 +127,12 @@ const Party = ({ call, colleague, title, live, compact, children }: { call: Soft
         {title}
       </Typography>
       {group ? <p className="u-visuallyhidden">{group}</p> : null}
-      <div aria-hidden="true" className={compact ? 'u-flex-grow-1' : undefined}>
+      <div aria-hidden="true" className={compact ? 'u-flex-grow-1' : undefined} style={WRAP}>
         <Typography variant={compact ? 'subtitle1' : 'h4'} component="p">
           {name ?? number}
         </Typography>
         {under ? (
-          <Typography variant="body2" component="p" color="textSecondary" data-testid="call-party-detail" style={{ overflowWrap: 'anywhere' }}>
+          <Typography variant="body2" component="p" color="textSecondary" data-testid="call-party-detail">
             {under}
           </Typography>
         ) : null}
@@ -150,7 +153,7 @@ const Ended = ({ call }: { call: SoftCall }) => {
   const { t } = useT()
   const colleague = useFarEnd(call)
   return (
-    <Typography component="p" className="u-p-1 u-ta-center">
+    <Typography component="p" className="u-p-1 u-ta-center" style={WRAP}>
       {t(reasonKey(call), { who: who(call, t, colleague), message: call.endMessage ?? '' })}
     </Typography>
   )
@@ -597,7 +600,7 @@ const ConferenceCall = ({ call, tones, onError, onNotice }: { call: SoftCall; to
   })
   return (
     <CallSection aria-labelledby={`call-${call.id}`} data-testid="conference">
-      <Typography id={`call-${call.id}`} ref={title} component="p" tabIndex={-1} className="u-fw-bold u-mb-1" data-testid="call-title">
+      <Typography id={`call-${call.id}`} ref={title} component="p" tabIndex={-1} className="u-fw-bold u-mb-1" data-testid="call-title" style={WRAP}>
         {mine ? t('conference.title') : t('conference.titleWith', { who: who(call, t) })}
       </Typography>
       {connected && call.connectedAt ? <div className="u-mb-half"><Timer since={call.connectedAt} /></div> : null}
@@ -868,7 +871,7 @@ const Active = ({ call, tones, original, hasOther, waits, compact, onError }: { 
       {original ? (
         <Stack direction="row" spacing={1} useFlexGap className="u-flex-wrap u-flex-justify-center u-mb-1">
           {originalReady && connected ? (
-            <Button type="button" disabled={busy} onClick={guard(() => original.transferTo(call))}>
+            <Button type="button" disabled={busy} style={WRAP} onClick={guard(() => original.transferTo(call))}>
               {t('call.transferComplete', { from: who(original, t, originalColleague), to: who(call, t, colleague) })}
             </Button>
           ) : null}

@@ -467,3 +467,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: a list a few minutes old is more useful than an error, and hiding it cut the message being listened to.
 - Scope: apps/web, Recents and Voicemail.
+
+## 2026-12-25, [UI] A long name in a call wraps, it is not cut
+
+- Decision: in the call window and on the call bar, a name or a group too long for the line goes on to the next one, even without a space in it. The button that completes a transfer grows with the two names.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: the end of a name can be what tells two people apart, and a touch screen has no tooltip to show it.
+- Scope: `apps/web` (`components/CallPanel.tsx`).
