@@ -10,8 +10,8 @@ import type { VoicemailBoxes } from './voicemail-boxes.js'
 import type { WazoLines } from './wazo-lines.js'
 import type { CallFlows } from './call-flows.js'
 import { trunkStatusFrom, type TrunkTables } from './trunks.js'
-import { OpensipsEvents, dialogParties, parseDlgContext, parseDlgList, parseUlDump, registrantOf, type EventsLogger } from './events.js'
-import { StateReader } from './state-reader.js'
+import { OpensipsEvents, parseDlgContext, parseUlDump, registrantOf, type EventsLogger } from './events.js'
+import { StateReader, unlessTooLong } from './state-reader.js'
 import { classify } from './numbering.js'
 import { AsyncQueue } from './queue.js'
 import { CallTracker } from './tracker.js'
@@ -295,17 +295,17 @@ export class OpensipsProvider implements TelephonyProvider, MediaProvider {
   }
 
   /**
-   * What OpenSIPS holds now, read again after each (re)subscription and restart: registrations, then dialogs. What
-   * is known is taken before each question: an event that comes while the answer is on its way is newer than it.
+   * What OpenSIPS holds now, read again after each (re)subscription and restart: registrations, then dialogs. In small
+   * answers, each taken in as it comes: an MI answer over UDP is bounded, and an event that comes later is newer.
    */
   private async resync() {
     if (!this.events) return
     const events = this.events
+    const reader = StateReader.of(this.config.events!.miUrl)
     // Before its turn: a database slow to answer must not hold back the other organisations.
     const extensions = await this.accountExtensions()
-    await StateReader.of(this.config.events!.miUrl).inTurn(() => this.readRegistrations(events, extensions))
-    const calls = this.tracker.knownCalls()
-    this.tracker.seedDialogs(await this.ownDialogs(parseDlgList(await events.call('dlg_list')), calls), calls)
+    await reader.inTurn(() => this.readRegistrations(events, extensions))
+    await this.readDialogs(events, reader)
   }
 
   private async accountExtensions() {
@@ -317,7 +317,6 @@ export class OpensipsProvider implements TelephonyProvider, MediaProvider {
     }
   }
 
-  /** One extension at a time, each answer taken in as it comes: an MI answer over UDP is bounded. */
   private async readRegistrations(events: OpensipsEvents, extensions?: string[]) {
     const { tenantId, domain } = this.config
     if (!extensions) {
@@ -333,18 +332,29 @@ export class OpensipsProvider implements TelephonyProvider, MediaProvider {
     }
   }
 
-  /** Those of `dialogs` that are of this tenant, with their parties. `dlg_list` says neither: asked for each one not `known`. */
-  private async ownDialogs(dialogs: ReturnType<typeof parseDlgList>, known: Set<string>) {
-    const own: Parameters<CallTracker['seedDialogs']>[0] = []
-    for (const listed of dialogs) {
-      if (known.has(listed.callid)) {
-        own.push(listed)
-        continue
-      }
-      const dialog = await this.dialog(listed.callid)
-      if (dialog) own.push({ ...listed, ...dialogParties(dialog.values) })
+  /** A call the reading did not show is not always over (its answer may be too long): asked for before it is ended. */
+  private async readDialogs(events: OpensipsEvents, reader: StateReader) {
+    const known = this.tracker.knownCalls()
+    const seen = new Set<string>()
+    const unread = await reader.dialogs(events, ({ tenant, ...dialog }) => {
+      if (dialog.state > 4 || (this.config.tenantId !== undefined && tenant !== this.config.tenantId)) return
+      seen.add(dialog.callid)
+      this.tracker.seedDialogs([dialog], new Set())
+    })
+    if (unread) (this.config.logger ?? console).warn(`OpenSIPS: ${unread} call${unread > 1 ? 's' : ''} in progress not read, of any organisation: the answer does not fit in one MI datagram`)
+    const over = new Set<string>()
+    for (const id of known) if (!seen.has(id) && (await this.isOver(events, id))) over.add(id)
+    this.tracker.seedDialogs([], over)
+  }
+
+  private async isOver(events: OpensipsEvents, callid: string) {
+    try {
+      return parseDlgContext(await events.call('dlg_list_ctx', { callid }))?.state === 5
+    } catch (err) {
+      if ((err as { code?: unknown }).code === 404) return true
+      unlessTooLong(err)
+      return false
     }
-    return own
   }
 
   /** The dialog of `callId` (MI dlg_list_ctx). Undefined when OpenSIPS does not have it (404), or for another tenant's. */
@@ -359,16 +369,7 @@ export class OpensipsProvider implements TelephonyProvider, MediaProvider {
     if (!this.events) return
     const gone: string[] = []
     // One by one: the dialogs of every tenant may not fit in one MI datagram.
-    for (const callid of this.tracker.answeredCalls()) {
-      const over = await this.events.call('dlg_list_ctx', { callid }).then(
-        answer => parseDlgContext(answer)?.state === 5,
-        (err: unknown) => {
-          if ((err as { code?: unknown }).code !== 404) throw err
-          return true
-        }
-      )
-      if (over) gone.push(callid)
-    }
+    for (const callid of this.tracker.answeredCalls()) if (await this.isOver(this.events, callid)) gone.push(callid)
     for (const id of this.tracker.settleCalls(gone)) this.toRelease.add(id)
     if (!this.toRelease.size || !this.config.outbound) return
     const ids = [...this.toRelease]

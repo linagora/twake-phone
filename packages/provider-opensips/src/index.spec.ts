@@ -458,13 +458,13 @@ describe('OpensipsProvider call rules', () => {
       await until('the subscription', () => p.getStatus() === 'CONNECTED')
       return { p, calls }
     }
-    const a = await start('a')
-    const b = await start('b')
-    await until('the calls', () => a.calls.length >= 2 && b.calls.length >= 2)
-    expect(a.calls).toEqual(['101:call.connected:call-of-a', '102:call.connected:call-of-a'])
-    expect(b.calls).toEqual(['101:call.connected:call-of-b', '103:call.connected:call-of-b'])
-    expect([...a.p.presences()].map(([ext, { status }]) => `${ext}:${status}`)).toEqual(['101:busy', '102:busy'])
-    expect([...b.p.presences()].map(([ext, { status }]) => `${ext}:${status}`)).toEqual(['101:busy', '103:busy'])
+    for (const [a, b] of [[await start('a'), await start('b')], await Promise.all([start('a'), start('b')])] as const) {
+      await until('the calls', () => a.calls.length >= 2 && b.calls.length >= 2)
+      expect(a.calls).toEqual(['101:call.connected:call-of-a', '102:call.connected:call-of-a'])
+      expect(b.calls).toEqual(['101:call.connected:call-of-b', '103:call.connected:call-of-b'])
+      expect([...a.p.presences()].map(([ext, { status }]) => `${ext}:${status}`)).toEqual(['101:busy', '102:busy'])
+      expect([...b.p.presences()].map(([ext, { status }]) => `${ext}:${status}`)).toEqual(['101:busy', '103:busy'])
+    }
   })
 
   it('names the parties of a call it reads from OpenSIPS as the events do: who it reached, and "anonymous" for a hidden number', async () => {
@@ -498,19 +498,33 @@ describe('OpensipsProvider call rules', () => {
   })
 
   describe('reading the state of OpenSIPS in small answers', () => {
+    const inProgress = (sips: Awaited<ReturnType<typeof fakeOpensips>>, callid: string, caller: string, callee: string, tenant = 'a') => {
+      const dialog = { callid, state: 4, timestart: 1792002800, from_uri: `sip:${caller}`, to_uri: `sip:${callee}`, caller_tag: 'tag-a' }
+      sips.state.dialogs.Dialogs.push(dialog)
+      sips.state.dialogContexts.set(callid, { ...dialog, context: { values: [{ tenant }, { callee }] } })
+    }
+    const hangUp = (sips: Awaited<ReturnType<typeof fakeOpensips>>, callid: string) => {
+      const dialogs = sips.state.dialogs.Dialogs as { callid: string }[]
+      dialogs.splice(dialogs.findIndex(d => d.callid === callid), 1)
+      sips.state.dialogContexts.delete(callid)
+    }
     const windows = (...extensions: string[]) => extensions.map(ext => ({ AOR: `${ext}@a.example.test`, Contacts: [{ Contact: `sip:${ext}@x.invalid`, Expires: 3000 }] }))
-    const start = (sips: Awaited<ReturnType<typeof fakeOpensips>>, extensions: string[]) => {
+    const start = (sips: Awaited<ReturnType<typeof fakeOpensips>>, extensions: string[], warnings: string[] = []) => {
       const accounts = { reconcile: async () => [], extensions: async () => extensions }
-      const p = new OpensipsProvider({ websocketUrl: 'wss://sip.example.test', domain: 'a.example.test', tenantId: 'a', sipSecretFor: async () => 's', accounts, events: { miUrl: sips.url, expireSec: 1 }, logger: quiet })
+      const p = new OpensipsProvider({ websocketUrl: 'wss://sip.example.test', domain: 'a.example.test', tenantId: 'a', sipSecretFor: async () => 's', accounts, events: { miUrl: sips.url, expireSec: 1 }, logger: { info: () => undefined, warn: m => void warnings.push(m) } })
       cleanups.push(() => p.close())
-      return { p }
+      const calls: string[] = []
+      void (async () => {
+        for await (const { extension, event } of p.subscribe()) if ('call' in event.payload) calls.push(`${extension}:${event.type}:${event.payload.call.id}`)
+      })()
+      return { p, calls }
     }
     const statuses = (p: OpensipsProvider) => [...p.presences()].map(([ext, { status }]) => `${ext}:${status}`).sort()
 
     it('asks for the windows of its own extensions one by one, never for the list of the platform', async () => {
       const sips = await fakeOpensips()
       cleanups.push(sips.close)
-      sips.state.unreadable.add('ul_dump')
+      sips.state.unreadable.add('ul_dump').add('dlg_list')
       sips.state.dump.Domains[0]!.AORs.push(...windows('101', '102'))
       const accounts = ['101', '102', '103']
       const { p } = start(sips, accounts)
@@ -551,6 +565,60 @@ describe('OpensipsProvider call rules', () => {
       const { p } = start(sips, ['101', '102', '103', '104'])
       await until('the subscription', () => p.getStatus() === 'CONNECTED')
       expect(statuses(p)).toEqual(['102:available', '103:available'])
+    })
+
+    it('misses no call when others end or start between two pages, and tells each one once', async () => {
+      const sips = await fakeOpensips()
+      cleanups.push(sips.close)
+      for (const [i, id] of ['c1', 'c2', 'c3', 'c4'].entries()) inProgress(sips, id, `11${i}`, `12${i}`)
+      inProgress(sips, 'other', '110', '120', 'b')
+      let pages = 0
+      sips.state.answered = what => {
+        if (what !== 0 || pages++) return
+        // The next calls move down one place: the page asked next is one further.
+        hangUp(sips, 'c1')
+        sips.push('E_ACC_CDR', { callid: 'c1', caller: '110', callee: '120', time: 1792002800, duration: 3, created: 1792002790, sip_code: '200', tenant_id: 'a' })
+      }
+      const { p, calls } = start(sips, [])
+      await until('the subscription', () => p.getStatus() === 'CONNECTED')
+      await until('the calls', () => calls.length >= 10)
+      expect(calls.sort()).toEqual(['110:call.connected:c1', '110:call.ended:c1', '111:call.connected:c2', '112:call.connected:c3', '113:call.connected:c4', '120:call.connected:c1', '120:call.ended:c1', '121:call.connected:c2', '122:call.connected:c3', '123:call.connected:c4'])
+      expect(sips.requests.every(r => (r.params as { counter?: number }).counter === undefined || (r.params as { counter?: number }).counter === 1)).toBe(true)
+    })
+
+    it('reads the calls once for all the organisations that start together, each told of its own', async () => {
+      const sips = await fakeOpensips()
+      cleanups.push(sips.close)
+      const tenants = Array.from({ length: 20 }, (_, i) => `t${i}`)
+      for (const tenant of tenants) inProgress(sips, `call-${tenant}`, '110', '120', tenant)
+      const heard = tenants.map(tenantId => {
+        const accounts = { reconcile: async () => [], extensions: async () => ['110', '120'] }
+        const p = new OpensipsProvider({ websocketUrl: 'wss://sip.example.test', domain: `${tenantId}.example.test`, tenantId, sipSecretFor: async () => 's', accounts, events: { miUrl: sips.url }, logger: quiet })
+        return { tenantId, p }
+      })
+      cleanups.push(async () => void (await Promise.all(heard.map(({ p }) => p.close()))))
+      await until('the subscriptions', () => heard.every(({ p }) => p.getStatus() === 'CONNECTED'), 5_000)
+      for (const { tenantId, p } of heard) expect(p['tracker'].activeCalls().map(c => c.id)).toEqual([`call-${tenantId}`])
+      // 41 requests a reading (the number of calls, then each one twice); one for each organisation would be 820.
+      expect(sips.requests.filter(r => r.method === 'dlg_list_ctx').length).toBeLessThan(410)
+    })
+
+    it('leaves out a call whose entry does not fit in one datagram, says so, and never ends it for that', async () => {
+      const sips = await fakeOpensips()
+      cleanups.push(sips.close)
+      for (const [i, id] of ['c1', 'c2', 'c3'].entries()) inProgress(sips, id, `11${i}`, `12${i}`)
+      const warnings: string[] = []
+      const { p, calls } = start(sips, [], warnings)
+      await until('the calls', () => calls.length === 6)
+      calls.splice(0)
+      sips.state.oversized.add('c1')
+      hangUp(sips, 'c3')
+      sips.restart('Wed Oct 14 18:05:00 2026')
+      await until('the resync', () => calls.length >= 2, 3_000)
+      expect(calls.sort()).toEqual(['112:call.ended:c3', '122:call.ended:c3'])
+      expect(p.getStatus()).toBe('CONNECTED')
+      expect(p['tracker'].activeCalls().map(c => c.id)).toEqual(['c1', 'c2'])
+      expect(warnings.filter(w => /1 call in progress not read/.test(w))).toHaveLength(1)
     })
   })
 
@@ -594,7 +662,7 @@ describe('OpensipsProvider call rules', () => {
     sips.state.dialogContexts.set('c1', dialog('c1'))
     // Forwarded from 102 to 103: the extension it reached, and the tag of the phone that answered.
     expect(await p.callBetweenExtensions('c1')).toEqual({ callId: 'c1', caller: '101', callerTag: 'tag-a', callee: '103', calleeTag: 'tag-b' })
-    expect(sips.requests.find(r => r.method === 'dlg_list_ctx')?.params).toEqual({ callid: 'c1' })
+    expect(sips.requests.filter(r => r.method === 'dlg_list_ctx').map(r => r.params)).toContainEqual({ callid: 'c1' })
     sips.state.dialogContexts.set('room', dialog('room', {}, [{ callee: '103' }, { callee_tag: 'b' }, { meet: 'caller' }]))
     expect(await p.callBetweenExtensions('room')).toBe('external')
     // With the operator (step 8c). Placed (`trunk: callee`): the caller's extension and the number dialled. Received
@@ -659,7 +727,7 @@ describe('OpensipsProvider call rules', () => {
     await until('the subscription', () => p.getStatus() === 'CONNECTED')
     sips.state.dialogContexts.set('diverted@192.0.2.30', { callid: 'diverted@192.0.2.30', state: 4, caller_tag: 'x', from_uri: 'sip:101@sip.example.test', context: { values: [] } })
     expect(await p.endRoomCall('diverted@192.0.2.30')).toBe('answered')
-    expect(sips.requests.find(r => r.method === 'dlg_list_ctx')?.params).toEqual({ callid: 'diverted@192.0.2.30' })
+    expect(sips.requests.filter(r => r.method === 'dlg_list_ctx').map(r => r.params)).toContainEqual({ callid: 'diverted@192.0.2.30' })
     expect(sips.requests.find(r => r.method === 'dlg_end_dlg')?.params).toEqual({ dialog_id: 'diverted@192.0.2.30' })
     expect(sips.state.dialogContexts.has('diverted@192.0.2.30')).toBe(false)
     expect(await p.endRoomCall('diverted@192.0.2.30')).toBeUndefined()

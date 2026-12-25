@@ -536,3 +536,17 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Why: an MI answer over UDP holds 65,457 bytes, and `ul_dump` lists the phones of the whole platform. Past about a hundred organisations starting together, the MI loses requests.
 - Not chosen: MI over HTTP, which shares its listener with the metrics and has no authentication.
 - Scope: `packages/provider-opensips` (`state-reader.ts`, `index.ts`, `tracker.ts`, `subscriber.ts`), `apps/gateway` (`providers.ts`).
+
+## 2026-12-25, [Architecture] The calls OpenSIPS follows are read one at a time, once for all the organisations
+
+- Decision: at each start and after each restart of OpenSIPS, the calls in progress are asked for one at a time (MI `dlg_list_ctx` with an index), first to last and then last to first.
+- A call known before and not seen in the reading is asked for by its Call-ID before it is ended.
+- One reading serves all the organisations waiting for it, and each takes in its own calls only. An organisation that asks during a reading waits for the next one, and one that fails or closes does not fail the others.
+- A call whose answer is too long is left out with a line in the log. The organisation stays `CONNECTED`, and the next event of that call makes it known.
+- Limit: a call takes about 15,000 bytes with a browser on each side, 59,422 with 150 more ICE candidates a side, and no longer fits with 250.
+- Limit: the servers of the trunks are still read in one answer (`ds_list`), up to 308 on the platform, about 150 trunks of two servers.
+- Way out, when a platform comes near it: the Gateway raises an event with the number of a set, and an `event_route` of OpenSIPS answers with `ds_count` for that set alone.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: `dlg_list` lists the calls of the whole platform in one answer of 65,457 bytes at most. Reading in one direction missed 21 calls in 6 rounds while others started and ended; reading in both missed none.
+- Measured with 300 calls in progress, all organisations starting together: 10 of 1,000 extensions in 0.3 s, 200 of 50 in 0.5 s, 400 of 20 in 3.7 s (some requests got no answer and were sent again). With one reading of the calls for each organisation, 400 took 35 s.
+- Scope: `packages/provider-opensips` (`state-reader.ts`, `index.ts`, `events.ts`).

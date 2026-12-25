@@ -22,8 +22,10 @@ export const fakeOpensips = async () => {
     dialogContexts: new Map<string, unknown>(),
     /** The methods whose answer does not fit in one datagram: OpenSIPS sends this text instead. */
     unreadable: new Set<string>(),
-    /** Called once an extension's registrations (its address of record) were sent. */
-    answered: undefined as ((what: string) => void) | undefined,
+    /** The calls (Call-IDs) whose entry alone does not fit in one datagram. */
+    oversized: new Set<string>(),
+    /** Called once a page of dialogs (its index) or an extension's registrations (its address of record) were sent. */
+    answered: undefined as ((what: number | string) => void) | undefined,
     /** What MI ds_list answers (step 7): the servers of the trunks. */
     dispatcher: { PARTITIONS: [{ name: 'default', SETS: [] as unknown[] }] },
     /** What MI reg_list answers for one registration, by its address of record: a state per request, the last one stays. */
@@ -77,7 +79,16 @@ export const fakeOpensips = async () => {
       return state.answered?.(aor)
     }
     if (req.method === 'dlg_list_ctx') {
-      const dialog = state.dialogContexts.get(String((req.params as unknown as { callid?: unknown }).callid))
+      const { index, counter, callid } = req.params as unknown as { index?: number; counter?: number; callid?: string }
+      const tooLong = () => socket.send('500 Internal error', rinfo.port, rinfo.address)
+      if (index !== undefined) {
+        const page = (state.dialogs.Dialogs as { callid: string }[]).slice(index, index + counter!)
+        if (page.some(d => state.oversized.has(d.callid))) return tooLong()
+        reply({ result: { count: state.dialogs.Dialogs.length, Dialogs: page.map(d => state.dialogContexts.get(d.callid) ?? d) } })
+        return state.answered?.(index)
+      }
+      if (state.oversized.has(String(callid))) return tooLong()
+      const dialog = state.dialogContexts.get(String(callid))
       // 'fail': an MI that answers another error than "no such dialog" (review 8b, n°10).
       if (dialog === 'fail') return reply({ error: { code: 500, message: 'Internal error' } })
       return reply(dialog ? { result: { Dialog: dialog } } : { error: { code: 404, message: 'No such dialog' } })
