@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Softphone, type AudioDevices, type SoftCall } from '@twake/softphone'
-import type { CallConference } from '@twake/telephony-client'
+import type { CallConference, CallGroup } from '@twake/telephony-client'
 import type { ConferenceParticipant } from '@twake/telephony-types'
 import { useAuth } from './auth/AuthProvider.js'
 import { displayNameFor } from './auth/oidc.js'
@@ -57,6 +57,8 @@ export interface Phone {
   parties: Record<string, ConferenceParticipant[]>
   /** The numbers each room is calling now, by room. */
   inviting: Record<string, string[]>
+  /** The ring group a call came through, by its Call-ID (`sipCallId`): the Gateway tells it, the SIP call does not. */
+  groups: Record<string, CallGroup>
 }
 
 const DEVICES_KEY = 'twakephone.audio'
@@ -91,7 +93,7 @@ const LAST_ENDED_MS = 6_000
  * the page lives. Mounted once, above the router, so navigating never drops a call.
  */
 export const SoftphoneProvider = ({ children }: { children: ReactNode }) => {
-  const { client, me } = useGateway()
+  const { client, me, onEvent } = useGateway()
   const { state: auth, setInCall } = useAuth()
   const user = auth.status === 'signed-in' ? auth.user : null
   const displayName = displayNameFor(me, user)
@@ -111,6 +113,16 @@ export const SoftphoneProvider = ({ children }: { children: ReactNode }) => {
   const awaiting = useMemo(() => Object.fromEntries(Object.entries(made).flatMap(([callId, c]) => (c.awaiting ? [[callId, c.awaiting.number]] : []))), [made])
   const parties = useMemo(() => Object.fromEntries(Object.entries(made).map(([callId, c]) => [callId, c.parties])), [made])
   const [inviting, setInviting] = useState<Record<string, string[]>>({})
+  const [groups, setGroups] = useState<Record<string, CallGroup>>({})
+  useEffect(
+    () =>
+      onEvent(event => {
+        if (event.type !== 'call.ringing' || !event.payload.call.group) return
+        const { id, group } = event.payload.call
+        setGroups(g => ({ ...g, [id]: group }))
+      }),
+    [onEvent]
+  )
   const phone = useRef<Softphone | null>(null)
   const devicesRef = useRef(devices)
   // eslint-disable-next-line react-hooks/refs -- the latest value, read by an effect without restarting it
@@ -314,8 +326,8 @@ export const SoftphoneProvider = ({ children }: { children: ReactNode }) => {
   const ringTest = useCallback(async () => (phone.current ? phone.current.ringTest() : false), [])
 
   const value = useMemo<Phone>(
-    () => ({ state, detail, calls, lastEnded, tones, call, shutdown, devices, setDevices, devicesVersion, soundBlocked, unblockAudio, ringTest, conferenceAvailable, addParticipant, inviteToConference, rooms, awaiting, confirmConference, cancelAwaiting, parties, inviting }),
-    [state, detail, calls, lastEnded, tones, call, shutdown, devices, setDevices, devicesVersion, soundBlocked, unblockAudio, ringTest, conferenceAvailable, addParticipant, inviteToConference, rooms, awaiting, confirmConference, cancelAwaiting, parties, inviting]
+    () => ({ state, detail, calls, lastEnded, tones, call, shutdown, devices, setDevices, devicesVersion, soundBlocked, unblockAudio, ringTest, conferenceAvailable, addParticipant, inviteToConference, rooms, awaiting, confirmConference, cancelAwaiting, parties, inviting, groups }),
+    [state, detail, calls, lastEnded, tones, call, shutdown, devices, setDevices, devicesVersion, soundBlocked, unblockAudio, ringTest, conferenceAvailable, addParticipant, inviteToConference, rooms, awaiting, confirmConference, cancelAwaiting, parties, inviting, groups]
   )
   // What a test can read from outside: never actions, only counters (packets, calls, tones).
   useEffect(() => {

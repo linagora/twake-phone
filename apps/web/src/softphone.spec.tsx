@@ -29,7 +29,8 @@ vi.mock('@twake/softphone', () => ({
     conferenceCall = (callId: string) => (roomCall?.conferenceOf === callId ? roomCall : undefined)
   }
 }))
-let gateway: Pick<Gateway, 'client' | 'me'>
+let gateway: Pick<Gateway, 'client' | 'me' | 'onEvent'>
+let tell: Parameters<Gateway['onEvent']>[0] | undefined
 vi.mock('./gateway.js', () => ({ useGateway: () => gateway }))
 const setInCall = vi.fn()
 vi.mock('./auth/AuthProvider.js', () => ({ useAuth: () => ({ state: { status: 'signed-out' }, setInCall }) }))
@@ -66,7 +67,7 @@ describe('SoftphoneProvider, the conferences this window made (third review of t
       makeConference: makeConferenceMock = vi.fn(async () => ({ meetingId: ROOM, participants: parties })),
       inviteByPhone
     }
-    gateway = { client: client as Gateway['client'], me: { id: 'u1', displayName: 'Alice', extension: '101' } }
+    gateway = { client: client as Gateway['client'], me: { id: 'u1', displayName: 'Alice', extension: '101' }, onEvent: listener => ((tell = listener), () => (tell = undefined)) }
     host = document.createElement('div')
     root = createRoot(host)
     await act(async () => {
@@ -90,6 +91,14 @@ describe('SoftphoneProvider, the conferences this window made (third review of t
     activeCalls = []
     act(() => softphoneOptions!.onCallChange({ ...first, state: 'ended' }))
     expect(setInCall).toHaveBeenLastCalledWith(false)
+  })
+
+  it('keeps the group each ringing call came through, by its Call-ID, as the Gateway tells it', () => {
+    const ringing = (id: string, group?: { number: string; name?: string }) => act(() => tell!({ type: 'call.ringing', timestamp: 'T', payload: { call: { id, direction: 'inbound', state: 'ringing', remoteNumber: '101', ...(group ? { group } : {}) } } }))
+    ringing('g1@pbx', { number: '200', name: 'Accueil' })
+    ringing('d1@pbx')
+    ringing('g2@pbx', { number: '201' })
+    expect(phone.groups).toEqual({ 'g1@pbx': { number: '200', name: 'Accueil' }, 'g2@pbx': { number: '201' } })
   })
 
   it('knows what the platform offers once registered, when it was refused at the start (the organisation had lost the phone)', async () => {

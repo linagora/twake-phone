@@ -14,7 +14,7 @@ type Gateway = ReturnType<typeof useGateway>
 type Phone = ReturnType<typeof usePhone>
 // What useGateway() and usePhone() hand the panel, set by each test before it renders.
 let gateway: Pick<Gateway, 'client' | 'me'>
-let phone: Pick<Phone, 'calls' | 'lastEnded' | 'tones' | 'rooms' | 'parties' | 'inviting' | 'awaiting' | 'confirmConference' | 'cancelAwaiting'>
+let phone: Pick<Phone, 'calls' | 'lastEnded' | 'tones' | 'rooms' | 'parties' | 'inviting' | 'awaiting' | 'groups' | 'confirmConference' | 'cancelAwaiting'>
 vi.mock('../gateway.js', () => ({ useGateway: () => gateway }))
 vi.mock('../softphone.js', () => ({ usePhone: () => phone }))
 // One translator for every render, as the app's (a new one would start the reads again).
@@ -57,7 +57,7 @@ describe('CallPanel, a conference (step 8b): who comes in or leaves is told in t
   const status = () => host.querySelector('[data-testid="call-status"]')!.textContent
   const render = (call: SoftCall, parties?: ConferenceParticipant[]) =>
     act(async () => {
-      phone = { calls: [call], lastEnded: null, tones: {}, rooms: call.conferenceOf ? { [call.conferenceOf]: ROOM } : {}, parties: parties && call.conferenceOf ? { [call.conferenceOf]: parties } : {}, inviting: {}, awaiting: {}, confirmConference: async () => undefined, cancelAwaiting: async () => undefined }
+      phone = { calls: [call], lastEnded: null, tones: {}, rooms: call.conferenceOf ? { [call.conferenceOf]: ROOM } : {}, parties: parties && call.conferenceOf ? { [call.conferenceOf]: parties } : {}, inviting: {}, groups: {}, awaiting: {}, confirmConference: async () => undefined, cancelAwaiting: async () => undefined }
       root.render(<TwakeMuiThemeProvider mode="light"><CallPanel /></TwakeMuiThemeProvider>)
       await vi.advanceTimersByTimeAsync(0)
     })
@@ -237,7 +237,7 @@ describe('CallPanel, a conference (step 8b): who comes in or leaves is told in t
     const call = roomCall(true, 'room-a@192.0.2.30')
     const renderWaiting = (waiting: boolean) =>
       act(async () => {
-        phone = { calls: [call], lastEnded: null, tones: {}, rooms: { [call.conferenceOf!]: ROOM }, parties: {}, inviting: {}, awaiting: waiting ? { [call.conferenceOf!]: '+33612345678' } : {}, confirmConference, cancelAwaiting }
+        phone = { calls: [call], lastEnded: null, tones: {}, rooms: { [call.conferenceOf!]: ROOM }, parties: {}, inviting: {}, groups: {}, awaiting: waiting ? { [call.conferenceOf!]: '+33612345678' } : {}, confirmConference, cancelAwaiting }
         root.render(<TwakeMuiThemeProvider mode="light"><CallPanel /></TwakeMuiThemeProvider>)
         await vi.advanceTimersByTimeAsync(0)
       })
@@ -286,7 +286,7 @@ describe('CallPanel, a conference (step 8b): who comes in or leaves is told in t
     const renderIt = (caps: boolean, awaiting: boolean) =>
       act(async () => {
         Object.assign(gateway.client, { getCapabilities: async () => ({ conference: { dialIn: true, dialOut: true, ...(caps ? { visio: true } : {}) } }), startVisio, getVisio, leaveVisio })
-        phone = { calls: [call], lastEnded: null, tones: {}, rooms: { [call.conferenceOf!]: ROOM }, parties: {}, inviting: {}, awaiting: awaiting ? { [call.conferenceOf!]: '+33612345678' } : {}, confirmConference: async () => undefined, cancelAwaiting: async () => undefined }
+        phone = { calls: [call], lastEnded: null, tones: {}, rooms: { [call.conferenceOf!]: ROOM }, parties: {}, inviting: {}, groups: {}, awaiting: awaiting ? { [call.conferenceOf!]: '+33612345678' } : {}, confirmConference: async () => undefined, cancelAwaiting: async () => undefined }
         root.render(<TwakeMuiThemeProvider mode="light"><CallPanel /></TwakeMuiThemeProvider>)
         await vi.advanceTimersByTimeAsync(0)
       })
@@ -373,7 +373,7 @@ describe('CallPanel, a call', () => {
     const show = (state: SoftCall['state']) =>
       act(async () => {
         const call: Partial<SoftCall> = { id: 'c1', direction: 'inbound', state, remoteNumber: '104', remoteName: '', muted: false, sipCallId: 's1' }
-        phone = { calls: [call as SoftCall], lastEnded: null, tones: {}, rooms: {}, parties: {}, inviting: {}, awaiting: {}, confirmConference: async () => undefined, cancelAwaiting: async () => undefined }
+        phone = { calls: [call as SoftCall], lastEnded: null, tones: {}, rooms: {}, parties: {}, inviting: {}, groups: {}, awaiting: {}, confirmConference: async () => undefined, cancelAwaiting: async () => undefined }
         root.render(<TwakeMuiThemeProvider mode="light"><CallPanel /></TwakeMuiThemeProvider>)
       })
     const names = () => [...host.querySelectorAll('[data-testid="calls"] button')].map(b => b.getAttribute('aria-label'))

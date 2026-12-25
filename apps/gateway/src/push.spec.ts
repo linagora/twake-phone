@@ -144,6 +144,7 @@ describe('/me/push-subscriptions and the calls woken for', () => {
     const wakeable: string[] = []
     /** One person's line at a time (setWakeableOne), when the provider can. */
     const ones: string[] = []
+    const groups = [{ number: '200', name: 'Accueil', members: ['101', '102'] }]
     const queue: RoutedEvent[] = []
     let wakeUp: (() => void) | undefined
     const provider = {
@@ -151,7 +152,7 @@ describe('/me/push-subscriptions and the calls woken for', () => {
       getCapabilities: async () => ({ push }),
       getPresence: async () => ({ status: 'available', source: 'telephony' }),
       setPresence: async () => undefined,
-      listGroups: async () => [{ number: '200', name: 'Accueil', members: ['101', '102'] }],
+      listGroups: async () => groups,
       setWakeable: async (holders: { extension: string; userId: string }[]) => void wakeable.push(holders.map(h => `${h.extension}=${h.userId}`).join(',')),
       ...(one ? { setWakeableOne: async (h: { extension: string; userId: string }, on: boolean) => void ones.push(`${h.extension}=${h.userId} ${on}`) } : {}),
       subscribe: async function* () {
@@ -168,7 +169,7 @@ describe('/me/push-subscriptions and the calls woken for', () => {
       queue.push({ extension, event })
       wakeUp?.()
     }
-    return { factory, wakeable, ones, emit }
+    return { factory, wakeable, ones, groups, emit }
   }
   interface SetupOptions {
     push?: boolean
@@ -292,7 +293,7 @@ describe('/me/push-subscriptions and the calls woken for', () => {
     // Its end afterwards: nothing more.
     rec.emit('102', { type: 'call.ended', timestamp: new Date().toISOString(), payload: { call: call('w2', '101', 'ended') } })
     // A group's: its name with the caller's.
-    rec.emit('102', { type: 'call.wake', timestamp: new Date().toISOString(), payload: { call: call('w3', '101'), waitSec: 30, group: '200' } })
+    rec.emit('102', { type: 'call.wake', timestamp: new Date().toISOString(), payload: { call: { ...call('w3', '101'), group: { number: '200' } }, waitSec: 30 } })
     const group = await service.next(browser.id, m => m.data?.callId === 'w3')
     expect(group.data).toMatchObject({ group: { number: '200', name: 'Accueil' }, name: 'Alice Martin' })
     // A colleague of the group answered it: who, with the name the directory gives.
@@ -305,6 +306,49 @@ describe('/me/push-subscriptions and the calls woken for', () => {
     rec.emit('102', { type: 'call.failed', timestamp: new Date().toISOString(), payload: { call: call('w4', '101', 'failed') } })
     expect((await service.next(browser.id, m => m.data?.callId === 'w4')).data).toMatchObject({ type: 'ended', reason: 'over' })
     expect(service.messages.filter(m => m.id === browser.id).map(m => `${m.data?.type}:${m.data?.callId}`)).toEqual(['call:w1', 'missed:w1', 'call:w2', 'ended:w2', 'call:w3', 'ended:w3', 'call:w4', 'ended:w4'])
+    await app.close()
+  })
+
+  it('names the group a call rings through, to the pages open and to one that opens while it rings, and keeps it in the history', async () => {
+    const { app, as, rec, bus } = await setup()
+    const told: TelephonyEvent[] = []
+    bus.subscribe('A', 'jean', e => void told.push(e))
+    const group = { number: '200' }
+    const named = { number: '200', name: 'Accueil' }
+    const emit = (type: 'call.ringing' | 'call.connected' | 'call.ended', c: Call) => rec.emit('102', { type, timestamp: new Date().toISOString(), payload: { call: c } })
+    emit('call.ringing', { ...call('g1', '101'), group })
+    emit('call.ringing', { ...call('g2', '101'), group: { number: '299' } })
+    emit('call.ringing', call('d1', '101'))
+    await until('the three calls', () => told.length === 3)
+    expect(told.map(e => 'call' in e.payload && e.payload.call.group)).toEqual([named, { number: '299' }, undefined])
+
+    await app.listen({ port: 0 })
+    const { port } = app.server.address() as { port: number }
+    const opened = async (user: string) => {
+      const { ticket } = (await app.inject({ method: 'POST', url: '/api/v1/ws-ticket', headers: as(user) })).json<{ ticket: string }>()
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/api/v1/ws?ticket=${ticket}`)
+      const got: string[] = []
+      ws.onmessage = e => {
+        const m = JSON.parse(String(e.data)) as TelephonyEvent | { type: 'stream.ready' }
+        got.push(m.type === 'stream.ready' ? m.type : `${m.type}:${'call' in m.payload ? `${m.payload.call.id}:${m.payload.call.group?.name}` : ''}`)
+      }
+      await until('the stream', () => got.length > 0)
+      await new Promise(r => setTimeout(r, 50))
+      ws.close()
+      return got
+    }
+    // The call to Jean alone needs no telling again: his page's phone has all there is to say.
+    expect(await opened('jean')).toEqual(['stream.ready', 'call.ringing:g1:Accueil', 'call.ringing:g2:undefined'])
+    expect(await opened('alice')).toEqual(['stream.ready'])
+    // Renamed meanwhile: the call keeps the name it rang with.
+    rec.groups[0]!.name = 'Support'
+    emit('call.connected', { ...call('g1', '101', 'connected'), group })
+    rec.emit('102', { type: 'call.taken', timestamp: new Date().toISOString(), payload: { call: { ...call('g2', '101', 'ended'), group: { number: '299' } }, by: '101', rang: true } })
+    emit('call.ended', { ...call('g1', '101', 'ended'), group })
+    await until('the end', () => told.some(e => e.type === 'call.ended'))
+    expect(await opened('jean')).toEqual(['stream.ready'])
+    const { items } = (await app.inject({ url: '/api/v1/calls/history', headers: as('jean') })).json<{ items: { id: string; group?: object }[] }>()
+    expect(items.map(i => [i.id, i.group])).toEqual([['g1', named]])
     await app.close()
   })
 

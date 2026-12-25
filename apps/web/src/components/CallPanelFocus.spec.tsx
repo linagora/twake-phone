@@ -38,7 +38,7 @@ describe('CallPanel, with the keyboard', () => {
     act(async () => {
       const call = { id: 'c1', direction: 'inbound', state, remoteNumber: '201', remoteName: 'Alice Martin', muted: false, ...more }
       const over = state === 'over'
-      phone = { calls: over ? [] : [call], lastEnded: over ? { ...call, state: 'ended', endReason: 'hangup' } : null, tones: {}, rooms: {}, parties: {}, inviting: {}, awaiting: {}, conferenceAvailable: true }
+      phone = { calls: over ? [] : [call], lastEnded: over ? { ...call, state: 'ended', endReason: 'hangup' } : null, tones: {}, rooms: {}, parties: {}, inviting: {}, groups: {}, awaiting: {}, conferenceAvailable: true }
       root.render(
         <TwakeMuiThemeProvider mode="light">
           <CallPanel />

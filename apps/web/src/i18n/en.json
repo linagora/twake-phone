@@ -57,6 +57,7 @@
   "phone.failed": "Telephony unavailable",
   "phone.failedDetail": "Telephony unavailable: {reason}",
   "call.incoming": "Incoming call from {who}",
+  "call.forGroup": "for {group}",
   "call.answer": "Answer",
   "call.reject": "Decline",
   "call.dialing": "Calling {who}…",

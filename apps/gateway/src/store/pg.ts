@@ -41,7 +41,7 @@ type ProviderRow = { tenant_id: string; site: string; type: string; config: unkn
 type IntegrationRow = { tenant_id: string; kind: IntegrationKind; type: string; config: unknown; secrets_enc: string }
 const integration = (r: IntegrationRow): TenantIntegration => ({ tenantId: r.tenant_id, kind: r.kind, type: r.type, config: r.config, secretsEnc: r.secrets_enc })
 type MappingRow = { tenant_id: string; user_id: string; extension: string; display_name: string | null; department: string | null; source: MappingSource; synced_at: Timestamp | null }
-type HistoryRow = { tenant_id: string; user_id: string; call_id: string; direction: HistoryEntry['direction']; remote_number: string; started_at: Timestamp; ended_at: Timestamp | null; duration_sec: number; state: HistoryEntry['state']; answered: boolean; conference: boolean; operator: string | null; operator_cdr: string | null; operator_only: boolean; operator_forwarded: boolean; voicemail: boolean }
+type HistoryRow = { tenant_id: string; user_id: string; call_id: string; direction: HistoryEntry['direction']; remote_number: string; started_at: Timestamp; ended_at: Timestamp | null; duration_sec: number; state: HistoryEntry['state']; answered: boolean; conference: boolean; operator: string | null; operator_cdr: string | null; operator_only: boolean; operator_forwarded: boolean; voicemail: boolean; group_number: string | null; group_name: string | null }
 type OperatorCdrRow = { tenant_id: string; operator: string; id: string; line: string; direction: HistoryEntry['direction']; forwarded: boolean; calling: string | null; called: string | null; started_at: Timestamp; duration_sec: number; outcome: OperatorCdrRecord['outcome'] | null; call_id: string | null; user_id: string | null; invalid: string | null }
 type PresenceRow = { tenant_id: string; user_id: string; status: UserPresenceRecord['status']; since: Timestamp; until: Timestamp | null; message: string | null }
 type VisioRow = { old_room: string; meet_room: string; tenant_id: string; owner_user_id: string; slug: string; url: string | null; state: VisioRecord['state']; created_at: Timestamp }
@@ -237,7 +237,8 @@ const toEntry = (r: HistoryRow): HistoryEntry => ({
   ...(r.operator_cdr ? { operatorCdr: r.operator_cdr } : {}),
   ...(r.operator_only ? { operatorOnly: true } : {}),
   ...(r.operator_forwarded ? { operatorForwarded: true } : {}),
-  ...(r.voicemail ? { voicemail: true } : {})
+  ...(r.voicemail ? { voicemail: true } : {}),
+  ...(r.group_number ? { group: { number: r.group_number, ...(r.group_name ? { name: r.group_name } : {}) } } : {})
 })
 
 const toOperatorCdr = (r: OperatorCdrRow): OperatorCdrRecord => ({
@@ -569,9 +570,9 @@ export class PgStore implements ReplicaStore {
 
   private async addHistoryIn(client: pg.PoolClient, e: HistoryEntry) {
     await client.query(
-      `INSERT INTO call_history (tenant_id, user_id, call_id, direction, remote_number, started_at, ended_at, duration_sec, state, answered, conference, operator, operator_cdr, operator_only, operator_forwarded, voicemail)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) ON CONFLICT DO NOTHING`,
-      [e.tenantId, e.userId, e.callId, e.direction, e.remoteNumber, e.startedAt, e.endedAt ?? null, e.durationSec, e.state, e.answered, e.conference === true, e.operator ?? null, e.operatorCdr ?? null, e.operatorOnly === true, e.operatorForwarded === true, e.voicemail === true]
+      `INSERT INTO call_history (tenant_id, user_id, call_id, direction, remote_number, started_at, ended_at, duration_sec, state, answered, conference, operator, operator_cdr, operator_only, operator_forwarded, voicemail, group_number, group_name)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18) ON CONFLICT DO NOTHING`,
+      [e.tenantId, e.userId, e.callId, e.direction, e.remoteNumber, e.startedAt, e.endedAt ?? null, e.durationSec, e.state, e.answered, e.conference === true, e.operator ?? null, e.operatorCdr ?? null, e.operatorOnly === true, e.operatorForwarded === true, e.voicemail === true, e.group?.number ?? null, e.group?.name ?? null]
     )
   }
 

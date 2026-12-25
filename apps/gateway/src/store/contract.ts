@@ -163,6 +163,20 @@ export const storeContract = (name: string, make: () => Promise<Store>, replica:
       await s.close()
     })
 
+    it('keeps the group a call came through, with its name when it was known, and only then says so', async () => {
+      const s = await make()
+      await s.addHistory(entry({ callId: 'named', direction: 'inbound', group: { number: '200', name: 'Accueil' } }))
+      await s.addHistory(entry({ callId: 'unnamed', direction: 'inbound', startedAt: '2026-10-05T09:30:00.000Z', group: { number: '200' } }))
+      await s.addHistory(entry({ callId: 'plain', startedAt: '2026-10-05T09:00:00.000Z' }))
+      const { items } = await s.listHistory('A', 'alice')
+      expect(items.map(e => [e.callId, e.group])).toEqual([
+        ['named', { number: '200', name: 'Accueil' }],
+        ['unnamed', { number: '200' }],
+        ['plain', undefined]
+      ])
+      await s.close()
+    })
+
     it('is idempotent on the call id', async () => {
       const s = await make()
       await s.addHistory(entry({}))

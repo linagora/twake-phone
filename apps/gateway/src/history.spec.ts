@@ -22,6 +22,12 @@ describe('historyEntryFor', () => {
     expect(historyEntryFor('A', 'bob', ended({ id: 'd', direction: 'inbound', state: 'missed', remoteNumber: '101' }))).not.toHaveProperty('voicemail')
   })
 
+  it('says which group a call came through, and nothing of it for the others', () => {
+    const call = { id: 'c', direction: 'inbound', state: 'missed', remoteNumber: '101' }
+    expect(historyEntryFor('A', 'bob', ended({ ...call, group: { number: '200', name: 'Accueil' } }))).toMatchObject({ group: { number: '200', name: 'Accueil' } })
+    expect(historyEntryFor('A', 'bob', ended(call))).not.toHaveProperty('group')
+  })
+
   it('records an unanswered call with no duration', () => {
     const e = historyEntryFor('A', 'alice', ended({ id: 'c', direction: 'inbound', state: 'missed', remoteNumber: '102' }))
     expect(e).toMatchObject({ answered: false, durationSec: 0, state: 'missed' })

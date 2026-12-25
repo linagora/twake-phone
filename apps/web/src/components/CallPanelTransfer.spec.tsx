@@ -52,7 +52,7 @@ describe('CallPanel, a transfer', () => {
   const open = async (peopleSearch = true) => {
     const call: Partial<SoftCall> = { id: 'call', direction: 'outbound', state: 'connected', remoteNumber: '201', remoteName: 'Alice Martin', muted: false, transfer }
     gateway = { client: { findColleague: async () => undefined, searchPeople }, me: { extension: '101', features: { peopleSearch } } }
-    phone = { calls: [call], lastEnded: null, tones: {}, rooms: {}, parties: {}, inviting: {}, awaiting: {}, call: consult }
+    phone = { calls: [call], lastEnded: null, tones: {}, rooms: {}, parties: {}, inviting: {}, groups: {}, awaiting: {}, call: consult }
     await render()
     await click(button('call.transfer'))
   }
