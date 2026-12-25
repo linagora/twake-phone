@@ -460,3 +460,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: the sixth link was cut on 320 px, and three links were out of the screen with a text at 200 %.
 - Scope: `apps/web` (`ds/NavRouteLink`, `components/Layout.tsx`).
+
+## 2026-12-25, [UX] Recents and voicemail keep their list through an outage
+
+- Decision: when the calls or the messages cannot be read again because the service does not answer, the list already on screen stays, under a warning that it may be out of date. The warning goes at the next good read, which is automatic, so it has no button. A message being played goes on. A refusal, or an outage before the first list, still shows the error alone.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: a list a few minutes old is more useful than an error, and hiding it cut the message being listened to.
+- Scope: apps/web, Recents and Voicemail.

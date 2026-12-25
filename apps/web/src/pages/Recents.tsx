@@ -6,7 +6,7 @@ import { forGroup } from '../callGroup.js'
 import { useGateway } from '../gateway.js'
 import type { Key } from '../i18n/index.js'
 import { useT } from '../i18n/useT.js'
-import { Reloader } from '../reload.js'
+import { isOutage, Reloader } from '../reload.js'
 import { PersonAvatar } from '../components/PersonAvatar.js'
 import { CallAction, CopyAction } from '../components/RowActions.js'
 import { CallMadeIcon, CallMissedIcon, CallReceivedIcon } from '../ds/CallIcons/CallIcons.js'
@@ -59,7 +59,7 @@ export const Recents = () => {
   const { t, lang } = useT()
   const { client, me, onEvent, onConnected } = useGateway()
   const [items, setItems] = useState<HistoryItem[] | null>(null)
-  const [error, setError] = useState(false)
+  const [error, setError] = useState<'outage' | 'refused' | null>(null)
   const [filter, setFilter] = useState<'all' | 'missed'>('all')
   const { showAlert } = useAlert()
   const { call, can } = useCallNumber(text => text && showAlert({ message: text, severity: 'error' }))
@@ -71,9 +71,9 @@ export const Recents = () => {
       () => client.getHistory({ limit: 50 }),
       page => {
         setItems(page.items)
-        setError(false)
+        setError(null)
       },
-      () => setError(true)
+      err => setError(isOutage(err) ? 'outage' : 'refused')
     )
     const fallback = setTimeout(() => reloader.request(), WITHOUT_STREAM_MS)
     const stopConnected = onConnected(() => {
@@ -96,7 +96,7 @@ export const Recents = () => {
       {t('recents.title')}
     </Typography>
   )
-  if (error)
+  if (error === 'refused' || (error && !items))
     return (
       <>
         {heading}
@@ -192,6 +192,11 @@ export const Recents = () => {
   return (
     <>
       {heading}
+      {error ? (
+        <Alert severity="warning" role="alert" className="u-mb-1">
+          {t('error.outOfDate')}
+        </Alert>
+      ) : null}
       {items.length ? (
         <>
           <Tabs segmented value={filter} onChange={(_, v: 'all' | 'missed') => setFilter(v)} aria-label={t('recents.filter')} className="u-mb-1" style={{ width: 'fit-content' }}>

@@ -49,6 +49,7 @@
   "error.title": "Une erreur est survenue",
   "error.noAnswer": "le service de téléphonie ne répond pas",
   "error.gatewayStatus": "erreur {status} du service de téléphonie",
+  "error.outOfDate": "Le service de téléphonie ne répond pas. Cette liste n'est peut-être plus à jour ; elle le sera dès qu'il répondra.",
   "nav.admin": "Administration",
   "nav.adminShort": "Admin",
   "admin.title": "Administration",

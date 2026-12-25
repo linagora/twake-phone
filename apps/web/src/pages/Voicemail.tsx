@@ -11,7 +11,7 @@ import { RowAvatar } from '../ds/RowAvatar/RowAvatar.js'
 import { useGateway } from '../gateway.js'
 import { wholeNumbers } from '../i18n/index.js'
 import { useT } from '../i18n/useT.js'
-import { Reloader } from '../reload.js'
+import { isOutage, Reloader } from '../reload.js'
 import { PauseIcon, PlayIcon } from '../ds/MediaIcons/MediaIcons.js'
 
 /** Why a message has no transcription, in the person's language. */
@@ -145,7 +145,7 @@ export const VoicemailPage = () => {
   const { t, lang } = useT()
   const { client, me, onEvent, onConnected } = useGateway()
   const [items, setItems] = useState<Voicemail[] | null>(null)
-  const [error, setError] = useState<'load' | 'unavailable' | null>(null)
+  const [error, setError] = useState<'outage' | 'refused' | 'unavailable' | null>(null)
   const reload = useRef<() => void>(() => undefined)
   /** What an action said (a recording that would not load, the server down a moment). */
   const [notice, setNotice] = useState<string | null>(null)
@@ -186,7 +186,7 @@ export const VoicemailPage = () => {
         setItems(page.items)
         setError(null)
       },
-      err => setError((err as { status?: number }).status === 501 ? 'unavailable' : 'load')
+      err => setError((err as { status?: number }).status === 501 ? 'unavailable' : isOutage(err) ? 'outage' : 'refused')
     )
     reload.current = () => reloader.request()
     const fallback = setTimeout(() => reloader.request(), WITHOUT_STREAM_MS)
@@ -319,7 +319,7 @@ export const VoicemailPage = () => {
   )
   if (error === 'unavailable') return <>{heading}<Alert severity="info" role="status">{t('voicemail.unavailable')}</Alert></>
   if (error && me?.phone === 'suspended') return <>{heading}<Alert severity="warning" role="status">{t('dialer.suspended')}</Alert></>
-  if (error) {
+  if (error === 'refused' || (error && !items)) {
     const retry = () => {
       // The button goes while the messages are read again.
       title.current?.focus()
@@ -344,6 +344,11 @@ export const VoicemailPage = () => {
       <p className="u-visuallyhidden" role="status" aria-live="polite" data-testid="voicemail-status">
         {said.n % 2 ? said.text : said.text && `${said.text}\u00a0`}
       </p>
+      {error ? (
+        <Alert severity="warning" role="alert" className="u-mb-1">
+          {t('error.outOfDate')}
+        </Alert>
+      ) : null}
       {notice ? (
         <Alert severity="error" role="alert" className="u-mb-1">
           {notice}

@@ -51,12 +51,21 @@ describe('the Récents page', () => {
   const rows = () => [...host.querySelectorAll('[data-testid="recents"] [role="button"]')] as HTMLElement[]
   const button = (name: RegExp) => [...host.querySelectorAll('button')].find(b => name.test(b.getAttribute('aria-label') ?? b.textContent ?? ''))
 
+  let reconnect: () => void
+  /** The stream comes back: the history is read again, and answers this. */
+  const readAgain = async (answer: () => Promise<{ items: HistoryItem[] }>) => {
+    gateway.client.getHistory = answer
+    await act(async () => reconnect())
+    await act(() => vi.advanceTimersByTimeAsync(0))
+  }
+
   const render = async (items: HistoryItem[]) => {
     gateway = {
       client: { getHistory: async () => ({ items }) } as unknown as Gateway['client'],
       me: { extension: '101' } as Gateway['me'],
       onEvent: () => () => undefined,
       onConnected: listener => {
+        reconnect = listener
         void Promise.resolve().then(listener)
         return () => undefined
       }
@@ -154,6 +163,23 @@ describe('the Récents page', () => {
     await act(async () => button(/^recents\.missedFilter$/)!.click())
     expect([...host.querySelectorAll('[data-testid="recent-number"]')].map(n => n.textContent)).toEqual(['104'])
     expect([...host.querySelectorAll('h2')].map(h => h.textContent)).toEqual(['recents.yesterday'])
+  })
+
+  it('keeps the calls on screen through an outage, says they may be out of date, until the next good read', async () => {
+    await render([item('a', '103')])
+    await readAgain(() => Promise.reject(Object.assign(new Error('Gateway 503 on /history'), { status: 503 })))
+    expect(rows()).toHaveLength(1)
+    expect(host.querySelector('[role="alert"]')!.textContent).toContain('error.outOfDate')
+    await readAgain(async () => ({ items: [item('b', '104'), item('a', '103')] }))
+    expect(rows()).toHaveLength(2)
+    expect(host.querySelector('[role="alert"]')).toBeNull()
+  })
+
+  it('shows no calls any more once the history is refused', async () => {
+    await render([item('a', '103')])
+    await readAgain(() => Promise.reject(Object.assign(new Error('Gateway 403 on /history'), { status: 403 })))
+    expect(rows()).toHaveLength(0)
+    expect(host.querySelector('[role="alert"]')!.textContent).toContain('recents.error')
   })
 
   it('says when no call was missed', async () => {
