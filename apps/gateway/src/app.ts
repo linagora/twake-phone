@@ -2848,21 +2848,31 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       const operatorRate = (reply: FastifyReply) => reply.code(429).send({ statusCode: 429, code: 'OPERATOR_RATE', error: 'Too Many Requests', message: 'The operator was read a moment ago: wait a minute' })
       // The operator and the voicemail server of the organisation (ADR 0036), set by its administrators: the keys are kept
       // encrypted with SECRETS_KEY (501 without), never given back. 204 on removal, 404 when there was none.
+      // The voicemail server is an address the Gateway calls: on a platform shared by organisations, the platform's
+      // service sets it for the organisation it names, and the administrators read it.
       for (const [kind, path, seal] of [['operator', '/admin/operator/config', sealOperator], ['voicemail', '/admin/voicemail/config', sealVoicemail]] as const) {
-        v1.get(path, async req => publicIntegration(await store.getTenantIntegration((await administrator(req)).tenantId, kind)))
+        const platformSets = kind === 'voicemail' && !!options.sharedPlatform
+        const reader = async (req: FastifyRequest) => (platformSets ? platformOrganization(req, admin) : undefined) ?? (await administrator(req)).tenantId
+        const writer = async (req: FastifyRequest) => {
+          if (!platformSets) return (await notDeleted(await administrator(req), 'settings')).tenantId
+          const organization = platformOrganization(req, admin)
+          if (!organization) throw Object.assign(new Error('The voicemail server is set by the platform'), { statusCode: 403, code: 'PLATFORM_SETTING' })
+          return organization
+        }
+        v1.get(path, async req => publicIntegration(await store.getTenantIntegration(await reader(req), kind)))
         v1.put(path, async req => {
-          const user = await notDeleted(await administrator(req), 'settings')
+          const tenantId = await writer(req)
           if (!options.secretsKey) throw Object.assign(new Error('SECRETS_KEY is not set: the keys cannot be kept encrypted'), { statusCode: 501 })
-          const row = seal(user.tenantId, req.body, options.secretsKey)
+          const row = seal(tenantId, req.body, options.secretsKey)
           if (typeof row === 'string') throw Object.assign(new Error(row), { statusCode: 400 })
           await store.upsertTenantIntegration(row)
-          await refreshIntegrations(user.tenantId)
+          await refreshIntegrations(tenantId)
           return publicIntegration(row)
         })
         v1.delete(path, async (req, reply) => {
-          const user = await notDeleted(await administrator(req), 'settings')
-          if (!(await store.deleteTenantIntegration(user.tenantId, kind))) throw notFound(`${kind} configuration`)
-          await refreshIntegrations(user.tenantId)
+          const tenantId = await writer(req)
+          if (!(await store.deleteTenantIntegration(tenantId, kind))) throw notFound(`${kind} configuration`)
+          await refreshIntegrations(tenantId)
           return reply.code(204).send()
         })
       }
