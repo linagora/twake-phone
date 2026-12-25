@@ -1998,11 +1998,23 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
     ...(options.supervisionCallsCacheMs !== undefined ? { callsCacheMs: options.supervisionCallsCacheMs } : {}),
     isSupervisor: identity => isSupervisor(identity, supervisorPolicy, isAdmin(identity, admin)),
     isAdmin: identity => isAdmin(identity, admin),
-    authenticate: req => auth.authenticate(req),
+    authenticate: req => authenticate(req),
     resolve: identity => dir.forUser(identity.tenantId, identity.userId, identity.displayName),
     userIdForExtension: (tenantId, extension) => dir.userIdForExtension(tenantId, extension),
     log: app.log
   })
+
+  // Whom the platform deleted or disabled is refused whatever their token says, an administrator too. Someone it
+  // never spoke of is let in as before.
+  const inactive = async ({ tenantId, userId }: Identity) => {
+    const record = (await store.getOperatorState(tenantId, `${MEMBER}${userId}`)) as MemberRecord | undefined
+    return !!record?.deleted || !!record?.disabled
+  }
+  const authenticate = async (request: FastifyRequest): Promise<Identity> => {
+    const identity = await auth.authenticate(request)
+    if (await inactive(identity)) throw Object.assign(new Error('The platform no longer has you as an active member of this organisation'), { statusCode: 403, code: 'MEMBER_INACTIVE' })
+    return identity
+  }
 
   const resolve = async (identity: Identity): Promise<User> => {
     await refreshIntegrations(identity.tenantId)
@@ -2020,7 +2032,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         reply.log.error({ req, err: error }, message)
         return reply.code(statusCode).send({ statusCode, ...(code ? { code } : {}), error: STATUS_CODES[statusCode], message })
       })
-      const whoIs = async (req: FastifyRequest) => resolve(await auth.authenticate(req))
+      const whoIs = async (req: FastifyRequest) => resolve(await authenticate(req))
       const who = async (req: FastifyRequest) => {
         const user = await whoIs(req)
         return { user, provider: registry.forTenant(user.tenantId) }
@@ -2035,7 +2047,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
 
       // features tells the app what this platform offers, so it never has to probe an endpoint to find out.
       v1.get('/me', async req => {
-        const identity = await auth.authenticate(req)
+        const identity = await authenticate(req)
         const [user, chosen] = await Promise.all([resolve(identity), options.languages?.of(identity.tenantId, identity.userId)])
         return { ...user, ...chosen, features: { admin: isAdmin(identity, admin), ...(options.supervision?.(user.tenantId) && isSupervisor(identity, supervisorPolicy, isAdmin(identity, admin)) ? { supervision: true } : {}), ...(options.contactSearch && identity.email ? { peopleSearch: true } : {}) } }
       })
@@ -2043,7 +2055,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       // POST, though it only reads: a number in the address would stay in the access logs.
       const peopleLookups = new RateLimiter(60, 60_000, Date.now, store, 'people-lookup')
       v1.post<{ Body: { number?: unknown } | null }>('/people/lookup', async req => {
-        const { tenantId, userId } = await auth.authenticate(req)
+        const { tenantId, userId } = await authenticate(req)
         const number = req.body?.number
         if (typeof number !== 'string' || number.length > 64) throw Object.assign(new Error('number: an extension or a phone number'), { statusCode: 400, code: 'PEOPLE_NUMBER' })
         if (!(await peopleLookups.allow(ownerKey(tenantId, userId)))) throw Object.assign(new Error('Too many numbers, slow down'), { statusCode: 429, code: 'PEOPLE_RATE' })
@@ -2056,7 +2068,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       // POST, though it only reads: a name in the address would stay in the access logs.
       const peopleSearches = new RateLimiter(60, 60_000, Date.now, store, 'people-search')
       v1.post<{ Body: { q?: unknown } | null }>('/people/search', async (req, reply) => {
-        const { tenantId, userId, email } = await auth.authenticate(req)
+        const { tenantId, userId, email } = await authenticate(req)
         if (!options.contactSearch || !email) return reply.code(501).send({ statusCode: 501, error: 'Not Implemented', message: 'No search of contacts on this platform' })
         const q = typeof req.body?.q === 'string' ? req.body.q.trim() : ''
         if (q.length < 2 || q.length > 100) throw Object.assign(new Error('q: 2 to 100 characters'), { statusCode: 400, code: 'PEOPLE_QUERY' })
@@ -2123,7 +2135,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
             return undefined
           }))
         const caps = clickToCall ? { ...own, calling: { ...own.calling, outbound: true }, clickToCall: true } : own
-        const identity = await auth.authenticate(req)
+        const identity = await authenticate(req)
         const supervising = !!options.supervision?.(user.tenantId) && isSupervisor(identity, supervisorPolicy, isAdmin(identity, admin))
         const enabled = !!options.conference?.bridge(user.tenantId)
         // A mailbox (step 11a): with a voicemail server for the tenant, and a SIP server that sends calls to it.
@@ -2315,7 +2327,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       })
 
       const administrator = async (req: FastifyRequest) => {
-        const identity = await auth.authenticate(req)
+        const identity = await authenticate(req)
         if (!isAdmin(identity, admin)) throw Object.assign(new Error('Administrators only'), { statusCode: 403 })
         return resolve(identity)
       }
@@ -2327,7 +2339,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
           await refreshIntegrations(organization)
           return { tenantId: organization }
         }
-        const identity = await auth.authenticate(req)
+        const identity = await authenticate(req)
         if (!isTrunkAdmin(identity, admin)) throw Object.assign(new Error('Administrators only'), { statusCode: 403 })
         return resolve(identity)
       }
@@ -3416,7 +3428,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         }
       }
       const bridgeFor = async (req: FastifyRequest) => {
-        const identity = await auth.authenticate(req)
+        const identity = await authenticate(req)
         const user = await resolve(identity)
         const bridge = options.conference?.bridge(user.tenantId)
         if (!bridge) throw Object.assign(new Error('Conference bridge is not configured'), { statusCode: 501 })
@@ -4197,22 +4209,22 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       if (options.oidc) registerOidc(v1, options.oidc)
 
       // Browsers cannot send headers on a WebSocket: they trade their credentials for a single-use ticket.
-      v1.post('/ws-ticket', async req => ({ ticket: await tickets.issue(await auth.authenticate(req)), expiresInSec: 30 }))
+      v1.post('/ws-ticket', async req => ({ ticket: await tickets.issue(await authenticate(req)), expiresInSec: 30 }))
 
       v1.get<{ Querystring: { ticket?: string } }>('/ws', { websocket: true }, async (socket, req) => {
         const ticketed = req.query.ticket ? await tickets.consume(req.query.ticket) : null
-        const identity = ticketed ?? (await auth.authenticate(req).catch(() => null))
+        const identity = ticketed ?? (await authenticate(req).catch(() => null))
         const { session } = identity ?? {}
-        const ended = async () => !!session && (session.expiresAt.getTime() <= Date.now() || (await store.isSessionRevoked(session.id)))
-        if (!identity || (await ended())) return socket.close(1008, 'Unauthenticated')
+        const ended = async (who: Identity) => (!!session && (session.expiresAt.getTime() <= Date.now() || (await store.isSessionRevoked(session.id)))) || (await inactive(who))
+        if (!identity || (await ended(identity))) return socket.close(1008, 'Unauthenticated')
         const user = await resolve(identity)
         if (socket.readyState !== socket.OPEN) return
         const send = (event: TelephonyEvent) => socket.send(JSON.stringify(event))
         const unsubscribe = bus.subscribe(user.tenantId, user.id, send)
         const unsubscribeTenant = bus.subscribeTenant(user.tenantId, send)
         // A database that does not answer proves nothing: the stream stays, the next check decides.
-        const check = () => void ended().then(over => over && socket.close(1008, 'Session ended'), () => undefined)
-        const sessionTimer = session && setInterval(check, options.sessionCheckMs ?? 30_000)
+        const check = () => void ended(identity).then(over => over && socket.close(1008, 'Session ended'), () => undefined)
+        const sessionTimer = setInterval(check, options.sessionCheckMs ?? 30_000)
         metrics?.socketOpened()
         socket.on('close', () => {
           clearInterval(sessionTimer)
