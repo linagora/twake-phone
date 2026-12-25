@@ -111,6 +111,26 @@ describe('the service worker (public/sw.js)', () => {
     expect(sw.shown).toEqual([{ title: 'Appel manqué de Alice Martin (101)', options: { body: 'TwakePhone', tag: 'call-c1', data: { url: '/recents', over: true } } }])
   })
 
+  it('says when a missed call came, in the person\'s language: its time, and its day when that is not today', async () => {
+    const today = new Date().setHours(17, 22, 0, 0)
+    const before = new Date(2026, 0, 5, 17, 22).getTime()
+    const group = { number: '200', name: 'Accueil' }
+    const bodies = async (language: string) => {
+      const sw = load(language)
+      await sw.push({ type: 'missed', callId: 'c1', number: '101', at: today })
+      await sw.push({ type: 'missed', callId: 'c2', number: '101', at: before })
+      await sw.push({ type: 'missed', callId: 'c3', number: '101', at: today, group })
+      return sw.shown.map(s => String(s.options.body).replace(/\s/g, ' '))
+    }
+    expect(await bodies('fr-FR')).toEqual(['17:22', '5 janv. 2026, 17:22', 'Accueil (200) · 17:22'])
+    expect(await bodies('en-GB')).toEqual(['5:22 PM', 'Jan 5, 2026, 5:22 PM', 'Accueil (200) · 5:22 PM'])
+    // No time, or none a date can hold (a Gateway not updated yet): as before.
+    const sw = load()
+    for (const at of [undefined, null, '17:22', 1e300]) await sw.push({ type: 'missed', callId: 'c1', number: '101', at })
+    await sw.push({ type: 'missed', callId: 'c2', number: '101', group })
+    expect(sw.shown.map(s => s.options.body)).toEqual(['TwakePhone', 'TwakePhone', 'TwakePhone', 'TwakePhone', 'Accueil (200)'])
+  })
+
   it('replaces the call, quietly and for good, once it no longer waits: answered, taken by a colleague, over', async () => {
     const sw = load()
     await sw.push({ type: 'call', callId: 'c1', number: '101', name: 'Alice Martin', until: IN_A_MINUTE() })
@@ -121,13 +141,13 @@ describe('the service worker (public/sw.js)', () => {
     expect(sw.shown[2]!.options.body).toBe('Pris par Bob Durand (103).')
     expect(sw.shown[2]!.options.requireInteraction).toBeUndefined()
     await sw.push({ type: 'ended', callId: 'c3', number: '101', reason: 'over' })
-    expect(sw.shown[3]!.options.body).toBe('Appel terminé.')
+    expect(sw.shown[3]!.options.body).toBe('Ne sonne plus.')
   })
 
   it('never shows a call to answer whose wait is over (a late push, a Gateway that restarted and never told its end)', async () => {
     const sw = load()
     await sw.push({ type: 'call', callId: 'late', number: '101', until: Date.now() - 1 })
-    expect(sw.shown[0]!.options).toMatchObject({ body: 'Appel terminé.', silent: true })
+    expect(sw.shown[0]!.options).toMatchObject({ body: 'Ne sonne plus.', silent: true })
     expect(sw.shown[0]!.options.requireInteraction).toBeUndefined()
     // Left by a worker the browser stopped before the end of the wait: the next push drops it.
     const stale = load()
@@ -146,7 +166,7 @@ describe('the service worker (public/sw.js)', () => {
     await sw.push({ type: 'call', callId: 'c1', number: '101', until: wait() })
     expect(sw.notifications.map(n => n.data?.url)).toEqual(['/?call=c1'])
     await passed()
-    expect(sw.shown.slice(1)).toEqual([{ title: 'Appel de 101', options: { body: 'Appel terminé.', tag: 'call-c1', silent: true, data: { url: '/recents', over: true } } }])
+    expect(sw.shown.slice(1)).toEqual([{ title: 'Appel de 101', options: { body: 'Ne sonne plus.', tag: 'call-c1', silent: true, data: { url: '/recents', over: true } } }])
     // The push that says it was missed, late: it still says so.
     await sw.push({ type: 'missed', callId: 'c1', number: '101' })
     expect(sw.notifications.map(n => n.title)).toEqual(['Appel manqué de 101'])
@@ -177,12 +197,12 @@ describe('the service worker (public/sw.js)', () => {
     await sw.push({ type: 'ended', callId: 'c1', number: '101', reason: 'over' })
     await sw.push({ type: 'call', callId: 'c1', number: '101', until: IN_A_MINUTE() })
     expect(sw.notifications.map(n => `${n.tag} ${String(n.data?.over)}`)).toEqual(['call-c1 true'])
-    expect(sw.shown.map(s => s.options.body)).toEqual(['Appel terminé.'])
+    expect(sw.shown.map(s => s.options.body)).toEqual(['Ne sonne plus.'])
     // The end shown while a window was on screen (nothing on screen then): the late call shows as over, quietly.
     const seen = load('fr-FR', [{ url: 'https://phone.example.test/', visibilityState: 'visible' }])
     await seen.push({ type: 'ended', callId: 'c2', number: '101', reason: 'answered' })
     await seen.push({ type: 'call', callId: 'c2', number: '101', until: IN_A_MINUTE() })
-    expect(seen.shown.map(s => [s.options.body, s.options.silent])).toEqual([['Appel terminé.', true]])
+    expect(seen.shown.map(s => [s.options.body, s.options.silent])).toEqual([['Ne sonne plus.', true]])
     // A missed call likewise; another call of the same caller is another call.
     await sw.push({ type: 'missed', callId: 'c3', number: '102' })
     await sw.push({ type: 'call', callId: 'c3', number: '102', until: IN_A_MINUTE() })
@@ -234,7 +254,7 @@ describe('the service worker (public/sw.js)', () => {
       sw.push({ type: 'missed', callId: 'c2', number: '102' })
     ])
     expect(sw.showing.listedDuring).toBe(0)
-    expect(sw.shown.map(s => s.options.body)).toEqual(['Cliquez pour répondre dans TwakePhone.', 'Appel terminé.', 'TwakePhone'])
+    expect(sw.shown.map(s => s.options.body)).toEqual(['Cliquez pour répondre dans TwakePhone.', 'Ne sonne plus.', 'TwakePhone'])
     expect(sw.notifications.map(n => n.tag)).toEqual(['call-c1', 'call-c2'])
     // One that fails does not stop the next.
     const broken = load()

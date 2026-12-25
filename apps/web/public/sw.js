@@ -1,9 +1,10 @@
 // TwakePhone's service worker (step 5, ADR 0015): it only shows the notifications of a call the Gateway pushed while
 // no window of the app could ring, replaces them once the call no longer waits, and opens the app on the call when
 // clicked. No fetch handler, no cache: the app is served as before. What a push carries is the caller's number and
-// directory name, the group dialled, the call's id and, for a call, until when it waits.
+// directory name, the group dialled, the call's id and, for a call, until when it waits; for a missed one, when it came.
 const TEXT = {
   fr: {
+    lang: 'fr',
     call: who => `Appel de ${who}`,
     groupCall: (who, group) => `Appel de ${who} pour ${group}`,
     answer: 'Cliquez pour répondre dans TwakePhone.',
@@ -11,11 +12,12 @@ const TEXT = {
     missedBody: 'TwakePhone',
     answered: 'Répondu.',
     taken: by => `Pris par ${by}.`,
-    over: 'Appel terminé.',
+    over: 'Ne sonne plus.',
     other: 'TwakePhone',
     otherBody: 'Ouvrez TwakePhone.'
   },
   en: {
+    lang: 'en',
     call: who => `Call from ${who}`,
     groupCall: (who, group) => `Call from ${who} for ${group}`,
     answer: 'Click to answer in TwakePhone.',
@@ -23,7 +25,7 @@ const TEXT = {
     missedBody: 'TwakePhone',
     answered: 'Answered.',
     taken: by => `Taken by ${by}.`,
-    over: 'Call over.',
+    over: 'No longer ringing.',
     other: 'TwakePhone',
     otherBody: 'Open TwakePhone.'
   }
@@ -33,6 +35,13 @@ const text = () => TEXT[String(self.navigator?.language ?? '').toLowerCase().sta
 // eslint-disable-next-line no-control-regex -- control characters are exactly what is removed here
 const line = (value, max = 64) => (typeof value === 'string' ? value.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, max) : '')
 const who = (name, number) => (line(name) ? `${line(name)} (${line(number, 32)})` : line(number, 32))
+/** When a call came, written as Récents does: its time, after its day when that is not today. Empty without a time. */
+const timeOf = (at, lang, now) => {
+  const date = new Date(typeof at === 'number' ? at : NaN)
+  if (Number.isNaN(date.getTime())) return ''
+  const today = date.toDateString() === new Date(now).toDateString()
+  return new Intl.DateTimeFormat(lang, { ...(today ? {} : { dateStyle: 'medium' }), timeStyle: 'short' }).format(date)
+}
 /** How long a window of the app has to say it rings the call itself. */
 const ASK_MS = 1_000
 
@@ -58,7 +67,10 @@ const notificationOf = (data, now = Date.now()) => {
     if (until && until <= now) return over(t.over)
     return { title, options: { body: t.answer, tag, renotify: true, requireInteraction: true, data: { url: `/?call=${encodeURIComponent(callId)}`, until } } }
   }
-  if (data.type === 'missed') return { title: t.missed(caller), options: { body: group || t.missedBody, tag, data: { url: '/recents', over: true } } }
+  if (data.type === 'missed') {
+    const body = [group, timeOf(data.at, t.lang, now)].filter(Boolean).join(' · ') || t.missedBody
+    return { title: t.missed(caller), options: { body, tag, data: { url: '/recents', over: true } } }
+  }
   if (data.type === 'ended') {
     if (data.reason === 'answered') return over(t.answered)
     const by = data.by && typeof data.by === 'object' && line(data.by.number, 32) ? who(data.by.name, data.by.number) : ''

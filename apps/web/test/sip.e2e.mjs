@@ -2418,7 +2418,8 @@ try {
       await deliverPush(jean, pushed.text)
       await deliverPush(jean, missed.text, { fresh: false })
       const listed = await notificationsOf(jean, 2)
-      expectEqual(listed.map(n => `${n.title} | ${n.body} | ${n.tag} | ${n.requireInteraction}`), [`Appel manqué de Alice Martin (101) | TwakePhone | call-${data.callId} | false`], 'the notifications once the call was missed')
+      const time = new Intl.DateTimeFormat('fr', { timeStyle: 'short', timeZone: 'Europe/Paris' }).format(missed.data.at)
+      expectEqual(listed.map(n => `${n.title} | ${n.body} | ${n.tag} | ${n.requireInteraction}`), [`Appel manqué de Alice Martin (101) | ${time} | call-${data.callId} | false`], 'the notifications once the call was missed')
     }
     const jeanCall = await newestCall('jdupont', started)
     expectEqual(`${jeanCall.direction} ${jeanCall.remoteNumber} ${jeanCall.state}`, 'inbound 101 missed', "Jean's newest call")

@@ -357,3 +357,11 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: a trunk has some twenty fields, a password among them, and one key would empty them without a word.
 - Scope: `apps/web` (`admin/itemForm.tsx`, the six pages in `pages/admin` that use it).
+
+## 2026-12-25, [UI] The notification of a missed call says when the call came
+
+- Decision: the notification gives the time of the missed call, after its group if it has one. A call of another day also gives its day. The formats are those of "Récents". Without a time in the push, the notification shows the group or the name of the app.
+- A call that no longer waits, when nothing says how it ended, reads "Ne sonne plus." ("No longer ringing."). A call answered or taken by a colleague keeps its words.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: the push of a missed call can arrive up to twelve hours after the call. "Appel terminé" reads as a call that took place.
+- Scope: `apps/web` (`public/sw.js`), `apps/gateway` (`push.ts`, `app.ts`: the field `at` of the push of a missed call). The day is chosen when the notification shows: one left on screen overnight keeps the time alone.

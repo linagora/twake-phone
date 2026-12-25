@@ -269,17 +269,18 @@ describe('/me/push-subscriptions and the calls woken for', () => {
     const published: string[] = []
     bus.subscribe('A', 'jean', e => void published.push(e.type))
     const sent = Date.now()
-    rec.emit('102', { type: 'call.wake', timestamp: new Date().toISOString(), payload: { call: call('w1', '101'), waitSec: 30 } })
+    const startedAt = '2026-12-24T16:22:00.000Z'
+    rec.emit('102', { type: 'call.wake', timestamp: new Date().toISOString(), payload: { call: { ...call('w1', '101'), startedAt }, waitSec: 30 } })
     const wake = await service.next(browser.id)
     expect(wake.data).toEqual({ type: 'call', callId: 'w1', number: '101', name: 'Alice Martin', until: expect.any(Number) })
     expect(wake.data?.until).toBeGreaterThanOrEqual(sent + 30_000)
     expect(wake.headers.ttl).toBe('30')
     // The wake is the push's alone: not an event of the app.
     expect(published).toEqual([])
-    // Nobody woke in time: the call ends missed, and the notification says so.
+    // Nobody woke in time: the call ends missed, and the notification says so, with the time of the call.
     rec.emit('102', { type: 'call.ended', timestamp: new Date().toISOString(), payload: { call: call('w1', '101', 'missed') } })
     const missed = await service.next(browser.id)
-    expect(missed.data).toEqual({ type: 'missed', callId: 'w1', number: '101', name: 'Alice Martin' })
+    expect(missed.data).toEqual({ type: 'missed', callId: 'w1', number: '101', name: 'Alice Martin', at: Date.parse(startedAt) })
     expect(Number(missed.headers.ttl)).toBeGreaterThan(3600)
     // A call woken for and answered (on one of his browsers): the notification says so, briefly.
     rec.emit('102', { type: 'call.wake', timestamp: new Date().toISOString(), payload: { call: call('w2', '101'), waitSec: 20 } })
@@ -322,7 +323,7 @@ describe('/me/push-subscriptions and the calls woken for', () => {
     // Answered meanwhile: nothing at all.
     rec.emit('102', { type: 'call.wake', timestamp: new Date().toISOString(), payload: { call: call('s2', '101'), waitSec: 30 } })
     rec.emit('102', { type: 'call.connected', timestamp: new Date().toISOString(), payload: { call: call('s2', '101', 'connected') } })
-    expect((await service.next(browser.id, m => m.data?.callId === 's1')).data).toEqual({ type: 'missed', callId: 's1', number: '101', name: 'Alice Martin' })
+    expect((await service.next(browser.id, m => m.data?.callId === 's1')).data).toEqual({ type: 'missed', callId: 's1', number: '101', name: 'Alice Martin', at: expect.any(Number) })
     // The same wake twice: one push.
     rec.emit('102', { type: 'call.wake', timestamp: new Date().toISOString(), payload: { call: call('s3', '101'), waitSec: 30 } })
     rec.emit('102', { type: 'call.wake', timestamp: new Date().toISOString(), payload: { call: call('s3', '101'), waitSec: 30 } })
