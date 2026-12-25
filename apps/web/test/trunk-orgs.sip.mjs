@@ -9,10 +9,13 @@ import { randomBytes } from 'node:crypto'
 import { createSocket } from 'node:dgram'
 import pg from 'pg'
 import { disableRegistration } from '../../../packages/provider-opensips/dist/events.js'
+import { OpensipsProvider } from '../../../packages/provider-opensips/dist/index.js'
 import { SubscriberProvisioner } from '../../../packages/provider-opensips/dist/subscriber.js'
+import { buildApp } from '../../gateway/dist/app.js'
+import { encrypt } from '../../gateway/dist/crypto.js'
 import { MemberAccounts } from '../../gateway/dist/member-events.js'
+import { ProviderRegistry } from '../../gateway/dist/registry.js'
 import { MemoryStore } from '../../gateway/dist/store/memory.js'
-import { readWorkNumbers, withWorkNumbers } from '../../gateway/dist/work-numbers.js'
 import { sipPhone } from './sip-phone.mjs'
 import { startOperator } from './sip-trunk.mjs'
 
@@ -31,6 +34,9 @@ const MEET_PIN_TRIES = Number(process.env.MEET_PIN_TRIES ?? 10)
 const MEET_CALLS_PER_CALLER = Number(process.env.MEET_CALLS_PER_CALLER ?? 2)
 const SIP_WAZO_LINES = process.env.SIP_WAZO_LINES ?? '127.0.0.2:5096'
 const PASSWORD = 'not-a-real-password'
+// Of the Gateway this suite starts.
+process.env.AUTH_MODE = 'dev'
+process.env.LOG_LEVEL ??= 'warn'
 /** timer_route[default_trunk] reads the default trunks every 15 s. */
 const DEFAULT_TRUNK_READ_MS = 17_000
 
@@ -86,7 +92,7 @@ const org = async (name, { user, number, sources, extensions = ['101', '102'] })
   // The same ids in both organisations: they are only unique within one.
   const trunk = { id: 'main', auth: 'register', domain: 'operator.example', proxies: [operator.address], ...(sources ? { sources } : {}), username: user, password: PASSWORD, codecs: ['PCMA'], numberFormat: 'e164', defaultNumber: `${number}0` }
   const did = { id: 'desk', trunkId: 'main', first: `${number}1`, last: `${number}1`, target: '101' }
-  return { tenantId, prov, tables, phones, secrets, grants, operator, trunk, did }
+  return { tenantId, domain, prov, tables, phones, secrets, grants, operator, trunk, did }
 }
 
 const acme = await org('acme', { user: 'acme-line', number: '+3319900040' })
@@ -146,6 +152,68 @@ const cdrOf = async callId => {
   }
   throw new Error(`no CDR of ${callId}`)
 }
+/** The Gateway of a platform of several organisations (what MULTI_TENANT=1 sets), with the trunk of `o` in use before its start. */
+const gatewayOf = async o => {
+  const secretsKey = randomBytes(32)
+  const platformToken = randomBytes(24).toString('hex')
+  const { id, password, ...config } = o.trunk
+  const store = new MemoryStore()
+  const declare = async (...numbers) => store.upsertTrunk({ tenantId: o.tenantId, id, config: { ...config, numbers }, passwordEnc: encrypt(password, secretsKey) })
+  await declare()
+  await store.upsertDid({ tenantId: o.tenantId, ...o.did })
+  let handed = 0
+  const create = () => {
+    const provider = new OpensipsProvider({
+      websocketUrl: 'ws://127.0.0.1',
+      domain: o.domain,
+      tenantId: o.tenantId,
+      sipSecretFor: async ext => o.secrets[ext],
+      events: { miUrl: `udp:${miHost}:${miPort}` },
+      trunks: o.tables
+    })
+    const setTrunks = provider.setTrunks.bind(provider)
+    provider.setTrunks = async (...set) => {
+      await setTrunks(...set)
+      handed++
+    }
+    return provider
+  }
+  const registry = new ProviderRegistry([{ tenantId: o.tenantId, type: 'opensips', config: {} }], [{ type: 'opensips', create }])
+  const accounts = new MemberAccounts({ store, reserved: async () => [] })
+  const app = await buildApp(registry, {
+    store,
+    secretsKey,
+    memberAccounts: accounts,
+    confirmNumbers: true,
+    sharedPlatform: true,
+    admin: { adminRole: 'twakephone-admin', adminUsers: new Set(), orgAdminRoles: new Set(['owner']), platformToken }
+  })
+  return {
+    start: () => registry.startAll(),
+    declare,
+    /** Resolves once the SIP server has what `change` leads to. */
+    handsOver: async change => {
+      const before = handed
+      await change()
+      for (let i = 0; handed === before; i++) {
+        expect('the numbers handed to the SIP server', i < 150)
+        await sleep(100)
+      }
+    },
+    member: (event, uuid, fields) => accounts.apply(`b2b.member.${event}`, { organizationId: o.tenantId, uuid, username: uuid, ...fields }),
+    decide: async decision => {
+      const answer = await app.inject({
+        method: 'PUT',
+        url: '/api/v1/admin/numbers/decisions',
+        headers: { authorization: `Bearer ${platformToken}`, 'x-organization-id': o.tenantId },
+        payload: { decidedBy: 'trunk-orgs', ...decision }
+      })
+      expect('the decision', answer.statusCode === 200, answer.body)
+    },
+    close: () => app.close()
+  }
+}
+
 /** A second number of acme, to its 102, that no call reaches before the steps about it. */
 const second = { ...acme.did, id: 'second', first: '+33199000402', last: '+33199000402', target: '102' }
 
@@ -335,30 +403,49 @@ try {
     await comesIn(acme.operator, second.first, beta, acme, { ext: '102' })
   })
 
-  await step('the work number of a member rings their extension from the next call, is presented unless an administrator gave them another, and goes with them', async () => {
-    const [first, last] = ['+33199000403', '+33199000404']
-    const store = new MemoryStore()
-    const accounts = new MemberAccounts({ store, reserved: async () => [] })
-    const member = (event, uuid, fields) => accounts.apply(`b2b.member.${event}`, { organizationId: acme.tenantId, uuid, username: uuid, ...fields })
-    const write = async () => {
-      const trunks = [{ tenantId: acme.tenantId, id: 'main', config: { ...acme.trunk, numbers: [{ first, last }] } }]
-      const work = await readWorkNumbers(store, acme.tenantId, { trunks, dids: [acme.did] })
-      const { forget } = await acme.tables.set([acme.trunk], withWorkNumbers([acme.did], work))
-      for (const glob of forget) await mi('cache_remove_chunk', { glob })
-    }
-    await isRefused(acme.operator, first, 404)
-    await member('created', 'alice', { extension: '102', workPhone: '01 99 00 04 03' })
-    await member('created', 'bob', { extension: '101', workPhone: last })
-    await write()
-    await comesIn(acme.operator, first, acme, beta, { ext: '102' })
-    await comesIn(acme.operator, last, acme, beta)
-    await goesOut(acme, beta, '0199009999', first, '102')
-    await goesOut(acme, beta, '0199009999', acme.did.first)
-    await member('disabled', 'alice')
-    await write()
-    await isRefused(acme.operator, first, 404)
-    await comesIn(acme.operator, last, acme, beta)
-  })
+  const [first, last] = ['+33199000403', '+33199000404']
+  const gateway = await gatewayOf(acme)
+  try {
+    await step('the work number of a member rings nobody (404) and is not presented while it waits for the platform', async () => {
+      await gateway.handsOver(gateway.start)
+      await gateway.handsOver(async () => {
+        await gateway.declare({ first, last })
+        await gateway.member('created', 'alice', { extension: '102', workPhone: '01 99 00 04 03' })
+        await gateway.member('created', 'bob', { extension: '101', workPhone: last })
+      })
+      for (const number of [first, last]) await isRefused(acme.operator, number, 404)
+      await goesOut(acme, beta, '0199009999', acme.trunk.defaultNumber, '102')
+    })
+
+    await step('once confirmed it rings their extension from the next call and is presented, unless an administrator gave them another; it follows the member it moves to', async () => {
+      await gateway.handsOver(() => gateway.decide({ first, last, state: 'confirmed' }))
+      await comesIn(acme.operator, first, acme, beta, { ext: '102' })
+      await comesIn(acme.operator, last, acme, beta)
+      await goesOut(acme, beta, '0199009999', first, '102')
+      await goesOut(acme, beta, '0199009999', acme.did.first)
+      await gateway.handsOver(async () => {
+        await gateway.member('updated', 'alice', { workPhone: '' })
+        await gateway.member('updated', 'bob', { workPhone: first })
+      })
+      await comesIn(acme.operator, first, acme, beta)
+      await isRefused(acme.operator, last, 404)
+      await goesOut(acme, beta, '0199009999', acme.trunk.defaultNumber, '102')
+    })
+
+    await step('it rings nobody (404) while its member is disabled, and rings them again once enabled; refused by the platform, it rings nobody (404), and the other numbers still ring', async () => {
+      await gateway.handsOver(() => gateway.member('disabled', 'bob'))
+      await isRefused(acme.operator, first, 404)
+      await gateway.handsOver(() => gateway.member('enabled', 'bob'))
+      await comesIn(acme.operator, first, acme, beta)
+      await gateway.handsOver(() => gateway.decide({ first, last, state: 'refused', reason: 'not_yours' }))
+      await isRefused(acme.operator, first, 404)
+      await comesIn(acme.operator, acme.did.first, acme, beta)
+    })
+  } finally {
+    await gateway.close()
+    const { forget } = await acme.tables.set([acme.trunk], [acme.did])
+    for (const glob of forget) await mi('cache_remove_chunk', { glob })
+  }
 
   await step('while the trunks cannot be read, 112 leaves by the trunk of its own organisation, and by none without one', async () => {
     await sleep(DEFAULT_TRUNK_READ_MS)
