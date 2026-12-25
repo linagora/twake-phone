@@ -623,6 +623,9 @@ class WebCall implements SoftCall {
 
   async hangup() {
     if (this.state === 'ended') return
+    // JsSIP forgets a call it cancels once it rings: an answer that crosses the CANCEL got neither ACK nor BYE, and
+    // the person who answered stayed alone in the call. With its own mark of a cancelled call, it ends that answer.
+    if (this.direction === 'outbound' && !this.connectedAt) (this.session as unknown as { _is_canceled: boolean })._is_canceled = true
     this.session.terminate()
   }
 
