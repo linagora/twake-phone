@@ -204,6 +204,10 @@ export const storedOpensipsFactory = ({ store, key, env = process.env, provision
           async reconcile(holders, known) {
             await ensureSchema()
             return provisioner.reconcileAccounts(holders, known)
+          },
+          async extensions() {
+            await ensureSchema()
+            return provisioner.extensions()
           }
         },
         // Its tables lacking what the CDRs and the caps need: DEGRADED, and said why.

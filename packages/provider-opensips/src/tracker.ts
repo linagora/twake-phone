@@ -195,12 +195,12 @@ export class CallTracker {
     }
   }
 
-  /** The contacts known now, to take before asking `ul_dump`: a resync only removes what was known before it. */
-  knownContacts(): Map<string, Set<string>> {
-    return new Map([...this.contacts].map(([ext, set]) => [ext, new Set(set.keys())]))
+  /** The contacts known now, to take before asking OpenSIPS: a resync only removes what was known before it. */
+  knownContacts(extensions: Iterable<string> = this.contacts.keys()): Map<string, Set<string>> {
+    return new Map([...extensions].map(ext => [ext, new Set(this.contacts.get(ext)?.keys())]))
   }
 
-  /** The calls known now, to take before asking `dlg_list`: a resync only ends what was known before it. */
+  /** The calls known now, to take before asking for the dialogs: a resync only ends what was known before it. */
   knownCalls(): Set<string> {
     return new Set(this.calls.keys())
   }
@@ -234,7 +234,7 @@ export class CallTracker {
   }
 
   /**
-   * The registrations as OpenSIPS held them when it answered `ul_dump`: replaces what was `known` before the
+   * The registrations as OpenSIPS held them when it answered: replaces what was `known` before the
    * question (all that is known when not given). A registration told while the answer was on its way is kept.
    */
   seedRegistrations(aors: { aor: string; contacts: (string | ContactRegistration)[] }[], known = this.knownContacts()) {
@@ -259,11 +259,11 @@ export class CallTracker {
       for (const [uri, expiresAt] of fresh) set.set(uri, expiresAt)
       this.contacts.set(ext, set)
     }
-    this.tellPresences()
+    this.tellPresences([...known.keys(), ...dump.keys()])
   }
 
   /**
-   * The dialogs OpenSIPS held when it answered `dlg_list`: a call `known` before the question that OpenSIPS no
+   * The dialogs OpenSIPS held when it answered: a call `known` before the question that OpenSIPS no
    * longer has is over (its CDR was lost: no tombstone, a late CDR still records it); one we do not know is in
    * progress (states 1 to 4: unconfirmed, ringing, answered, confirmed), and one we track that went further
    * meanwhile is told so. A call that started while the answer was on its way is left alone.
@@ -765,11 +765,11 @@ export class CallTracker {
   }
 
   /** Tells the presence of every extension whose effective presence changed since it was last told. */
-  private tellPresences() {
+  private tellPresences(among?: Iterable<string>) {
     const timestamp = this.now()
     const nowMs = Date.parse(timestamp)
     this.expireUserPresences(nowMs)
-    const extensions = new Set<string>([...this.contacts.keys(), ...this.told.keys(), ...this.userPresence.keys(), ...this.busy.keys()])
+    const extensions = new Set<string>(among ?? [...this.contacts.keys(), ...this.told.keys(), ...this.userPresence.keys(), ...this.busy.keys()])
     for (const ext of extensions) {
       const presence = this.presenceOf(ext, nowMs)
       const before = this.told.get(ext)

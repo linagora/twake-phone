@@ -497,6 +497,63 @@ describe('OpensipsProvider call rules', () => {
     expect(calls).toEqual(['103:call.ended:anonymous', '105:call.wake:anonymous', '105:call.ended:anonymous'])
   })
 
+  describe('reading the state of OpenSIPS in small answers', () => {
+    const windows = (...extensions: string[]) => extensions.map(ext => ({ AOR: `${ext}@a.example.test`, Contacts: [{ Contact: `sip:${ext}@x.invalid`, Expires: 3000 }] }))
+    const start = (sips: Awaited<ReturnType<typeof fakeOpensips>>, extensions: string[]) => {
+      const accounts = { reconcile: async () => [], extensions: async () => extensions }
+      const p = new OpensipsProvider({ websocketUrl: 'wss://sip.example.test', domain: 'a.example.test', tenantId: 'a', sipSecretFor: async () => 's', accounts, events: { miUrl: sips.url, expireSec: 1 }, logger: quiet })
+      cleanups.push(() => p.close())
+      return { p }
+    }
+    const statuses = (p: OpensipsProvider) => [...p.presences()].map(([ext, { status }]) => `${ext}:${status}`).sort()
+
+    it('asks for the windows of its own extensions one by one, never for the list of the platform', async () => {
+      const sips = await fakeOpensips()
+      cleanups.push(sips.close)
+      sips.state.unreadable.add('ul_dump')
+      sips.state.dump.Domains[0]!.AORs.push(...windows('101', '102'))
+      const accounts = ['101', '102', '103']
+      const { p } = start(sips, accounts)
+      await until('the subscription', () => p.getStatus() === 'CONNECTED')
+      expect(statuses(p)).toEqual(['101:available', '102:available'])
+      expect(sips.requests.filter(r => r.method === 'ul_show_contact').map(r => (r.params as unknown as { aor: string }).aor)).toEqual(['101', '102', '103'].map(ext => `${ext}@a.example.test`))
+      // Without an account, 101 is still asked for: its window was known.
+      accounts.shift()
+      sips.state.dump.Domains[0]!.AORs.splice(0, 2, ...windows('103'))
+      sips.restart('Wed Oct 14 18:05:00 2026')
+      await until('the resync', () => statuses(p).includes('103:available'), 3_000)
+      expect(statuses(p)).toEqual(['103:available'])
+    })
+
+    it('reads the phones from the list of the platform when the database does not give its extensions', async () => {
+      const sips = await fakeOpensips()
+      cleanups.push(sips.close)
+      sips.state.dump.Domains[0]!.AORs.push(...windows('101'), { AOR: `102@${'b.example.test'}`, Contacts: [{ Contact: 'sip:b.invalid', Expires: 3000 }] })
+      const warnings: string[] = []
+      const accounts = { reconcile: async () => [], extensions: () => Promise.reject(new Error('database down')) }
+      const p = new OpensipsProvider({ websocketUrl: 'wss://sip.example.test', domain: 'a.example.test', tenantId: 'a', sipSecretFor: async () => 's', accounts, events: { miUrl: sips.url }, logger: { info: () => undefined, warn: m => void warnings.push(m) } })
+      cleanups.push(() => p.close())
+      await until('the subscription', () => p.getStatus() === 'CONNECTED')
+      expect(statuses(p)).toEqual(['101:available'])
+      expect(warnings.filter(w => w.includes('database down'))).toHaveLength(1)
+    })
+
+    it('keeps what an event says while the windows are read', async () => {
+      const sips = await fakeOpensips()
+      cleanups.push(sips.close)
+      sips.state.dump.Domains[0]!.AORs.push(...windows('101', '102'))
+      const contact = (ext: string) => ({ domain: 'location', aor: `${ext}@a.example.test`, uri: `sip:${ext}@x.invalid` })
+      sips.state.answered = what => {
+        if (what !== contact('102').aor) return
+        sips.push('E_UL_CONTACT_DELETE', contact('101'))
+        sips.push('E_UL_CONTACT_INSERT', contact('103'))
+      }
+      const { p } = start(sips, ['101', '102', '103', '104'])
+      await until('the subscription', () => p.getStatus() === 'CONNECTED')
+      expect(statuses(p)).toEqual(['102:available', '103:available'])
+    })
+  })
+
   it('answers for a call by its Call-ID only when it is of its own organisation', async () => {
     const sips = await fakeOpensips()
     cleanups.push(sips.close)

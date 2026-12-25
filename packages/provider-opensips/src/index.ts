@@ -11,6 +11,7 @@ import type { WazoLines } from './wazo-lines.js'
 import type { CallFlows } from './call-flows.js'
 import { trunkStatusFrom, type TrunkTables } from './trunks.js'
 import { OpensipsEvents, dialogParties, parseDlgContext, parseDlgList, parseUlDump, registrantOf, type EventsLogger } from './events.js'
+import { StateReader } from './state-reader.js'
 import { classify } from './numbering.js'
 import { AsyncQueue } from './queue.js'
 import { CallTracker } from './tracker.js'
@@ -173,12 +174,20 @@ export interface OpensipsConfig {
   /**
    * The SIP accounts (`subscriber`) OpenSIPS authenticates and routes by: `reconcile` removes those the Gateway
    * wrote for a user who no longer holds the extension, and returns their extensions (SubscriberProvisioner's
-   * reconcileAccounts). Without it, an account outlives its holder's mapping.
+   * reconcileAccounts). Without it, an account outlives its holder's mapping. `extensions`: those that have an
+   * account, whose registrations are then asked for one by one instead of the list of the whole platform.
    */
-  accounts?: { reconcile(holders: { extension: string; userId: string }[], known?: readonly string[]): Promise<string[]> }
+  accounts?: {
+    reconcile(holders: { extension: string; userId: string }[], known?: readonly string[]): Promise<string[]>
+    extensions?(): Promise<string[]>
+  }
   /** What is wrong with OpenSIPS's tables (SubscriberProvisioner's schemaProblem): the provider is DEGRADED while so. */
   schemaProblem?: () => string | undefined
   logger?: EventsLogger
+}
+
+const unlessAbsent = (err: unknown): undefined => {
+  if ((err as { code?: unknown }).code !== 404) throw err
 }
 
 const START_RETRY_MS = [1_000, 2_000, 5_000, 10_000, 30_000]
@@ -291,12 +300,37 @@ export class OpensipsProvider implements TelephonyProvider, MediaProvider {
    */
   private async resync() {
     if (!this.events) return
-    const contacts = this.tracker.knownContacts()
-    const tenantId = this.config.tenantId
-    const registrations = parseUlDump(await this.events.call('ul_dump'))
-    this.tracker.seedRegistrations(tenantId === undefined ? registrations : registrations.filter(r => eventOfTenant({ aor: r.aor }, tenantId, this.config.domain)), contacts)
+    const events = this.events
+    // Before its turn: a database slow to answer must not hold back the other organisations.
+    const extensions = await this.accountExtensions()
+    await StateReader.of(this.config.events!.miUrl).inTurn(() => this.readRegistrations(events, extensions))
     const calls = this.tracker.knownCalls()
-    this.tracker.seedDialogs(await this.ownDialogs(parseDlgList(await this.events.call('dlg_list')), calls), calls)
+    this.tracker.seedDialogs(await this.ownDialogs(parseDlgList(await events.call('dlg_list')), calls), calls)
+  }
+
+  private async accountExtensions() {
+    try {
+      return await this.config.accounts?.extensions?.()
+    } catch (err) {
+      ;(this.config.logger ?? console).warn(`OpenSIPS: the extensions that have an account cannot be read, the registrations of the whole platform are asked for instead: ${err instanceof Error ? err.message : String(err)}`)
+      return undefined
+    }
+  }
+
+  /** One extension at a time, each answer taken in as it comes: an MI answer over UDP is bounded. */
+  private async readRegistrations(events: OpensipsEvents, extensions?: string[]) {
+    const { tenantId, domain } = this.config
+    if (!extensions) {
+      const known = this.tracker.knownContacts()
+      const registrations = parseUlDump(await events.call('ul_dump'))
+      this.tracker.seedRegistrations(tenantId === undefined ? registrations : registrations.filter(r => eventOfTenant({ aor: r.aor }, tenantId, domain)), known)
+      return
+    }
+    for (const extension of new Set([...extensions, ...this.tracker.knownContacts().keys()])) {
+      const known = this.tracker.knownContacts([extension])
+      const record = await events.call('ul_show_contact', { table_name: 'location', aor: `${extension}@${domain}` }).catch(unlessAbsent)
+      this.tracker.seedRegistrations(record ? parseUlDump({ Domains: [{ AORs: [record] }] }) : [], known)
+    }
   }
 
   /** Those of `dialogs` that are of this tenant, with their parties. `dlg_list` says neither: asked for each one not `known`. */
@@ -315,10 +349,7 @@ export class OpensipsProvider implements TelephonyProvider, MediaProvider {
 
   /** The dialog of `callId` (MI dlg_list_ctx). Undefined when OpenSIPS does not have it (404), or for another tenant's. */
   private async dialog(callId: string) {
-    const dialog = await this.events!.call('dlg_list_ctx', { callid: callId }).then(parseDlgContext, (err: unknown) => {
-      if ((err as { code?: unknown }).code === 404) return undefined
-      throw err
-    })
+    const dialog = await this.events!.call('dlg_list_ctx', { callid: callId }).then(parseDlgContext, unlessAbsent)
     if (dialog?.callid !== callId) return undefined
     return this.config.tenantId === undefined || dialog.values.tenant === this.config.tenantId ? dialog : undefined
   }

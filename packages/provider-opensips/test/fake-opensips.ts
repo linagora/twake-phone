@@ -22,6 +22,8 @@ export const fakeOpensips = async () => {
     dialogContexts: new Map<string, unknown>(),
     /** The methods whose answer does not fit in one datagram: OpenSIPS sends this text instead. */
     unreadable: new Set<string>(),
+    /** Called once an extension's registrations (its address of record) were sent. */
+    answered: undefined as ((what: string) => void) | undefined,
     /** What MI ds_list answers (step 7): the servers of the trunks. */
     dispatcher: { PARTITIONS: [{ name: 'default', SETS: [] as unknown[] }] },
     /** What MI reg_list answers for one registration, by its address of record: a state per request, the last one stays. */
@@ -68,6 +70,12 @@ export const fakeOpensips = async () => {
     if (req.method === 'uptime') return reply({ result: { Now: 'Wed Oct 14 18:10:00 2026', 'Up since': state.upSince, 'Up time': state.upTime } })
     if (req.method === 'ul_dump') return reply({ result: state.dump })
     if (req.method === 'dlg_list') return reply({ result: state.dialogs })
+    if (req.method === 'ul_show_contact') {
+      const { aor } = req.params as unknown as { aor: string }
+      const record = state.dump.Domains[0]!.AORs.find(a => (a as { AOR: string }).AOR === aor)
+      reply(record ? { result: record } : { error: { code: 404, message: 'AOR not found' } })
+      return state.answered?.(aor)
+    }
     if (req.method === 'dlg_list_ctx') {
       const dialog = state.dialogContexts.get(String((req.params as unknown as { callid?: unknown }).callid))
       // 'fail': an MI that answers another error than "no such dialog" (review 8b, n°10).
