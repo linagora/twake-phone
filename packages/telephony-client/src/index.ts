@@ -290,10 +290,11 @@ export type AdminAlert = TelephonyAlert & {
 
 /**
  * The mailboxes held back: `park` to set aside with their messages, `remove` to remove for good, out of `of`; `release`
- * once an administrator confirmed and until it is applied.
+ * once an administrator confirmed and until it is applied. `waiting`: the new holders without a mailbox until then;
+ * `noneReached`: no extension reaches a mailbox.
  */
 export interface HeldBackMailboxes {
-  heldBack?: { park?: number; remove?: number; of: number }
+  heldBack?: { park?: number; remove?: number; of: number; waiting?: number; noneReached?: boolean }
   release?: { by: string; at: string }
 }
 
