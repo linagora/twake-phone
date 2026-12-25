@@ -538,7 +538,7 @@ try {
     }
   })
 
-  await step('a suspended organisation: its trunk is un-REGISTERed and a call to its number gets 480, the other one is served; it registers and rings again once back', async () => {
+  await step('a suspended organisation: its trunk is un-REGISTERed, its phones neither register nor call (112 included), a call to its number gets 480, the other one is served; it registers and rings again once back', async () => {
     const { registrations } = acme.operator.state
     // Instead of waiting the 60 s an owner and the 30 s a domain stay cached.
     const forget = async () => {
@@ -547,6 +547,14 @@ try {
     await acme.prov.releaseDomain(acme.tenantId, r => disableRegistration(`udp:${miHost}:${miPort}`, r))
     await acme.operator.until('the un-REGISTER', () => registrations.at(-1)?.expires === 0)
     await forget()
+    // Its own phones: no registration, and no call, an emergency number included.
+    const refused = await acme.phones['101'].register()
+    expect('the registration of its 101 refused', refused === 404, `${refused}`)
+    for (const dialled of ['102', '112']) {
+      const call = await acme.phones['101'].dial(dialled)
+      expect(`its call to ${dialled} refused`, call.final.status === 403 && header(call.final, 'twake-call-refused') === 'not-served', `${call.final.first} ${header(call.final, 'twake-call-refused')}`)
+      for (const o of [acme, beta]) expect(`${dialled} not sent to an operator`, !sentTo(o.operator, call))
+    }
     await isRefused(acme.operator, acme.did.first, 480)
     await isRefused(betaOnly, acme.did.first, 404)
     await comesIn(acme.operator, beta.did.first, beta, acme)
