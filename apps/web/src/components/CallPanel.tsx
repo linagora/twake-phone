@@ -1,6 +1,7 @@
 import { Exchange, PersonAdd, Telephone } from '@linagora/twake-icons'
 import { Alert, Button, Card, CardContent, List, ListItem, Stack, SvgIcon, TextField, Typography, type ButtonBaseProps } from '@linagora/twake-mui'
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode, type Ref, type SyntheticEvent } from 'react'
+import { createPortal } from 'react-dom'
 import type { SoftCall } from '@twake/softphone'
 import { formatNumber, isEmergencyNumber, toDialTarget, type CallVisio, type Person } from '@twake/telephony-client'
 import type { ConferenceParticipant } from '@twake/telephony-types'
@@ -144,12 +145,13 @@ const Ended = ({ call }: { call: SoftCall }) => {
 }
 
 /**
- * A round button with its word under it, as on a phone's call screen. The word is the button's name (aria-label); a
- * toggle says its state with aria-pressed and is filled while on.
+ * A round button with its word under it, as on a phone's call screen. The word is the button's name (aria-label). It is
+ * filled while `on`. One whose word stays the same says it with aria-pressed (`pressed`); one whose word changes
+ * ("Mute", then "Unmute") does not: "Unmute, pressed" would say the opposite.
  */
-const RoundAction = ({ label, icon, pressed, tone, buttonRef, ...props }: Omit<ButtonBaseProps, 'children' | 'ref'> & { label: string; icon: ReactNode; pressed?: boolean; tone?: CallButtonTone; buttonRef?: Ref<HTMLButtonElement> }) => (
+const RoundAction = ({ label, icon, pressed, on = pressed, tone, buttonRef, ...props }: Omit<ButtonBaseProps, 'children' | 'ref'> & { label: string; icon: ReactNode; pressed?: boolean; on?: boolean | undefined; tone?: CallButtonTone; buttonRef?: Ref<HTMLButtonElement> }) => (
   <Stack spacing={0.5} className="u-flex-items-center">
-    <CallButton type="button" ref={buttonRef} {...(tone ? { tone } : {})} aria-label={label} {...(pressed === undefined ? {} : { 'aria-pressed': pressed })} {...props}>
+    <CallButton type="button" ref={buttonRef} {...(tone ? { tone } : {})} {...(on ? { on } : {})} aria-label={label} {...(pressed === undefined ? {} : { 'aria-pressed': pressed })} {...props}>
       {icon}
     </CallButton>
     <Typography variant="caption" aria-hidden="true" className="u-ta-center">
@@ -173,7 +175,7 @@ const Timer = ({ since }: { since: Date }) => {
   )
 }
 
-const Incoming = ({ call, compact, keepFocus }: { call: SoftCall; compact: boolean; keepFocus: () => void }) => {
+const Incoming = ({ call, compact, keepFocus, aloud }: { call: SoftCall; compact: boolean; keepFocus: () => void; aloud: HTMLElement | null }) => {
   const { t } = useT()
   const colleague = useFarEnd(call)
   const [busy, setBusy] = useState(false)
@@ -195,11 +197,14 @@ const Incoming = ({ call, compact, keepFocus }: { call: SoftCall; compact: boole
       }
     })()
   }
-  // A live region, not a dialog (roast of #40): nothing traps the focus, the person keeps typing where they were, and
-  // the call in progress keeps its controls while a second one rings.
+  // Not a dialog (roast of #40): nothing traps the focus, the person keeps typing where they were, and the call in
+  // progress keeps its controls while a second one rings. A screen reader hears of it from the region `aloud`.
+  const title = t('call.incoming', { who: who(call, t, colleague) })
   return (
-    <CallSection aria-labelledby={`call-${call.id}`} aria-live="assertive" data-testid="incoming-call">
-      <Party call={call} colleague={colleague} title={t('call.incoming', { who: who(call, t, colleague) })} compact={compact}>
+    <CallSection aria-labelledby={`call-${call.id}`} data-testid="incoming-call">
+      {/* The types of react-dom bring their own version of React's. */}
+      {aloud ? (createPortal(<p>{title}</p>, aloud) as ReactNode) : null}
+      <Party call={call} colleague={colleague} title={title} compact={compact}>
         <Badge aria-hidden="true">{t('call.stateIncoming')}</Badge>
       </Party>
       <Stack direction="row" spacing={8} className="u-flex-justify-center">
@@ -626,12 +631,12 @@ const ConferenceCall = ({ call, tones, onError, onNotice }: { call: SoftCall; to
       {meetingId ? <Participants key={meetingId} meetingId={meetingId} manage={mine} {...(call.sipCallId ? { call: call.sipCallId } : {})} {...(began ? { parties: began } : {})} onError={onError} onNotice={onNotice} /> : null}
       <Actions>
         {connected ? (
-          <Button type="button" variant={call.muted ? 'contained' : 'outlined'} aria-pressed={call.muted} onClick={guard(() => call.setMuted(!call.muted))}>
+          <Button type="button" variant={call.muted ? 'contained' : 'outlined'} onClick={guard(() => call.setMuted(!call.muted))}>
             {call.muted ? t('call.unmute') : t('call.mute')}
           </Button>
         ) : null}
         {mine && meetingId ? (
-          <Button ref={addButton} type="button" variant={adding ? 'contained' : 'outlined'} aria-pressed={adding} aria-controls={`add-${call.id}`} disabled={!!waitingFor || visioGoing} onClick={e => (adding ? closeAdd() : (setTyping(byKeyboard(e)), setAdding(true)))}>
+          <Button ref={addButton} type="button" variant={adding ? 'contained' : 'outlined'} aria-pressed={adding} aria-controls={adding ? `add-${call.id}` : undefined} disabled={!!waitingFor || visioGoing} onClick={e => (adding ? closeAdd() : (setTyping(byKeyboard(e)), setAdding(true)))}>
             {t('call.addParticipant')}
           </Button>
         ) : null}
@@ -899,12 +904,12 @@ const Active = ({ call, tones, original, hasOther, waits, compact, onError }: { 
       {waits ? null : <CallControls className="u-mb-1" wide={all && !canAdd}>
         {connected ? (
           <>
-            {all ? <RoundAction label={call.muted ? t('call.unmute') : t('call.mute')} icon={call.muted ? <MicOffIcon /> : <MicIcon />} pressed={call.muted} onClick={guard(() => call.setMuted(!call.muted))} /> : null}
-            {!form ? <RoundAction buttonRef={keypadButton} label={t('call.keypad')} icon={<DialpadIcon />} pressed={keypad} aria-controls={`dtmf-${call.id}`} onClick={e => (keypad ? closeKeypad() : (setTyping(byKeyboard(e)), setKeypad(true)))} /> : null}
+            {all ? <RoundAction label={call.muted ? t('call.unmute') : t('call.mute')} icon={call.muted ? <MicOffIcon /> : <MicIcon />} on={call.muted} onClick={guard(() => call.setMuted(!call.muted))} /> : null}
+            {!form ? <RoundAction buttonRef={keypadButton} label={t('call.keypad')} icon={<DialpadIcon />} pressed={keypad} aria-controls={keypad ? `dtmf-${call.id}` : undefined} onClick={e => (keypad ? closeKeypad() : (setTyping(byKeyboard(e)), setKeypad(true)))} /> : null}
             {/* With two calls, hold and resume belong to the consultation (automatic): no switching between the two. */}
-            {all && !room ? <RoundAction label={call.state === 'held' ? t('call.resume') : t('call.hold')} icon={<PauseIcon />} pressed={call.state === 'held'} disabled={busy || hasOther} onClick={guard(() => (call.state === 'held' ? call.resume() : call.hold()))} /> : null}
-            {(all || form === 'transfer') && !hasOther && !room ? <RoundAction buttonRef={transferButton} label={t('call.transfer')} icon={<SvgIcon component={Exchange} inheritViewBox />} pressed={transfer} aria-controls={`transfer-form-${call.id}`} disabled={busy} onClick={e => (transfer ? closeTransfer() : (setTyping(byKeyboard(e)), setTransfer(true)))} /> : null}
-            {(all || form === 'add') && canAdd ? <RoundAction buttonRef={addButton} label={t('call.addParticipant')} icon={<SvgIcon component={PersonAdd} inheritViewBox />} pressed={adding} aria-controls={`add-${call.id}`} disabled={busy} onClick={e => (adding ? closeAdd() : (setTyping(byKeyboard(e)), setAdding(true)))} /> : null}
+            {all && !room ? <RoundAction label={call.state === 'held' ? t('call.resume') : t('call.hold')} icon={<PauseIcon />} on={call.state === 'held'} disabled={busy || hasOther} onClick={guard(() => (call.state === 'held' ? call.resume() : call.hold()))} /> : null}
+            {(all || form === 'transfer') && !hasOther && !room ? <RoundAction buttonRef={transferButton} label={t('call.transfer')} icon={<SvgIcon component={Exchange} inheritViewBox />} pressed={transfer} aria-controls={form === 'transfer' ? `transfer-form-${call.id}` : undefined} disabled={busy} onClick={e => (transfer ? closeTransfer() : (setTyping(byKeyboard(e)), setTransfer(true)))} /> : null}
+            {(all || form === 'add') && canAdd ? <RoundAction buttonRef={addButton} label={t('call.addParticipant')} icon={<SvgIcon component={PersonAdd} inheritViewBox />} pressed={adding} aria-controls={form === 'add' ? `add-${call.id}` : undefined} disabled={busy} onClick={e => (adding ? closeAdd() : (setTyping(byKeyboard(e)), setAdding(true)))} /> : null}
           </>
         ) : null}
         {all ? <RowBreak /> : null}
@@ -926,6 +931,7 @@ export const CallPanel = () => {
   const { t } = useT()
   const { calls, lastEnded, tones } = usePhone()
   const [error, setError] = useState<string | null>(null)
+  const [aloud, setAloud] = useState<HTMLElement | null>(null)
   const alert = useRef<HTMLDivElement>(null)
   const status = useRef<HTMLDivElement>(null)
   const { region, keepFocus } = useCallFocus(calls.length > 0)
@@ -941,7 +947,6 @@ export const CallPanel = () => {
   // Each message its own paragraph (`seq`): the same words again are read out again.
   const [notice, setNotice] = useState<{ callId: string; text: string; seq: number } | null>(null)
   const shownNotice = notice && calls.some(c => c.id === notice.callId && c.room === 'conference' && c.state !== 'ended') ? notice : null
-  if (!calls.length && !lastEnded) return null
   // A call answered at once (it takes the place of one of ours, or joins the conference we make) never rings here.
   const ringing = (c: SoftCall) => c.direction === 'inbound' && c.state === 'ringing' && !c.replacedCallId && !c.conferenceOf
   // The call that becomes a conference goes quiet, then ends: the conference shows in its place.
@@ -950,10 +955,14 @@ export const CallPanel = () => {
   const shown = calls.filter(c => !moved.has(c.id)).sort((a, b) => Number(ringing(b)) - Number(ringing(a)))
   const ours = shown.filter(c => !ringing(c))
   return (
+    <>
+    {/* There before any call: a screen reader reads what changes in a region it knows, not one that comes with its words. */}
+    <div ref={setAloud} aria-live="assertive" className="u-visuallyhidden" data-testid="ringing-aloud" />
+    {calls.length || lastEnded ? (
     <CallWindow quiet={!shown.length} title={t('call.window')} labels={{ move: t('call.windowMove'), expand: t('call.windowExpand'), reduce: t('call.windowReduce') }}>
       <CallSections ref={region} tabIndex={-1} role="group" aria-label={t('call.window')} data-testid="calls">
       {shown.map(call => {
-        if (ringing(call)) return <Incoming key={call.id} call={call} compact={shown.length > 1} keepFocus={keepFocus} />
+        if (ringing(call)) return <Incoming key={call.id} call={call} compact={shown.length > 1} keepFocus={keepFocus} aloud={aloud} />
         // A call shown fades in rather than pushing the page down at once (it goes at once: hanging up is immediate).
         if (call.room === 'conference')
           return (
@@ -993,5 +1002,7 @@ export const CallPanel = () => {
       ) : null}
       </CallSections>
     </CallWindow>
+    ) : null}
+    </>
   )
 }

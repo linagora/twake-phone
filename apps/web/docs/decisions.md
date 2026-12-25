@@ -322,3 +322,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: the same thing had several names (server, gateway, platform), and "en ligne" meant both connected and busy.
 - Scope: `apps/web` (`i18n/fr.json`, `i18n/en.json`).
+
+## 2026-12-25, [UI] An incoming call is read out
+
+- Decision: who rings is written in a live region that is on the page before any call. "Mute" and "Hold" change their name with their state and have no pressed state; the keypad, transfer and add buttons keep their name and have one.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: a screen reader reads what changes in a live region it already knows, and may say nothing for a region that arrives with its words. "Unmute, pressed" says the opposite of what is true.
+- Scope: `apps/web` (`components/CallPanel.tsx`, `ds/CallButton`).
