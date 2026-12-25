@@ -519,8 +519,13 @@ export class CallTracker {
       }
       case 'E_ACC_MISSED_EVENT': {
         // A call that did not go through: the final status says why (busy, declined, cancelled, nobody there).
-        const call = this.calls.get(str(p.callid))
-        if (!call) return
+        const id = str(p.callid)
+        const call = this.calls.get(id)
+        if (!call) {
+          // A reading of the dialogs under way may still hold it.
+          if (id) this.bury(id)
+          return
+        }
         const code = Number(p.sip_code) || 0
         const at = epochMs(p.time)
         // Refused by a "do not disturb": the callee's phone stayed silent, but the call is theirs, missed. A group's
@@ -746,15 +751,17 @@ export class CallTracker {
     c.group?.ringing.clear()
     const callee = !c.voicemail && (c.conference || c.callee !== c.caller) && (c.rang || !!c.woken?.has(c.callee))
     const members = [...new Set([...rang, ...[...(c.woken ?? [])].filter(m => m !== c.callee && m !== c.caller)])]
-    if (tombstone) {
-      this.ended.add(c.id)
-      if (this.ended.size > MAX_TOMBSTONES) this.ended.delete(this.ended.values().next().value!)
-    }
+    if (tombstone) this.bury(c.id)
     const timestamp = this.now()
     const event = (ext: string, state: CallState): TelephonyEvent => ({ type: state === 'failed' ? 'call.failed' : 'call.ended', timestamp, payload: { call: this.toCall(c, ext, state, endedAt) } })
     if (!c.conference) this.emit(c.caller, event(c.caller, callerState))
     if (callee) this.emit(c.callee, event(c.callee, calleeState))
     for (const m of members) this.emit(m, event(m, 'missed'))
+  }
+
+  private bury(id: string) {
+    this.ended.add(id)
+    if (this.ended.size > MAX_TOMBSTONES) this.ended.delete(this.ended.values().next().value!)
   }
 
   /** Tells the presence of every extension whose effective presence changed since it was last told. */

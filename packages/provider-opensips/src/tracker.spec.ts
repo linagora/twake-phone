@@ -249,6 +249,14 @@ describe('CallTracker', () => {
     expect(tracker.presenceOf('102').status).toBe('available')
   })
 
+  it('does not take in a dialog read before the end of a call it did not know', () => {
+    const { tracker, events } = make()
+    tracker.handle('E_ACC_MISSED_EVENT', missed('c1', '101', '102', '487', 1792002800))
+    tracker.seedDialogs([{ callid: 'c1', state: 2, caller: '101', callee: '102' }])
+    expect(events).toEqual([])
+    expect(tracker.activeCalls()).toEqual([])
+  })
+
   it('remembers a bounded number of ended calls', () => {
     const { tracker } = make()
     for (let i = 0; i < 10_050; i++) {
