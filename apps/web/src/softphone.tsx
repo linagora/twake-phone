@@ -144,6 +144,13 @@ export const SoftphoneProvider = ({ children }: { children: ReactNode }) => {
     return () => window.removeEventListener('beforeunload', ask)
   }, [inCall])
 
+  // Apart from the softphone, which can stop with the call: what is said about its end goes away all the same.
+  useEffect(() => {
+    if (!lastEnded) return
+    const timer = setTimeout(() => setLastEnded(null), LAST_ENDED_MS)
+    return () => clearTimeout(timer)
+  }, [lastEnded])
+
   // A member the platform deleted or disabled: the softphone stops for good, once no call is under way. Stopping
   // it sooner would hang the call up. The same while the phone of the organisation is suspended: it starts again when
   // /me no longer says so.
@@ -154,7 +161,6 @@ export const SoftphoneProvider = ({ children }: { children: ReactNode }) => {
       return
     }
     let cancelled = false
-    let lastEndedTimer: ReturnType<typeof setTimeout> | undefined
     // Whether a call can become a conference: the rooms of this platform call (step 8b). Asked again at a registration
     // when it was refused: the organisation did not have the phone when the page opened.
     let capabilities: Promise<void> | undefined
@@ -193,8 +199,6 @@ export const SoftphoneProvider = ({ children }: { children: ReactNode }) => {
         if (call.state === 'ended') {
           // A completed transfer ends two calls at once: what the person is told is that the transfer happened.
           setLastEnded(prev => (prev?.endReason === 'transferred' && call.endReason === 'hangup' && prev.endedAt && Date.now() - prev.endedAt.getTime() < LAST_ENDED_MS ? prev : call))
-          clearTimeout(lastEndedTimer)
-          lastEndedTimer = setTimeout(() => !cancelled && setLastEnded(null), LAST_ENDED_MS)
           setTones(t => {
             const { [call.id]: _, ...rest } = t
             return rest
@@ -215,7 +219,6 @@ export const SoftphoneProvider = ({ children }: { children: ReactNode }) => {
     })
     return () => {
       cancelled = true
-      clearTimeout(lastEndedTimer)
       phone.current = null
       void softphone.stop()
       setCalls([])

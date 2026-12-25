@@ -227,7 +227,15 @@ describe('SoftphoneProvider, the conferences this window made (third review of t
     await show()
     expect(stops).toBe(stopped)
     activeCalls = []
-    await act(async () => softphoneOptions!.onCallChange({ ...first, state: 'ended' }))
-    expect(stops).toBe(stopped + 1)
+    vi.useFakeTimers()
+    try {
+      await act(async () => softphoneOptions!.onCallChange({ ...first, state: 'ended' }))
+      expect(stops).toBe(stopped + 1)
+      expect(phone.lastEnded?.id).toBe('first-call')
+      act(() => void vi.advanceTimersByTime(6_000))
+      expect(phone.lastEnded).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
