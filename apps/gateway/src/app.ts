@@ -14,7 +14,7 @@ import { createServer } from '@linagora/twake-node-server'
 import { createLogger, genReqId } from '@linagora/twake-node-telemetry'
 import { LiveKitError, PIN_DIGITS, maskNumber, splitParticipantId, verifyWebhook, type LiveKitConferenceBridge, type MeetApi, type MeetRoom, type ParticipantCall } from '@twake/conference-livekit'
 import { OUTBOUND_ALLOWED, REPLACES, classify, countryAllowed } from '@twake/provider-opensips'
-import type { DialedParticipant, MediaProvider, OperatorProvider, RoomCallGrantToken, SupervisionProvider, TelephonyProvider, VoicemailBox, VoicemailProvider, VoicemailSync } from '@twake/telephony-provider-sdk'
+import type { DialedParticipant, MediaProvider, OperatorProvider, RoomCallGrantToken, SupervisionProvider, TelephonyProvider, VoicemailBox, VoicemailProvider, VoicemailReleasePart, VoicemailReleaseResult, VoicemailSync } from '@twake/telephony-provider-sdk'
 import { EXTENSION_FORMAT, FRAUD_DEFAULTS, OUTBOUND_CAP_DEFAULTS, isReservedNumber, type Call, type CallDirection, type DidRange, type EmergencySite, type Endpoint, type ForwardingRules, type HeldDid, type HistoryErasure, type Presence, type PresenceStatus, type RingGroup, type TelephonyEvent, type TrunkRefusal, type TrunkStatus, type User, type Voicemail } from '@twake/telephony-types'
 import { adminPolicyFromEnv, isAdmin, isTrunkAdmin, platformOrganization, type AdminPolicy } from './admin.js'
 import { authenticatorFromEnv, TicketStore, type Authenticator, type Identity } from './auth.js'
@@ -167,11 +167,14 @@ const VOICEMAIL_WITHDRAW_TRIES = 5
 type ReleaseAsked = { park?: number; remove?: number; of: number; by: string; at: string }
 /**
  * A release in the history: applied or not, `interrupted` when a round given it before stopped half-way (it may have
- * applied part of it), `replaced` when another one was asked before any round read it.
+ * applied part of it), `replaced` when another one was asked before any round read it. `result`: what came of each part
+ * it named; a part absent there (a record older than `result`, a round that stopped half-way) is not known.
  */
-type ReleaseRecord = ReleaseAsked & { applied: boolean; interrupted?: true; replaced?: true; done: string }
-/** The release a round was given, until that round finishes: one that finds it again knows the one before stopped. */
+type ReleaseRecord = ReleaseAsked & { applied: boolean; interrupted?: true; replaced?: true; result?: VoicemailReleaseResult; done: string }
+/** The release a round began to apply, until it finishes: one that finds it again knows the one before stopped. */
 const VOICEMAIL_RELEASE_TRIED = 'voicemail:release-tried'
+/** The release that waits for the voicemail server, which failed the last round given it. */
+const VOICEMAIL_RELEASE_WAITING = 'voicemail:release-waiting'
 /** What the administrators are told of the synchronisation of the mailboxes (kind `voicemail`). */
 const VOICEMAIL_FAILING = ['sync-failing', 'boxes-refused', 'flows-failing'] as const
 /**
@@ -179,7 +182,7 @@ const VOICEMAIL_FAILING = ['sync-failing', 'boxes-refused', 'flows-failing'] as 
  * `voicemail:erase:<userId>`, done by the Gateway that writes the mailboxes, at its next round.
  */
 const VOICEMAIL_ERASE = 'voicemail:erase:'
-type HeldBack = { park?: number; remove?: number; of?: number; waiting?: number; noneReached?: boolean; since?: string }
+type HeldBack = { park?: number; remove?: number; of?: number; waiting?: number; noneReached?: boolean; graceDays?: number; removeWithMessages?: boolean; since?: string }
 /** How long someone found without an extension keeps their browsers' subscriptions (BuildOptions.pushPurgeGraceMs). */
 const PUSH_PURGE_GRACE_MS = 3_600_000
 /** Longest wait of a change for the one before it (a provider whose database hangs): the next one then goes. */
@@ -1193,6 +1196,9 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
           await Promise.race([new Promise(resolve => setTimeout(resolve, voicemailRetryMs[0]).unref()), whenClosing])
           if (closing || !mayWriteVoicemail(tenantId)) return
         }
+        let asked: ReleaseAsked | undefined
+        // The voicemail server has the round in hand: a failure then is its own, not the store's or the SIP server's.
+        let atServer = false
         try {
           // The last withdrawal first, then the holders: a withdrawal after this mark is one the round did not see, left
           // out of its writes by the SIP server's database.
@@ -1218,15 +1224,24 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
           }
           // Where each mailbox is reached now, as the SIP server has it: the voicemail server keeps none of it.
           const reached = await provider.listVoicemailBoxes?.()
-          const asked = (await store.getOperatorState(tenantId, VOICEMAIL_RELEASE)) as ReleaseAsked | undefined
+          asked = (await store.getOperatorState(tenantId, VOICEMAIL_RELEASE)) as ReleaseAsked | undefined
           // A round given this release before did not finish: it may have applied part of it.
           const tried = asked ? ((await store.getOperatorState(tenantId, VOICEMAIL_RELEASE_TRIED)) as { at?: string } | undefined) : undefined
           const interrupted = !!asked && tried?.at === asked.at
-          if (asked) await store.putOperatorState(tenantId, VOICEMAIL_RELEASE_TRIED, { at: asked.at })
+          const at = asked?.at
+          atServer = true
           const done = await vm.syncMailboxes(
             mappings.map(m => ({ extension: m.extension, userId: m.userId, ...(m.displayName ? { displayName: m.displayName } : {}) })),
             {
-              beforeChanges: handOver,
+              beforeChanges: async boxes => {
+                atServer = false
+                if (at) {
+                  await store.putOperatorState(tenantId, VOICEMAIL_RELEASE_TRIED, { at })
+                  await store.deleteOperatorState(tenantId, VOICEMAIL_RELEASE_WAITING)
+                }
+                await handOver(boxes)
+                atServer = true
+              },
               mayWrite: () => mayWriteVoicemail(tenantId),
               ...(reached ? { reached } : {}),
               // No retention period: the mailbox of someone gone goes with its messages once past its grace period.
@@ -1234,6 +1249,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
               ...(asked ? { release: { ...(asked.park !== undefined ? { park: asked.park } : {}), ...(asked.remove !== undefined ? { remove: asked.remove } : {}), of: asked.of } } : {})
             }
           )
+          atServer = false
           await handOver(done.boxes)
           // A holder changed meanwhile, on whatever Gateway: its extension loses the mailbox again, one more round.
           const now = new Map((await store.listMappings(tenantId)).map(m => [m.extension, m.userId]))
@@ -1242,7 +1258,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
             await withdrawVoicemail(tenantId, provider, moved)
             state.again = true
           }
-          await keepHeldBack(tenantId, done, asked, interrupted)
+          await keepHeldBack(tenantId, done, asked, interrupted, vm.graceDays)
           await eraseAsked(tenantId, vm)
           // The lines at Wazo (step 11c-1, ADR 0027), one for each extension someone holds, then told to the SIP server:
           // it registers an extension at Wazo only once Wazo has its line, and stops before Wazo loses it.
@@ -1329,6 +1345,7 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
           state.again = true
           const delay = voicemailRetryMs[Math.min(attempt++, voicemailRetryMs.length - 1)]!
           app.log.warn({ err, tenantId }, `mailboxes not synchronised with the voicemail server (the SIP server keeps what it had), retrying in ${delay / 1000} s`)
+          if (asked && atServer) await store.putOperatorState(tenantId, VOICEMAIL_RELEASE_WAITING, { at: asked.at }).catch((e: unknown) => app.log.error({ err: e, tenantId }, 'could not record that the release waits for the voicemail server'))
           await failingVoicemail(tenantId, 'sync-failing')
           await withdrawLeftToNobody(tenantId, provider)
           await Promise.race([new Promise(resolve => setTimeout(resolve, delay).unref()), whenClosing])
@@ -1415,14 +1432,18 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
    * with who asked it; `interrupted` when a round given it before stopped half-way (it may have applied part of it).
    * By the Gateway that writes the mailboxes only.
    */
-  const keepHeldBack = async (tenantId: string, done: VoicemailSync, asked: ReleaseAsked | undefined, interrupted: boolean) => {
+  const keepHeldBack = async (tenantId: string, done: VoicemailSync, asked: ReleaseAsked | undefined, interrupted: boolean, graceDays: number | undefined) => {
     if (!mayWriteVoicemail(tenantId)) return
-    const heldBack = done.heldBack
+    const heldBack: (HeldBack & { of: number }) | undefined = done.heldBack && {
+      ...done.heldBack,
+      ...(graceDays !== undefined ? { graceDays } : {}),
+      ...(done.heldBack.remove !== undefined ? { removeWithMessages: retentionMs === 0 } : {})
+    }
     const before = (await store.getOperatorState(tenantId, VOICEMAIL_HELD)) as HeldBack | undefined
     if (heldBack) {
       const mass = before?.park !== heldBack.park || before?.remove !== heldBack.remove || before?.of !== heldBack.of
       // The same mass, with more or fewer new holders waiting, or reached otherwise now: what GET says follows, no new alert.
-      if (!mass && (before?.waiting !== heldBack.waiting || before?.noneReached !== heldBack.noneReached))
+      if (!mass && (['waiting', 'noneReached', 'graceDays', 'removeWithMessages'] as const).some(k => before?.[k] !== heldBack[k]))
         await store.putOperatorState(tenantId, VOICEMAIL_HELD, { ...heldBack, since: before?.since ?? new Date().toISOString() })
       if (mass) {
         await store.putOperatorState(tenantId, VOICEMAIL_HELD, { ...heldBack, since: before?.since ?? new Date().toISOString() })
@@ -1436,8 +1457,13 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
     if (!asked || !(await store.deleteOperatorState(tenantId, VOICEMAIL_RELEASE, asked))) return
     await store.deleteOperatorState(tenantId, VOICEMAIL_RELEASE_TRIED, { at: asked.at })
     const applied = !!done.released
-    await recordRelease(tenantId, { ...asked, applied, ...(interrupted && !applied ? { interrupted: true } : {}), done: new Date().toISOString() })
-    if (applied) app.log.warn({ tenantId, by: asked.by, park: asked.park, remove: asked.remove, of: asked.of }, 'mailboxes held back let go, as an administrator asked')
+    // Another number after a round that stopped half-way: that round's own changes may be why, how many is not known.
+    const known = (part: VoicemailReleasePart | undefined) => (interrupted && part?.reason === 'changed' ? undefined : part)
+    const park = known(done.result?.park)
+    const remove = known(done.result?.remove)
+    const result = { ...(park ? { park } : {}), ...(remove ? { remove } : {}) }
+    await recordRelease(tenantId, { ...asked, applied, ...(interrupted && !applied ? { interrupted: true } : {}), result, done: new Date().toISOString() })
+    if (applied) app.log.warn({ tenantId, by: asked.by, park: asked.park, remove: asked.remove, of: asked.of, result }, 'mailboxes held back let go, as an administrator asked')
     else app.log.warn({ tenantId, by: asked.by, park: asked.park, remove: asked.remove, of: asked.of, interrupted }, 'the release an administrator asked not applied: the synchronisation found another mass, held back again')
   }
   // The periodic jobs run on one Gateway at a time (runExclusive): the others pass that turn.
@@ -2864,25 +2890,28 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
       // What a release does, said with what is held back and in the answer of the release: a
       // mailbox set aside is given back, messages and all, to whoever of them has an extension again; a removal is
       // for good.
-      const releaseEffect = (held: { park?: number; remove?: number; waiting?: number; noneReached?: boolean }) => ({
+      const releaseEffect = (held: HeldBack) => ({
         ...(held.park !== undefined
           ? {
-              park: 'set aside with their messages, reversible: each mailbox given back, messages and all, to its holder once they hold an extension again within VOICEMAIL_GRACE_DAYS of their absence (the time held back does not count)',
+              park: held.graceDays === 0
+                ? 'set aside with their messages, with no time kept for a return (VOICEMAIL_GRACE_DAYS is 0): each mailbox is due for removal once it has no message left, too many at once only after another confirmation'
+                : 'set aside with their messages, reversible: each mailbox given back, messages and all, to its holder once they hold an extension again within VOICEMAIL_GRACE_DAYS of their absence (the time held back does not count)',
               ...(held.waiting ? { waiting: `${held.waiting} new holder(s) without a mailbox until then, given one by the release` } : {}),
               ...(held.noneReached ? { voicemail: 'off for the tenant until then: no extension reaches a mailbox' } : {})
             }
           : {}),
-        ...(held.remove !== undefined ? { remove: retentionMs === 0 ? 'removed for good with their messages (no retention period): cannot be undone' : 'removed for good, each without a message left: cannot be undone' } : {})
+        ...(held.remove !== undefined ? { remove: (held.removeWithMessages ?? retentionMs === 0) ? 'removed for good with their messages (no retention period): cannot be undone' : 'removed for good, each without a message left: cannot be undone' } : {})
       })
       v1.get('/admin/voicemail', async req => {
         const user = await administrator(req)
         const held = (await store.getOperatorState(user.tenantId, VOICEMAIL_HELD)) as HeldBack | undefined
         const release = (await store.getOperatorState(user.tenantId, VOICEMAIL_RELEASE)) as ReleaseAsked | undefined
         const releases = ((await store.getOperatorState(user.tenantId, VOICEMAIL_RELEASES)) as ReleaseRecord[] | undefined) ?? []
+        const waiting = release ? ((await store.getOperatorState(user.tenantId, VOICEMAIL_RELEASE_WAITING)) as { at?: string } | undefined) : undefined
         const rows = await transcripts.held(user.tenantId)
         return {
           ...(held ? { heldBack: held, effect: releaseEffect(held) } : {}),
-          ...(release ? { release: { ...release, state: 'asked' } } : {}),
+          ...(release ? { release: { ...release, state: 'asked', ...(waiting?.at === release.at ? { waitingFor: 'voicemail-server' } : {}) } } : {}),
           ...(releases.length ? { releases } : {}),
           ...(rows.held ? { transcriptsHeld: { ...rows.held, effect: TRANSCRIPTS_RELEASE_EFFECT } } : {}),
           ...(rows.release ? { transcriptsRelease: { ...rows.release, state: 'confirming' } } : {})
@@ -2902,14 +2931,20 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         // One asked before that no round read yet: in the history, replaced. One a round read
         // meanwhile is that round's to record.
         const earlier = (await store.getOperatorState(user.tenantId, VOICEMAIL_RELEASE)) as ReleaseAsked | undefined
-        if (earlier && (await store.deleteOperatorState(user.tenantId, VOICEMAIL_RELEASE, earlier))) await recordRelease(user.tenantId, { ...earlier, applied: false, replaced: true, done: asked.at })
+        if (earlier && (await store.deleteOperatorState(user.tenantId, VOICEMAIL_RELEASE, earlier))) {
+          // A round that began to apply it and stopped: what it did is not known.
+          const begun = ((await store.getOperatorState(user.tenantId, VOICEMAIL_RELEASE_TRIED)) as { at?: string } | undefined)?.at === earlier.at
+          const none = { count: 0, reason: 'replaced' as const }
+          const result = begun ? {} : { ...(earlier.park !== undefined ? { park: none } : {}), ...(earlier.remove !== undefined ? { remove: none } : {}) }
+          await recordRelease(user.tenantId, { ...earlier, applied: false, replaced: true, result, done: asked.at })
+        }
         await store.putOperatorState(user.tenantId, VOICEMAIL_RELEASE, asked)
         req.log.warn({ tenantId: user.tenantId, by: user.id, park: asked.park, remove: asked.remove, of: asked.of }, 'mailboxes held back: an administrator says it is meant')
         // The Gateway that writes the mailboxes synchronises at its next look, whichever it is (this one at once).
         await store.putOperatorState(user.tenantId, VOICEMAIL_CHANGED, { at: asked.at, release: true })
         const provider = started.get(user.tenantId)
         if (provider) void syncVoicemail(user.tenantId, provider)
-        return reply.code(202).send({ release: 'asked', applied: 'at the next synchronisation of the mailboxes', effect: releaseEffect(asked) })
+        return reply.code(202).send({ release: 'asked', applied: 'at the next synchronisation of the mailboxes', effect: releaseEffect({ ...held, waiting: undefined, noneReached: undefined }) })
       })
       // The transcriptions the reconciliation holds back (step 11b): rows whose messages it no longer sees, too many at
       // once or a mailbox read empty (a spool the voicemail server no longer sees, or real deletions while no event was

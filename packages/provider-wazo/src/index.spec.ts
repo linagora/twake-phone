@@ -283,6 +283,30 @@ describe('WazoVoicemail, the mailboxes', () => {
     expect(wazo.state.voicemails).toEqual([])
   })
 
+  it('says what it did of each part of a release, how many and why not all', async () => {
+    const time = clock()
+    const { vm, wazo } = make({ now: time.now })
+    const people = Array.from({ length: 8 }, (_, i) => ({ extension: `${201 + i}`, userId: `u${i}` }))
+    await vm.syncMailboxes(people)
+    const resultOf = async (holders: typeof people, release: { park?: number; remove?: number; of: number }) => (await vm.syncMailboxes(holders, { release })).result
+    // Two leave, below the guard, then two more later: past their grace period, the four due for removal with a mass gone.
+    await vm.syncMailboxes(people.slice(0, 6))
+    await vm.syncMailboxes(people.slice(0, 4))
+    time.at += 8 * DAY
+    expect((await vm.syncMailboxes([])).heldBack).toMatchObject({ park: 4, remove: 4, of: 4 })
+    expect(await resultOf([], { park: 3, of: 4 })).toEqual({ park: { count: 0, reason: 'changed' } })
+    // One of them refused by Wazo: three set aside, and the removal it names has another number.
+    wazo.state.refuse.add(wazo.boxOf('u1')!.id)
+    expect(await resultOf([], { park: 4, remove: 3, of: 4 })).toEqual({ park: { count: 3, reason: 'refused' }, remove: { count: 0, reason: 'changed' } })
+    wazo.state.refuse.clear()
+    // The last one alone goes aside below the guard: what was named is not what was done.
+    expect(await resultOf([], { park: 4, of: 4 })).toEqual({ park: { count: 1, reason: 'changed' } })
+    time.at += 8 * DAY
+    expect((await vm.syncMailboxes([])).heldBack).toEqual({ remove: 8, of: 0 })
+    expect(await resultOf([], { remove: 8, of: 0 })).toEqual({ remove: { count: 8 } })
+    expect((await vm.syncMailboxes([])).result).toBeUndefined()
+  })
+
   it('takes where each mailbox is reached from the SIP server when it is given: a new Gateway holds back a mass gone all the same', async () => {
     const { vm, wazo } = make()
     const four = ['102', '103', '104', '105'].map((extension, i) => ({ extension, userId: `u${i}` }))

@@ -550,3 +550,16 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Why: `dlg_list` lists the calls of the whole platform in one answer of 65,457 bytes at most. Reading in one direction missed 21 calls in 6 rounds while others started and ended; reading in both missed none.
 - Measured with 300 calls in progress, all organisations starting together: 10 of 1,000 extensions in 0.3 s, 200 of 50 in 0.5 s, 400 of 20 in 3.7 s (some requests got no answer and were sent again). With one reading of the calls for each organisation, 400 took 35 s.
 - Scope: `packages/provider-opensips` (`state-reader.ts`, `index.ts`, `events.ts`).
+
+## 2026-12-25, [Product] What came of a confirmation, part by part
+
+- Decision: each release of the mailboxes held back is recorded with a `result`: for each part it named (`park`, `remove`), how many mailboxes were set aside or removed, and the reason when it is not all of them: `changed` (their number is no longer the one confirmed), `refused` (the voicemail server refused some), `replaced` (another confirmation came before this one was read).
+- A part named and absent from `result` is not known. This is the case of the records made before this decision, and of a round that stopped half-way. It is never shown as done.
+- `applied` keeps its meaning: one part at least was let go. A confirmation still applies only to the numbers it named.
+- While the voicemail server fails, `GET /api/v1/admin/voicemail` says `waitingFor: "voicemail-server"` on the release asked, on every Gateway. A round that failed before it changed anything no longer counts as `interrupted`.
+- `heldBack.graceDays` gives `VOICEMAIL_GRACE_DAYS`. With 0, the effect of a set-aside promises no time to come back, and says that a removal of too many mailboxes waits for another confirmation. That second confirmation stays: the first one was given for mailboxes set aside with their messages.
+- With 0 days, a mailbox without a message left is removed at once when there are not too many of them (two, or half of the mailboxes reached). The platform chose that setting. Those with messages wait until the retention period has emptied them.
+- `heldBack.removeWithMessages` says whether the removals held back can still contain messages: only when no retention period deletes them (`VOICEMAIL_RETENTION_DAYS=0`).
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: a removal cannot be undone, so an administrator must be able to tell what their confirmation did.
+- Scope: `packages/provider-sdk`, `packages/provider-wazo`, `apps/gateway` (`app.ts`), `docker/README.md`.
