@@ -222,6 +222,45 @@ export const NoteLine = ({ note }: { note: Note }) => {
 }
 
 /**
+ * Before what a page reads: that it is being read, or that it could not be and a button to try again. A later read
+ * that fails is said above what the last one gave.
+ */
+export const ReadState = ({ ready, problem, onRetry }: { ready: boolean; problem: Problem | null; onRetry: () => void }) => {
+  const { t } = useT()
+  const say = useProblem()
+  const zone = useRef<HTMLDivElement>(null)
+  return (
+    <div ref={zone} tabIndex={-1}>
+      {problem ? (
+        <Alert
+          severity="error"
+          role="alert"
+          className="u-mb-1"
+          action={
+            <Button
+              variant="outlined"
+              onClick={() => {
+                // The button goes while it is read again.
+                zone.current?.focus()
+                onRetry()
+              }}
+            >
+              {t('admin.retry')}
+            </Button>
+          }
+        >
+          {say(problem)}
+        </Alert>
+      ) : ready ? null : (
+        <Typography component="p" role="status">
+          {t('admin.loading')}
+        </Typography>
+      )}
+    </div>
+  )
+}
+
+/**
  * Runs `read` again `everyMs` after each answer (never two at once, never out of order), while the page is shown: a
  * hidden tab reads nothing, and reads at once when shown again (review 7 n°5). Stops when the screen goes away.
  * `now`: the first read at once, else after `everyMs` (the screen read it already).
@@ -349,14 +388,15 @@ export const ConfirmDelete = ({
   )
 }
 
-/** A section of the administration with its heading. */
-export const Section = ({ id, title, children }: { id: string; title: string; children: ReactNode }) => (
-  <OpenCard component="section" variant="outlined" aria-labelledby={id} className="u-mb-1">
-    <CardContent>
-      <Typography variant="h5" component="h2" id={id} gutterBottom>
-        {title}
-      </Typography>
-      {children}
-    </CardContent>
-  </OpenCard>
-)
+/** A section of the administration with its heading. `ready`: shown once what it needs is read. */
+export const Section = ({ id, title, ready = true, children }: { id: string; title: string; ready?: boolean; children: ReactNode }) =>
+  ready ? (
+    <OpenCard component="section" variant="outlined" aria-labelledby={id} className="u-mb-1">
+      <CardContent>
+        <Typography variant="h5" component="h2" id={id} className="u-mb-1">
+          {title}
+        </Typography>
+        {children}
+      </CardContent>
+    </OpenCard>
+  ) : null

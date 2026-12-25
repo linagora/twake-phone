@@ -578,6 +578,12 @@ export const refusalOf = <F extends string>(err: unknown, fields: (gatewayField:
   return { field: 'form', problem: p('admin.err.failed') }
 }
 
+/** Why something could not be read: the reason the Gateway gives, else only that it was not (`unread`), never that a save failed. */
+export const readProblem = (err: unknown, unread: Key = 'admin.listUnread'): Problem => {
+  const { problem } = refusalOf(err, () => undefined)
+  return problem.key === 'admin.err.failed' ? p(unread) : problem
+}
+
 /** The refusals of PUT /admin/trunks/:id, on the trunk form. */
 export const trunkRefusal = (err: unknown) =>
   refusalOf<TrunkField>(err, (field, code, detail) => {

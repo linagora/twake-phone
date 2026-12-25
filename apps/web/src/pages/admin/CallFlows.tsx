@@ -1,8 +1,8 @@
 import { Alert, Button, List, Stack, Typography } from '@linagora/twake-mui'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import type { CallFlow } from '@twake/telephony-client'
-import { ConfirmDelete, NoteLine, ProblemSummary, SelectField, Section, TextField, useFocusLater, useProblem, type Note } from '../../admin/ui.js'
-import { FLOW_FIELDS, FLOW_KINDS, checkFlow, emptyFlow, flowRefusal, refusalStatus, type FlowField, type FlowForm, type Problems } from '../../admin/validate.js'
+import { ConfirmDelete, NoteLine, ProblemSummary, ReadState, SelectField, Section, TextField, useFocusLater, useProblem, type Note } from '../../admin/ui.js'
+import { FLOW_FIELDS, FLOW_KINDS, checkFlow, emptyFlow, flowRefusal, readProblem, refusalStatus, type FlowField, type FlowForm, type Problem, type Problems } from '../../admin/validate.js'
 import { EntityRow, Fact, Facts } from '../../ds/EntityRow/EntityRow.js'
 import { useGateway } from '../../gateway.js'
 import type { Key } from '../../i18n/index.js'
@@ -22,6 +22,7 @@ export const CallFlows = () => {
   const focusLater = useFocusLater()
   const { client } = useGateway()
   const [flows, setFlows] = useState<CallFlow[] | null>(null)
+  const [unread, setUnread] = useState<Problem | null>(null)
   const [unavailable, setUnavailable] = useState(false)
   const [form, setForm] = useState<FlowForm>(emptyFlow)
   // The number of the flow being changed: its number is then not editable (another number is another flow).
@@ -31,16 +32,23 @@ export const CallFlows = () => {
   const [note, setNote] = useState<Note>(null)
 
   const load = useCallback(() => {
-    client
-      .listFlows()
-      .then(r => setFlows(r.items))
-      .catch((err: unknown) => {
+    client.listFlows().then(
+      r => {
+        setFlows(r.items)
+        setUnread(null)
+      },
+      (err: unknown) => {
         // 501: the platform has none; 404: the organisation has no telephony platform at all.
         if (statusOf(err) === 501 || statusOf(err) === 404) setUnavailable(true)
-        else setNote({ kind: 'error', text: t('admin.flowsLoadError') })
-      })
-  }, [client, t])
+        else setUnread(readProblem(err))
+      }
+    )
+  }, [client])
   useEffect(load, [load])
+  const retry = () => {
+    setUnread(null)
+    load()
+  }
 
   const set = (key: keyof FlowForm) => (value: string) => setForm(f => ({ ...f, [key]: value }))
   const reset = () => {
@@ -132,6 +140,7 @@ export const CallFlows = () => {
         <Typography component="p" gutterBottom>
           {t('admin.flowsHelp')}
         </Typography>
+        <ReadState ready={flows !== null} problem={unread} onRetry={retry} />
         {flows === null ? null : flows.length ? (
           <List aria-label={t('admin.flowsList')}>
             {flows.map(f => (
@@ -160,7 +169,7 @@ export const CallFlows = () => {
           </Typography>
         )}
       </Section>
-      <Section id="flow-form" title={editing ? t('admin.flowEdit', { number: editing }) : t('admin.flowNew')}>
+      <Section id="flow-form" ready={flows !== null} title={editing ? t('admin.flowEdit', { number: editing }) : t('admin.flowNew')}>
         <form onSubmit={e => void save(e)} noValidate aria-labelledby="flow-form">
           <ProblemSummary count={count} />
           <SelectField id="flow-kind" label={t('admin.flowKind')} value={form.kind} onChange={set('kind')} options={FLOW_KINDS.map(k => ({ value: k, label: t(`admin.flowKind.${k}` as Key) }))} error={say(problems.kind)} disabled={busy} />

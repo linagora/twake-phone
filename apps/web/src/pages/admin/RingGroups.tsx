@@ -1,8 +1,8 @@
 import { Alert, Button, List, Stack, Typography } from '@linagora/twake-mui'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import type { RingGroup } from '@twake/telephony-client'
-import { ConfirmDelete, NoteLine, ProblemSummary, Section, TextField, useFocusLater, useProblem, type Note } from '../../admin/ui.js'
-import { GROUP_FIELDS, checkGroup, emptyGroup, groupRefusal, refusalOf, refusalStatus, type GroupField, type GroupForm, type Problems } from '../../admin/validate.js'
+import { ConfirmDelete, NoteLine, ProblemSummary, ReadState, Section, TextField, useFocusLater, useProblem, type Note } from '../../admin/ui.js'
+import { GROUP_FIELDS, checkGroup, emptyGroup, groupRefusal, readProblem, refusalOf, refusalStatus, type GroupField, type GroupForm, type Problem, type Problems } from '../../admin/validate.js'
 import { EntityRow, Fact, Facts } from '../../ds/EntityRow/EntityRow.js'
 import { useGateway } from '../../gateway.js'
 import { useT } from '../../i18n/useT.js'
@@ -22,6 +22,7 @@ export const RingGroups = () => {
   const focusLater = useFocusLater()
   const { client } = useGateway()
   const [groups, setGroups] = useState<RingGroup[] | null>(null)
+  const [unread, setUnread] = useState<Problem | null>(null)
   const [unavailable, setUnavailable] = useState(false)
   const [form, setForm] = useState<GroupForm>(emptyGroup)
   // The number of the group being changed: its number is then not editable (another number is another group).
@@ -31,16 +32,23 @@ export const RingGroups = () => {
   const [note, setNote] = useState<Note>(null)
 
   const load = useCallback(() => {
-    client
-      .listGroups()
-      .then(r => setGroups(r.items))
-      .catch((err: unknown) => {
+    client.listGroups().then(
+      r => {
+        setGroups(r.items)
+        setUnread(null)
+      },
+      (err: unknown) => {
         // 501: the platform has no groups; 404: the organisation has no telephony platform at all.
         if (statusOf(err) === 501 || statusOf(err) === 404) setUnavailable(true)
-        else setNote({ kind: 'error', text: t('admin.groupsLoadError') })
-      })
-  }, [client, t])
+        else setUnread(readProblem(err))
+      }
+    )
+  }, [client])
   useEffect(load, [load])
+  const retry = () => {
+    setUnread(null)
+    load()
+  }
 
   const set = (key: keyof GroupForm) => (value: string) => setForm(f => ({ ...f, [key]: value }))
   const reset = () => {
@@ -127,6 +135,7 @@ export const RingGroups = () => {
         <Typography component="p" gutterBottom>
           {t('admin.groupsHelp')}
         </Typography>
+        <ReadState ready={groups !== null} problem={unread} onRetry={retry} />
         {groups === null ? null : groups.length ? (
           <List aria-label={t('admin.groupsList')}>
             {groups.map(g => (
@@ -156,7 +165,7 @@ export const RingGroups = () => {
           </Typography>
         )}
       </Section>
-      <Section id="group-form" title={editing ? t('admin.groupEdit', { number: editing }) : t('admin.groupNew')}>
+      <Section id="group-form" ready={groups !== null} title={editing ? t('admin.groupEdit', { number: editing }) : t('admin.groupNew')}>
         <form onSubmit={e => void save(e)} noValidate aria-labelledby="group-form">
           <ProblemSummary count={count} />
           <TextField
