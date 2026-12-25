@@ -31,6 +31,8 @@ export interface MemberRecord {
   deleted?: true
   /** When what is known of each was said (ms), `account` for created, disabled, enabled and deleted. */
   at?: Partial<Record<'account' | 'username' | 'email' | 'workspaceUrl' | 'displayName' | 'extension' | 'workPhone', number>>
+  /** What they left was erased (member-erasure.ts) for the deletion said at this time (ms): not done again. */
+  erased?: number
 }
 
 export const MEMBER = 'member:'

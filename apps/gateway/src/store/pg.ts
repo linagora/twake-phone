@@ -9,6 +9,7 @@ import { ALERT_DEDUP_MS, EVERY_TENANT, RecordingUnderWay, type TenantOrEvery, al
 import type { OperatorCdr, Recording, SupervisionLogEntry, WebhookEventType } from '@twake/telephony-types'
 import { checkRange, claimsInUse, claimsOf, confirmedInUse, decided, stillDecided, type NumberDecisionRecord, type RefusalReason } from '../number-claims.js'
 import { registrationOf, registrationTaken } from './registration.js'
+import type { LeftErasure } from './types.js'
 
 const MIGRATIONS = fileURLToPath(new URL('../../migrations/', import.meta.url))
 
@@ -276,7 +277,7 @@ const retryable = (err: unknown) => {
  */
 export const SYSTEM_METHODS = {
   /** Start and periodic jobs. */
-  jobs: ['listProviders', 'listTenantIntegrations', 'purgeAlerts', 'purgeErasures', 'purgeOperatorCdrs', 'purgeSupervisionLog', 'purgeWebhookDeliveries', 'deletePurgedRecordings', 'listRecordingsUnderWay', 'listRecordingsToErase'],
+  jobs: ['tenantsWithState', 'listProviders','listTenantIntegrations', 'purgeAlerts', 'purgeErasures', 'purgeOperatorCdrs', 'purgeSupervisionLog', 'purgeWebhookDeliveries', 'deletePurgedRecordings', 'listRecordingsUnderWay', 'listRecordingsToErase'],
   /** The queue every Gateway shares. */
   queue: ['claimWebhookDeliveries', 'sweepWebhookDeliveries', 'completeWebhookDelivery'],
   /** Rows found by a key of their own, unique in the deployment. */
@@ -600,7 +601,48 @@ export class PgStore implements ReplicaStore {
   }
 
   async deleteHistory(tenantId: string, userId: string, numbers: readonly string[] = [], calls?: ErasedCallsKept) {
+    return this.inTransaction(tenantId, client => this.deleteHistoryIn(client, tenantId, userId, numbers, calls))
+  }
+
+  async eraseLeft(tenantId: string, userId: string, opts: { while: { key: string; value: unknown }[]; keep: readonly string[]; mark: { key: string; value: unknown } }): Promise<LeftErasure | null> {
     return this.inTransaction(tenantId, async client => {
+      // Locked, in one order: whoever changes one of them meanwhile waits for the end, or came first and is seen.
+      for (const w of [...opts.while].sort((a, b) => (a.key < b.key ? -1 : 1))) {
+        const { rowCount } = await client.query('SELECT 1 FROM operator_state WHERE tenant_id = $1 AND key = $2 AND value = $3::jsonb FOR UPDATE', [tenantId, w.key, JSON.stringify(w.value)])
+        if (!rowCount) return null
+      }
+      const history = await this.deleteHistoryIn(client, tenantId, userId, [], undefined)
+      const webhooks = await client.query("DELETE FROM webhook_deliveries WHERE tenant_id = $1 AND subject_user = $2 AND status <> 'pending'", [tenantId, userId])
+      await client.query("UPDATE webhook_deliveries SET erase_body = true WHERE tenant_id = $1 AND subject_user = $2 AND status = 'pending'", [tenantId, userId])
+      await client.query('DELETE FROM webhook_state WHERE tenant_id = $1 AND subject = $2', [tenantId, `presence:${userId}`])
+      const gone = async (sql: string, more: unknown[] = []) => (await client.query(sql, [tenantId, userId, ...more])).rowCount ?? 0
+      const status = await gone('DELETE FROM user_presence WHERE tenant_id = $1 AND user_id = $2')
+      const sites = await gone('DELETE FROM site_members WHERE tenant_id = $1 AND user_id = $2')
+      const secrets = await gone('DELETE FROM sip_credentials WHERE tenant_id = $1 AND user_id = $2')
+      const rooms =
+        (await gone('DELETE FROM conferences WHERE tenant_id = $1 AND owner_user_id = $2 AND meeting_id <> ALL($3::text[])', [[...opts.keep]])) +
+        (await gone("DELETE FROM visios WHERE tenant_id = $1 AND owner_user_id = $2 AND state <> 'running' AND meet_room <> ALL($3::text[])", [[...opts.keep]]))
+      const { rows } = await client.query<{ n: string }>(
+        'SELECT (SELECT count(*) FROM conferences WHERE tenant_id = $1 AND owner_user_id = $2) + (SELECT count(*) FROM visios WHERE tenant_id = $1 AND owner_user_id = $2) AS n',
+        [tenantId, userId]
+      )
+      const roomsKept = Number(rows[0]?.n ?? 0)
+      if (!roomsKept)
+        await client.query(
+          'INSERT INTO operator_state (tenant_id, key, value, updated_at) VALUES ($1, $2, $3::jsonb, now()) ON CONFLICT (tenant_id, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()',
+          [tenantId, opts.mark.key, JSON.stringify(opts.mark.value)]
+        )
+      return { history, status, webhooks: webhooks.rowCount ?? 0, sites, secrets, rooms, roomsKept }
+    })
+  }
+
+  async tenantsWithState(prefix: string) {
+    const { rows } = await this.system('tenantsWithState').query<{ tenant_id: string }>('SELECT DISTINCT tenant_id FROM operator_state WHERE left(key, length($1)) = $1 ORDER BY tenant_id', [prefix])
+    return rows.map(r => r.tenant_id)
+  }
+
+  private async deleteHistoryIn(client: pg.PoolClient, tenantId: string, userId: string, numbers: readonly string[], calls: ErasedCallsKept | undefined) {
+    {
       // When, kept with the erasure: an orphan settled meanwhile waits for it, and sees it (settleOperatorCdrs).
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [historyLock(tenantId, userId)])
       // The operator's records it changes, locked first, all in one order (third review 10b, n°13: as settleOperatorCdrs
@@ -660,7 +702,7 @@ export class PgStore implements ReplicaStore {
       }
       const r = await client.query('DELETE FROM call_history WHERE tenant_id = $1 AND user_id = $2', [tenantId, userId])
       return r.rowCount ?? 0
-    })
+    }
   }
 
   async historyErasedAt(tenantId: string, userId: string) {

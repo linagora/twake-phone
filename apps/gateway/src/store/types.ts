@@ -731,6 +731,9 @@ export const holderOut = (kept: string) => kept.replace(/%(25|00)/g, (_, c: stri
 /** The two queues of the transcriptions (dueTranscripts), each its own: the transcriptions, and the notices with their withdrawals. */
 export type TranscriptLane = 'transcribe' | 'notice'
 
+/** What eraseLeft erased, in rows; `roomsKept`: the rooms of theirs that stay for now. */
+export type LeftErasure = { history: number; status: number; webhooks: number; sites: number; secrets: number; rooms: number; roomsKept: number }
+
 /** Which transcriptions an erasure takes (eraseTranscripts): a holder's (one message of theirs), or those received before a date. */
 export type TranscriptMatch = { holder: string; messageId?: string } | { before: string }
 
@@ -836,6 +839,15 @@ export interface Store {
   operatorCdrStats(tenantId: string, operator: string, since: string): Promise<OperatorCdrStats>
   /** Removes the records of the operator that started before `before` (retention), every tenant. */
   purgeOperatorCdrs(before: string): Promise<number>
+  /**
+   * Erases what a person who left kept: their history (as deleteHistory, with no number of theirs), their status, the
+   * log of what the webhooks told of them, their site, their SIP secret, and the rooms they own but those of `keep`
+   * (under way) and the passages still running. One transaction, and only while every key of `while` still holds its
+   * value in the operator state (null when one does not: nothing is erased). `mark` is written last, in the same
+   * transaction, and only when no room of theirs stays.
+   */
+  eraseLeft(tenantId: string, userId: string, opts: { while: { key: string; value: unknown }[]; keep: readonly string[]; mark: { key: string; value: unknown } }): Promise<LeftErasure | null>
+  tenantsWithState(prefix: string): Promise<string[]>
   /**
    * Removes, every tenant, what erasures and changes of hands keep from before `before` (third review 10b, n°3): the
    * erased calls (erasedCalls), the changes of hands (numberChangedAt) and the erasures themselves (historyErasedAt,

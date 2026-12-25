@@ -554,7 +554,31 @@ export const storeContract = (name: string, make: () => Promise<Store>, replica:
       await s.close()
     })
 
-    it('keeps what the platform knows of its operator for every Gateway, by tenant and key, and counts a quota whatever Gateway asks (review 10b, n°8)', async () => {
+    it('erases what a person left in one tenant only while the given states hold, and marks it last', async () => {
+      const s = await make()
+      const record = { deleted: true, at: { account: 1 } }
+      for (const t of ['A', 'B']) {
+        await s.putOperatorState(t, 'member:u1', record)
+        await s.addHistory({ tenantId: t, userId: 'u1', callId: 'c1', direction: 'inbound', remoteNumber: '102', startedAt: '2026-10-05T10:00:00.000Z', durationSec: 3, state: 'ended', answered: true })
+        await s.setSipSecret(t, 'u1', 'enc')
+        await s.claimConference({ tenantId: t, meetingId: `left-${t}`, ownerUserId: 'u1', createdAt: '2026-10-05T10:00:00.000Z' })
+      }
+      expect(await s.tenantsWithState('member:')).toEqual(expect.arrayContaining(['A', 'B']))
+      expect(await s.tenantsWithState('nothing:')).toEqual([])
+      const mark = { key: 'member:u1', value: { ...record, erased: 1 } }
+      expect(await s.eraseLeft('A', 'u1', { while: [{ key: 'member:u1', value: { at: { account: 2 } } }], keep: [], mark })).toBeNull()
+      expect((await s.listHistory('A', 'u1')).items).toHaveLength(1)
+      const unchanged = [{ key: 'member:u1', value: { at: { account: 1 }, deleted: true } }]
+      expect(await s.eraseLeft('A', 'u1', { while: unchanged, keep: ['left-A'], mark })).toMatchObject({ history: 1, secrets: 1, rooms: 0, roomsKept: 1 })
+      expect(await s.getOperatorState('A', 'member:u1')).toEqual(record)
+      expect(await s.eraseLeft('A', 'u1', { while: unchanged, keep: [], mark })).toMatchObject({ history: 0, rooms: 1, roomsKept: 0 })
+      expect(await s.getOperatorState('A', 'member:u1')).toEqual(mark.value)
+      expect([(await s.listHistory('A', 'u1')).items.length, await s.getSipSecret('A', 'u1'), (await s.listConferences('A', 'u1')).length]).toEqual([0, null, 0])
+      expect([(await s.listHistory('B', 'u1')).items.length, (await s.getSipSecret('B', 'u1'))?.secretEnc, (await s.listConferences('B', 'u1')).length]).toEqual([1, 'enc', 1])
+      await s.close()
+    })
+
+    it('keeps what the platform knows of its operator for every Gateway, by tenant and key, and counts a quota whatever Gateway asks (review 10b, n°8)', async() => {
       const s = await make()
       expect(await s.getOperatorState('A', 'cdrs')).toBeUndefined()
       await s.putOperatorState('A', 'line:0033972000002', { readAt: '2026-10-05T10:00:00.000Z', forwards: {} })
