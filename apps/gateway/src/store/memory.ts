@@ -3,6 +3,7 @@ import { EVERY_TENANT, RecordingUnderWay, type TenantOrEvery, clampLimit, isDecl
 import type { WebhookEventType } from '@twake/telephony-types'
 import { randomBytes } from 'node:crypto'
 import { MEMBER } from '../member-events.js'
+import type { LeftErasure } from './types.js'
 import { workNumbersInUse } from '../work-numbers.js'
 import { EMPTY_OUTBOUND, outboundVersion, staleOutbound } from '../outbound.js'
 import { e164Of } from '../e164.js'
@@ -410,6 +411,42 @@ export class MemoryStore implements ReplicaStore {
     const v = this.operatorState.get(key(tenantId, k))
     if (v === undefined || (ifValue !== undefined && !sameJson(JSON.parse(v), ifValue))) return false
     return this.operatorState.delete(key(tenantId, k))
+  }
+
+  async eraseLeft(tenantId: string, userId: string, opts: { while: { key: string; value: unknown }[]; keep: readonly string[]; mark: { key: string; value: unknown } }): Promise<LeftErasure | null> {
+    for (const w of opts.while) {
+      const v = this.operatorState.get(key(tenantId, w.key))
+      if (v === undefined || !sameJson(JSON.parse(v), w.value)) return null
+    }
+    // No await before the mark: each of these runs to its end as it is called.
+    const history = this.deleteHistory(tenantId, userId)
+    const webhooks = this.eraseWebhookSubject(tenantId, userId)
+    const k = key(tenantId, userId)
+    const status = Number(this.presences.delete(k))
+    const secrets = Number(this.secrets.delete(k))
+    let sites = 0
+    for (const [id, s] of this.sites)
+      if (s.tenantId === tenantId && s.members.includes(userId)) {
+        this.sites.set(id, { ...s, members: s.members.filter(m => m !== userId) })
+        sites++
+      }
+    let [rooms, roomsKept] = [0, 0]
+    for (const [id, c] of this.conferences)
+      if (c.tenantId === tenantId && c.ownerUserId === userId) {
+        if (opts.keep.includes(c.meetingId)) roomsKept++
+        else rooms += Number(this.conferences.delete(id))
+      }
+    for (const [id, v] of this.visios)
+      if (v.tenantId === tenantId && v.ownerUserId === userId) {
+        if (v.state === 'running' || opts.keep.includes(v.meetRoom)) roomsKept++
+        else rooms += Number(this.visios.delete(id))
+      }
+    if (!roomsKept) this.operatorState.set(key(tenantId, opts.mark.key), JSON.stringify(opts.mark.value))
+    return { history: await history, status, webhooks: await webhooks, sites, secrets, rooms, roomsKept }
+  }
+
+  async tenantsWithState(prefix: string) {
+    return [...new Set([...this.operatorState.keys()].map(k => k.split('\u0000')).filter(k => k[1]!.startsWith(prefix)).map(k => k[0]!))].sort()
   }
 
   async takeOperatorQuota(tenantId: string, k: string, windowMs: number, max: number) {

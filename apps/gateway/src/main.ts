@@ -4,6 +4,7 @@ import { createLogger } from '@linagora/twake-node-telemetry'
 import { LiveKitConferenceBridge, MeetApi } from '@twake/conference-livekit'
 import { checkOrgAdminRoles } from './admin.js'
 import { buildApp } from './app.js'
+import { memberErasureDaysOf } from './member-erasure.js'
 import { MemberAccounts, consumeMemberEvents } from './member-events.js'
 import { createMetrics, metricsPortFromEnv, serveMetrics } from './metrics.js'
 import { authenticatorFromEnv, oidcFromEnv } from './auth.js'
@@ -233,6 +234,7 @@ if (notices && !notices.appUrl) log.warn("the bot's notices carry no link to Twa
 // WAZO_RECORDINGS_TOKEN). Recordings are kept RECORDING_RETENTION_DAYS (30 by default).
 const supervision = supervisionFromEnv(env)
 const recordingRetentionDays = recordingRetentionDaysOf(env)
+const memberErasureDays = memberErasureDaysOf(env)
 if (supervision) log.info(`supervision: on, the recordings of ${JSON.stringify(tenant)} kept ${recordingRetentionDays ? `${recordingRetentionDays} days` : 'for ever'}`)
 const hstsMaxAge = env.HSTS_MAX_AGE ? Number(env.HSTS_MAX_AGE) : undefined
 if (hstsMaxAge !== undefined && !(Number.isInteger(hstsMaxAge) && hstsMaxAge >= 0)) throw new Error('HSTS_MAX_AGE must be a number of seconds')
@@ -259,6 +261,7 @@ const app = await buildApp(registry, {
   integrations: defaultIntegrations(env, key),
   ...(conference ? { conference } : {}),
   voicemailRetentionDays,
+  memberErasureDays,
   ...(supervision ? { supervision: (t: string) => (t === tenant ? supervision : undefined), recordingRetentionDays } : {}),
   ...(transcription ? { transcription } : {}),
   ...(notices ? { notices } : {})

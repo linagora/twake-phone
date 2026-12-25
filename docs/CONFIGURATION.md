@@ -77,6 +77,16 @@ Les postes viennent des événements `b2b.member.*` de la plateforme Twake, lus 
 - Un poste donné dans une organisation sans téléphonie configurée est signalé dans le journal.
 - À réserver à un déploiement neuf : ailleurs, l'historique, les présences et les messageries sont rangés sous l'ancien identifiant des personnes, et aucune reprise n'existe encore.
 
+Ce que laisse un membre supprimé : `MEMBER_ERASURE_DAYS` (30 par défaut) est le nombre de jours après lequel la passerelle l'efface.
+
+- Effacés : son historique d'appels, son statut, ses conférences, son rattachement à un site, son secret SIP et le journal de ce que les webhooks ont dit de lui.
+- Le délai compte depuis sa suppression à la plateforme. Un membre désactivé garde tout. Un membre recréé avant la fin du délai retrouve tout.
+- Les membres d'une organisation supprimée comptent depuis la suppression de l'organisation. Une organisation suspendue ne perd rien.
+- Aucun délai ne commence avant le premier passage d'une version qui a ce réglage : une mise à jour n'efface rien d'elle-même.
+- `0` efface au passage suivant, qui a lieu chaque heure. Une valeur qui n'est pas un nombre entier de jours est refusée au démarrage.
+- Les messages vocaux et leurs transcriptions suivent `VOICEMAIL_RETENTION_DAYS`, les enregistrements `RECORDING_RETENTION_DAYS`.
+- Restent : le journal de supervision, les décisions sur les numéros, les alertes, et les relevés de l'opérateur sans numéro.
+
 ## Langue et thème de la plateforme
 
 Avec `USER_SETTINGS_EXCHANGE`, l'exchange où les réglages communs de Twake publient `user.settings.updated` (`settings`), l'app s'ouvre dans la langue que la personne a choisie dans Twake, et Phone ne propose plus la sienne. Sans cette variable, ou pour une langue que l'app n'a pas, chacun garde son choix dans Phone, puis la langue du navigateur. Le thème choisi dans Twake (clair, sombre, ou celui du système) suit la même règle : quand Twake n'en donne pas, Phone est clair et chacun le change dans ses réglages.

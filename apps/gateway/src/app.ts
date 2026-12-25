@@ -40,7 +40,8 @@ import { Supervision, isSupervisor, supervisorPolicyFromEnv, type SupervisorPoli
 import { LiveIntegrations, publicIntegration, sealOperator, sealVoicemail, type Integrations, type OvhConfig, type WazoConfig } from './tenant-integrations.js'
 import { TrunkAddressWatch, type TrunkAddresses } from './trunk-addresses.js'
 import { TrunkWatch } from './trunk-health.js'
-import { OPERATOR_KEPT_MS, OperatorRoundError, OperatorSync, askKey, erasedNumbersOf, type OperatorRemoval, type OperatorRestoreRefusal } from './operator.js'
+import { MemberErasure } from './member-erasure.js'
+import { OPERATOR_KEPT_MS,OperatorRoundError, OperatorSync, askKey, erasedNumbersOf, type OperatorRemoval, type OperatorRestoreRefusal } from './operator.js'
 import { e164Of } from './e164.js'
 import { encrypt } from './crypto.js'
 import { newWebhookSecret, parseWebhookDomains } from './webhook-delivery.js'
@@ -276,6 +277,8 @@ export interface BuildOptions {
   push?: WebPush
   /** How often the alerts past their retention are removed (step 6b). Default: every hour. */
   alertPurgeIntervalMs?: number
+  /** After how many days what a deleted member left is erased (MEMBER_ERASURE_DAYS), in the same round. Absent: never. */
+  memberErasureDays?: number
   /**
    * How long the state of a tenant's trunks is kept (step 7): every open Trunks screen reads it every few seconds, each
    * read costs the SIP server a query and a control message. Default 2.5 s.
@@ -1920,6 +1923,16 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
   registry.onForget = retryTakenNumbers
   // The alerts past their retention go every hour (and once at start), whoever they belong to (step 6b). With them,
   // what erasures and changes of hands keep past OPERATOR_KEPT_MS, with an operator or not (third review 10b, n°3).
+  const memberErasure =
+    options.memberErasureDays === undefined
+      ? undefined
+      : new MemberErasure({
+          store,
+          days: options.memberErasureDays,
+          openRooms: async (tenantId, rooms) => (await options.conference?.bridge(tenantId)?.openRooms(rooms)) ?? new Set(),
+          onErased: forgetPresence,
+          log: app.log
+        })
   const purgeAlerts = () =>
     Promise.all([
       store.purgeAlerts(new Date(Date.now() - ALERT_RETENTION_DAYS * 86_400_000).toISOString()).then(
@@ -1933,7 +1946,8 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
           if (n) app.log.info({ purged: n }, 'erasures and changes of hands past their days removed')
         },
         err => app.log.error({ err }, 'erasures not purged')
-      )
+      ),
+      memberErasure?.round().catch((err: unknown) => app.log.error({ err }, 'member erasure: the round failed, again at the next one'))
     ])
   const alertPurge = setInterval(exclusive('alert-purge', purgeAlerts), options.alertPurgeIntervalMs ?? 3_600_000)
   alertPurge.unref()

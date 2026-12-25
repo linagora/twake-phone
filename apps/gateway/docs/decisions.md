@@ -582,3 +582,18 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Why: with several Gateways, one applies the event that gives the seats and the others follow the stored record on their next round. In between, a page told that the phone is back could be answered 404 by another Gateway. A 404 is final for the app: the settings of the phone stayed out until a reload.
 - Limit: the changes to the trunks and the numbers are stored without waiting for the provider, as they were, and the actions on a conference still answer 501 in between.
 - Scope: `apps/gateway` (`app.ts`, `registry.ts`).
+
+## 2026-12-25, [Product] What a deleted member left is erased after a delay
+
+- Decision: `MEMBER_ERASURE_DAYS` days (30 by default, 0 for the next round) after the platform deleted a member, the Gateway erases their call history, chosen presence, conferences, site membership, SIP secret, and what the webhook deliveries kept of them.
+- The delay counts from the deletion the platform said (`at.account` of the member record). A disabled member keeps everything. One created again within the delay finds everything, and a later deletion starts a new count.
+- The members of a deleted organisation count from its deletion. A suspended organisation loses nothing.
+- No count starts before the first round of a Gateway that has the setting (kept once per organisation, operator state `member-erasure`): an upgrade erases nothing by itself, and an administrator can set the delay first.
+- The check that the member is still deleted and the erasure are one transaction. The member record gets `erased` last, so a round that stopped goes on at the next one.
+- A conference under way is not cut: it goes at a later round, and the member is marked erased only then.
+- Kept: the member record, the supervision log, the number decisions, the alerts, and the operator's call records, which hold no number. The entries of the people they called are those people's.
+- Voicemail messages and their transcriptions follow `VOICEMAIL_RETENTION_DAYS`, recordings `RECORDING_RETENTION_DAYS`.
+- The round is the hourly one that purges the alerts, on one Gateway at a time, 20 members at most a round, the oldest deletion first.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: a deleted member cannot ask for their own erasure any more, and a deletion made by mistake must be undoable for a while.
+- Scope: `apps/gateway` (`member-erasure.ts`, `store`, `app.ts`, `main.ts`), `docs/CONFIGURATION.md`.

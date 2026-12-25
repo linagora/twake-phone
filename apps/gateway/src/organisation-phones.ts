@@ -16,7 +16,7 @@ export interface OrganisationPhonesOptions {
   log?: { warn: (o: object, msg: string) => void; error: (o: object, msg: string) => void }
 }
 
-const ORGANISATION = 'organisation'
+export const ORGANISATION = 'organisation'
 /** Whether the organisation was deleted and has had no seat since. */
 export const isDeleted = async (store: Store, tenantId: string) => !!((await store.getOperatorState(tenantId, ORGANISATION)) as { deleted?: boolean } | undefined)?.deleted
 /** How far the platform's clock may be ahead of this one before the date of an event is no longer believed. */

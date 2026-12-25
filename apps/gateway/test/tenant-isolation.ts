@@ -161,6 +161,7 @@ export const FOR_ONE = {
   operatorStateWithEmail: ({ s, of }) => s.operatorStateWithEmail(A, of.email),
   putOperatorState: ({ s, of }) => s.putOperatorState(A, `cursor:${of.key}`, 'new'),
   deleteOperatorState: ({ s, of }) => s.deleteOperatorState(A, `cursor:${of.key}`),
+  eraseLeft: ({ s, of }) => s.eraseLeft(A, of.user, { while: [], keep: [], mark: { key: `cursor:${of.key}`, value: 'erased' } }),
   takeOperatorQuota: ({ s, of }) => s.takeOperatorQuota(A, of.key, HOUR, 2),
   addTranscript: async ({ s, r, of }) => [await s.addTranscript({ ...r.transcript, messageId: 'new' }, LEASE, 3), await s.addTranscript({ ...of.transcript, tenantId: A }, LEASE, 9)],
   updateTranscript: ({ s, of }) => s.updateTranscript(A, of.user, of.transcript.messageId, { status: 'done', text: 'new' }, LEASE),
@@ -284,7 +285,7 @@ export const KEY_TAKEN: Calls = {
 
 /** Methods that work on the rows of every organisation at once: the start, the periodic jobs and the webhook queue. */
 export const FOR_ALL = [
-  'listProviders', 'listTenantIntegrations', 'purgeAlerts', 'purgeErasures', 'purgeOperatorCdrs', 'purgeSupervisionLog', 'purgeWebhookDeliveries', 'deletePurgedRecordings',
+  'tenantsWithState', 'listProviders', 'listTenantIntegrations', 'purgeAlerts', 'purgeErasures', 'purgeOperatorCdrs', 'purgeSupervisionLog', 'purgeWebhookDeliveries', 'deletePurgedRecordings',
   'claimWebhookDeliveries', 'sweepWebhookDeliveries', 'listAllNumberDecisions', 'decideNumbers', 'confirmNumbersInUse'
 ] as const
 
