@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { I18nProvider } from '../i18n/useT.js'
 import { ContactsFrame, numberToCall } from './ContactsFrame.js'
 
-const { call, fill, me, phone, showAlert } = vi.hoisted(() => ({ call: vi.fn(), fill: vi.fn(), me: { value: {} }, phone: { soundBlocked: false, unblockAudio: vi.fn() }, showAlert: vi.fn() }))
+const { call, fill, me, phone, showAlert, theme } = vi.hoisted(() => ({ call: vi.fn(), fill: vi.fn(), me: { value: {} }, phone: { soundBlocked: false, unblockAudio: vi.fn() }, showAlert: vi.fn(), theme: { value: 'dark' } }))
+vi.mock('../theme.js', () => ({ useTheme: () => ({ theme: theme.value }) }))
 vi.mock('../gateway.js', () => ({ useGateway: () => ({ me: me.value }) }))
 vi.mock('../softphone.js', () => ({ usePhone: () => ({ ...phone }) }))
 vi.mock('../useCallNumber.js', () => ({ useCallNumber: () => ({ call, fill, can: (n: string) => /^\+?\d+$/.test(n) && n !== '101' }) }))
@@ -54,6 +55,7 @@ describe('ContactsFrame', () => {
     clicked({ isActive: true })
     me.value = { extension: '101' }
     phone.soundBlocked = false
+    theme.value = 'dark'
     host = document.body.appendChild(document.createElement('div'))
     root = createRoot(host)
     await render()
@@ -62,6 +64,13 @@ describe('ContactsFrame', () => {
     act(() => root.unmount())
     host.remove()
     clicked(undefined)
+  })
+
+  it('gives the page the theme of the app, and does not load it again when the theme changes', async () => {
+    expect(frame().src).toBe(`${URL}?theme=dark`)
+    theme.value = 'light'
+    await render()
+    expect(frame().src).toBe(`${URL}?theme=dark`)
   })
 
   it('greets the page when it says it is ready, at its origin only', async () => {
