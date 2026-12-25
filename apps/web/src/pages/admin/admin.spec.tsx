@@ -1698,6 +1698,9 @@ describe('the administration screens (step 7)', () => {
     add()
     for (const [id, value] of Object.entries(fill)) type($(`#${id}`), value)
     if ($('#site-members')) click($('#site-members'))
+    // One key never loses what was typed.
+    key(field(), 'Escape')
+    for (const [id, value] of Object.entries(fill)) expect(($(`#${id}`) as HTMLInputElement).value).toBe(value)
     await submit(field()!.closest('form'))
     await flush()
     expect(sent).toHaveBeenCalledTimes(1)
@@ -1731,6 +1734,34 @@ describe('the administration screens (step 7)', () => {
     await flush()
     expect($('#group-name')).toBeNull()
     expect(document.activeElement).toBe(edit)
+  })
+
+  it('closes an item being changed on Escape only when it is as it was, and on "Annuler" always', async () => {
+    const groups = [
+      { number: '200', name: 'Accueil', members: ['101'] },
+      { number: '201', name: 'Support', members: ['102'] }
+    ]
+    admin({ listGroups: vi.fn(async () => ({ items: groups })) })
+    await render('/admin/groups', <RingGroups />)
+    const name = () => $('#group-name') as HTMLInputElement | null
+    const open = (number: string) => click($(`[aria-label="Modifier le groupe ${number}"]`))
+    open('200')
+    type(name(), 'Standard')
+    key(name(), 'Escape')
+    expect(name()?.value).toBe('Standard')
+    type(name(), 'Accueil')
+    key(name(), 'Escape')
+    expect(name()).toBeNull()
+    open('200')
+    type(name(), 'Standard')
+    click(button(host, 'Annuler'))
+    expect(name()).toBeNull()
+    // Another item opened over a form still open: compared with that one.
+    open('200')
+    open('201')
+    expect(name()?.value).toBe('Support')
+    key(name(), 'Escape')
+    expect(name()).toBeNull()
   })
 
   it('says webhooks are not available on a platform without SECRETS_KEY (step 10a)', async () => {

@@ -1,7 +1,7 @@
 import { Alert, Button, List, Stack, Typography } from '@linagora/twake-mui'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import type { RingGroup } from '@twake/telephony-client'
-import { AddButton, onEscape, useItemForm } from '../../admin/itemForm.js'
+import { AddButton, useItemForm } from '../../admin/itemForm.js'
 import { ConfirmDelete, NoteLine, ProblemSummary, ReadState, Section, TextField, useFocusLater, useProblem, type Note } from '../../admin/ui.js'
 import { GROUP_FIELDS, checkGroup, emptyGroup, groupRefusal, readProblem, refusalOf, refusalStatus, type GroupField, type GroupForm, type Problem, type Problems } from '../../admin/validate.js'
 import { EntityRow, Fact, Facts } from '../../ds/EntityRow/EntityRow.js'
@@ -31,7 +31,7 @@ export const RingGroups = () => {
   const [problems, setProblems] = useState<Problems<GroupField>>({})
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<Note>(null)
-  const panel = useItemForm('group')
+  const panel = useItemForm('group', form)
 
   const load = useCallback(() => {
     client.listGroups().then(
@@ -174,7 +174,7 @@ export const RingGroups = () => {
         {groups ? <AddButton form={panel} first="number" onAdd={() => setNote(null)} disabled={busy} /> : null}
       </Section>
       <Section id="group-form" ready={panel.open} title={editing ? t('admin.groupEdit', { number: editing }) : t('admin.groupNew')}>
-        <form onSubmit={e => void save(e)} onKeyDown={onEscape(busy, cancel)} noValidate aria-labelledby="group-form">
+        <form onSubmit={e => void save(e)} onKeyDown={panel.onEscape(busy, cancel)} noValidate aria-labelledby="group-form">
           <ProblemSummary count={count} />
           <TextField
             id="group-number"
