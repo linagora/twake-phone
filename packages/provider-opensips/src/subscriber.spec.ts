@@ -142,6 +142,8 @@ if (process.env.TEST_DATABASE_URL) {
       ])
       const version = await pool.query("SELECT table_version FROM version WHERE table_name = 'subscriber'")
       expect(version.rows[0]).toEqual({ table_version: SUBSCRIBER_TABLE_VERSION })
+      await new SubscriberProvisioner({ pool, realm: 'other.example.test' }).setSipSecret('103', 'elsewhere')
+      expect(await p.extensions()).toEqual(['101', '102'])
       await p.removeSipSecret('101')
       expect((await pool.query("SELECT username FROM subscriber WHERE username IN ('101', '102')")).rows).toEqual([{ username: '102' }])
     })

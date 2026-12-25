@@ -9,7 +9,7 @@ Le softphone appelle sans la passerelle (ADR 0002, 0010). Or la présence des co
 ## Décision
 
 - Événements (`event_datagram`, JSON-RPC sur UDP) : la passerelle s'abonne par MI (`event_subscribe`), renouvelle à mi-vie. Écoutés : `usrloc` (`E_UL_CONTACT_INSERT`, `_UPDATE`, `_DELETE`, `E_UL_AOR_DELETE`), les nôtres levés par la configuration (`E_TWAKEPHONE_CALLING` avant le relais, `_RINGING` au premier 180/183, `_ANSWERED` au 200) et ceux de `acc` (`E_ACC_CDR`, `E_ACC_MISSED_EVENT`). Chacun porte appelant et appelé tels que composés.
-- MI (`mi_datagram`, sans authentification) : l'abonnement, puis la relecture de l'état (`ul_dump`, `dlg_list`) à chaque (ré)abonnement ou quand `uptime` montre un redémarrage. Il écoute sur `MI_LISTEN_IP` (boucle locale), jamais sur `LISTEN_IP` ; `entrypoint.sh` refuse une adresse publique sauf `MI_ALLOW_PUBLIC=1`.
+- MI (`mi_datagram`, sans authentification) : l'abonnement, puis la relecture de l'état (`ul_show_contact` pour chaque poste de l'organisation, `dlg_list`) à chaque (ré)abonnement ou quand `uptime` montre un redémarrage. Il écoute sur `MI_LISTEN_IP` (boucle locale), jamais sur `LISTEN_IP` ; `entrypoint.sh` refuse une adresse publique sauf `MI_ALLOW_PUBLIC=1`.
 - CDR en base : tables `acc` et `missed_calls` (`SUBSCRIBER_SCHEMA`), écrites par OpenSIPS seul, référence des appels passés.
 - `provider-opensips` : `CallTracker` (sans entrée-sortie) traduit en `call.created`, `.ringing`, `.connected`, `.ended`/`.failed` pour chaque partie, et `presence.changed` par poste. Un appel naît du CALLING, de la relecture, ou du premier événement qui nomme les deux parties.
 - Présence d'un poste : en communication, sinon hors ligne (sans enregistrement), sinon le choix de la personne, sinon disponible. Elle vaut pour tout le tenant (`GET /presence`, diffusion WebSocket).
@@ -25,7 +25,7 @@ sequenceDiagram
   participant O as OpenSIPS
   participant N as Navigateur
   G->>O: MI event_subscribe (UDP, vie 120 s)
-  G->>O: MI ul_dump, dlg_list
+  G->>O: MI ul_show_contact (par poste), dlg_list
   N->>O: INVITE
   O-->>G: E_TWAKEPHONE_CALLING
   O->>N: INVITE (relayé)
@@ -44,7 +44,7 @@ Tracé depuis `opensips.cfg.tpl:3319` (`route[calling]`), `:4457`, `:4482` et `p
 
 - Gagné : rien ne bloque la signalisation (le datagramme part sans attendre) ; le CDR reste exact quoi qu'il arrive aux événements.
 - Perdu / coût : UDP perd des datagrammes ; un appel décroché dont la fin manque reste « en communication » jusqu'à ce que deux renouvellements de suite (toutes les 60 s) ne le trouvent plus (`dlg_list_ctx`, appel par appel) ; son heure de fin est alors celle du premier. OpenSIPS et la passerelle doivent être sur un réseau de confiance, sans chiffrement ni authentification, et synchronisés (NTP) : l'échéance d'un enregistrement est une heure d'OpenSIPS.
-- Limite connue : `ul_dump` et `dlg_list` doivent tenir dans un datagramme MI (limite d'UDP, non mesurée) ; au-delà la relecture échoue et le fournisseur reste `DEGRADED` (MI sur TCP, `mi_http`, en suite). Avec plusieurs réplicas, chacun s'abonne aux événements (OpenSIPS les envoie à chaque adresse abonnée), garde son propre état (appels, présences, navigateurs réveillés) et prévient ses seuls écrans ; ce qui doit se faire une fois (Web Push, historique, webhooks d'appel, alertes) est fait par le seul détenteur du bail `provider:<tenant>` (2026-12-16, `apps/gateway/docs/decisions.md`). Les fenêtres d'une même personne ne sont pas distinguées. L'historique `call_history` est alimenté par ces événements ; `acc` n'est pas rejoué.
+- Limite connue : `dlg_list` doit tenir dans un datagramme MI (65 457 octets) ; au-delà la relecture échoue et le fournisseur reste `DEGRADED` (MI sur TCP, `mi_http`, en suite). Avec plusieurs réplicas, chacun s'abonne aux événements (OpenSIPS les envoie à chaque adresse abonnée), garde son propre état (appels, présences, navigateurs réveillés) et prévient ses seuls écrans ; ce qui doit se faire une fois (Web Push, historique, webhooks d'appel, alertes) est fait par le seul détenteur du bail `provider:<tenant>` (2026-12-16, `apps/gateway/docs/decisions.md`). Les fenêtres d'une même personne ne sont pas distinguées. L'historique `call_history` est alimenté par ces événements ; `acc` n'est pas rejoué.
 - Écart : l'ADR listait trois événements maison ; le code en abonne d'autres (`E_TWAKEPHONE_FORWARDED`, `_DND`, `_WAKE`, `_VOICEMAIL`, `_LIMIT`…, `provider-opensips/src/index.ts:44-64`).
 - Écart : l'ADR disait que `/ready` répond toujours 200 ; le code répond 503 si un fournisseur n'est ni `CONNECTED` ni `DEGRADED` (`apps/gateway/src/app.ts:1706-1716`).
 

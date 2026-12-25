@@ -526,3 +526,13 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Why: OpenSIPS already names the group in its events, and the page knows its call by the same Call-ID.
 - Scope: `packages/telephony-types` (`Call.group`, which replaces the `group` of `call.wake`), `packages/provider-opensips` (`tracker.ts`), `apps/gateway` (`app.ts`, `history.ts`, migration `035`).
 - Limit: calls recorded before the migration have no group. A call that OpenSIPS still has when the Gateway restarts loses its group. When the groups cannot be read, the number shows alone.
+
+## 2026-12-25, [Architecture] The phones OpenSIPS holds are read one extension at a time
+
+- Decision: at each start and after each restart of OpenSIPS, the Gateway asks for the phones of an organisation one extension at a time (MI `ul_show_contact`). Each answer is taken in as it comes, so an event that arrives later wins.
+- At most 8 organisations read their phones at the same time.
+- When the database does not give the extensions, the Gateway asks for the whole list (`ul_dump`) and says so in the log. That works as long as the list fits in one answer.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: an MI answer over UDP holds 65,457 bytes, and `ul_dump` lists the phones of the whole platform. Past about a hundred organisations starting together, the MI loses requests.
+- Not chosen: MI over HTTP, which shares its listener with the metrics and has no authentication.
+- Scope: `packages/provider-opensips` (`state-reader.ts`, `index.ts`, `tracker.ts`, `subscriber.ts`), `apps/gateway` (`providers.ts`).

@@ -276,6 +276,39 @@ try {
     }
   })
 
+  await step('with more phones registered than one MI datagram lists, a Gateway that starts still knows the phones and the call in progress of its organisation', async () => {
+    const others = Array.from({ length: 300 }, (_, i) => `${1000 + i}@many.trunk-orgs.test`)
+    const gateway = accounts =>
+      new OpensipsProvider({
+        websocketUrl: 'ws://127.0.0.1',
+        domain: acme.domain,
+        tenantId: acme.tenantId,
+        sipSecretFor: async ext => acme.secrets[ext],
+        events: { miUrl: `udp:${miHost}:${miPort}` },
+        logger: { info: () => undefined, warn: () => undefined },
+        ...(accounts ? { accounts } : {})
+      })
+    const started = []
+    const call = await acme.phones['102'].dial('101')
+    try {
+      expect('answered', call.final.status === 200, call.final.first)
+      for (const aor of others) await mi('ul_add', { table_name: 'location', aor, contact: `sip:phone@${'x'.repeat(200)}.invalid`, expires: 120, q: '1', flags: 0, cflags: '0', methods: 0 })
+      const [reads, lists] = [gateway({ reconcile: async () => [], extensions: () => acme.prov.extensions() }), gateway()]
+      started.push(reads, lists)
+      for (let i = 0; reads.getStatus() !== 'CONNECTED'; i++) {
+        expect('the state read', i < 50, reads.getStatusReason())
+        await sleep(100)
+      }
+      const statuses = [...reads.presences()].map(([ext, { status }]) => `${ext} ${status}`).sort().join()
+      expect('its two phones, in a call', statuses === '101 busy,102 busy', statuses)
+      expect('the whole list does not fit', lists.getStatus() === 'DEGRADED', lists.getStatus())
+    } finally {
+      for (const p of started) await p.close()
+      for (const aor of others) await mi('ul_rm', { table_name: 'location', aor })
+      await acme.phones['102'].hangup(call)
+    }
+  })
+
   await step(`the access number: ${MEET_CALLS_PER_CALLER} calls at the same time (486), and the tries of a PIN (403), are those of a 101 in its own organisation; the 101 of the other one is let through`, async () => {
     const dial = (o, giveUpMs = 1_500) => o.phones['101'].dial(MEET_NUMBER, { giveUpMs })
     const refusal = call => (call.final ? `${call.final.status} ${header(call.final, 'twake-call-refused')}`.trim() : 'none')

@@ -480,6 +480,12 @@ export class SubscriberProvisioner implements SecretProvisioner {
     await this.pool.query('DELETE FROM subscriber WHERE username = $1 AND domain = $2', [extension, this.domain])
   }
 
+  /** The extensions that have an account, whoever wrote it: the only ones that can register. */
+  async extensions(): Promise<string[]> {
+    const { rows } = (await this.pool.query('SELECT username FROM subscriber WHERE domain = $1 ORDER BY username', [this.domain])) as { rows: { username: string }[] }
+    return rows.map(r => r.username)
+  }
+
   /**
    * Removes the accounts the Gateway wrote (a holder) whose holder no longer holds the extension: nobody holds it,
    * or someone else (their session writes it again, for them). A row it did not write (no holder: by hand, or from
