@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { formatNumber, type DidRange, type HeldDid, type Trunk } from '@twake/telephony-client'
 import { TargetList } from '../../admin/TargetList.js'
 import { targetLabel, useTargets } from '../../admin/targets.js'
+import { AddButton, onEscape, useItemForm } from '../../admin/itemForm.js'
 import { ConfirmDelete, NoteLine, ProblemSummary, ReadState, Section, SelectField, TextField, useFocusLater, useProblem, type Note } from '../../admin/ui.js'
 import { DID_FIELDS, checkDid, didForm, didRefusal, emptyDid, readProblem, refusalStatus, type DidField, type DidForm, type Problem, type Problems } from '../../admin/validate.js'
 import { EntityRow, Fact, Facts } from '../../ds/EntityRow/EntityRow.js'
@@ -32,6 +33,7 @@ export const Numbers = () => {
   const [problems, setProblems] = useState<Problems<DidField>>({})
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<Note>(null)
+  const panel = useItemForm('did')
 
   const load = useCallback(() => {
     Promise.all([client.listDids(), client.listTrunks()]).then(
@@ -62,10 +64,15 @@ export const Numbers = () => {
     <K extends keyof DidForm>(key: K) =>
     (value: DidForm[K]) =>
       setForm(f => ({ ...f, [key]: value }))
-  const reset = () => {
+  const close = (back = true) => {
     setEditing(null)
     setForm(emptyDid(trunks[0]?.id ?? ''))
     setProblems({})
+    panel.close(back)
+  }
+  const cancel = () => {
+    setNote(null)
+    close()
   }
 
   const save = async (e: FormEvent) => {
@@ -85,7 +92,7 @@ export const Numbers = () => {
     try {
       const saved = await client.setDid(checked.range)
       setNote({ kind: 'ok', text: t('admin.did.saved', { id: saved.id }) })
-      reset()
+      close()
       load()
     } catch (err) {
       const refusal = didRefusal(err)
@@ -107,7 +114,7 @@ export const Numbers = () => {
     setProblems({})
     setEditing(range)
     setForm(didForm(range))
-    setTimeout(() => document.getElementById('did-trunkId')?.focus(), 0)
+    panel.show('trunkId')
   }
 
   const remove = async (range: DidRange) => {
@@ -121,7 +128,7 @@ export const Numbers = () => {
         text: t('admin.did.deleted', { id: range.id }),
         focus: true
       })
-      if (editing?.id === range.id) reset()
+      if (editing?.id === range.id) close(false)
     } catch (err) {
       setNote({
         kind: 'error',
@@ -195,12 +202,13 @@ export const Numbers = () => {
             {t('admin.did.none')}
           </Typography>
         )}
+        {dids && trunks.length ? <AddButton form={panel} first="id" onAdd={() => setNote(null)} disabled={busy} /> : null}
       </Section>
-      <Section id="did-form" ready={dids !== null} title={editing ? t('admin.did.edit', { id: editing.id }) : t('admin.did.new')}>
+      <Section id="did-form" ready={panel.open || (dids !== null && !trunks.length)} title={editing ? t('admin.did.edit', { id: editing.id }) : t('admin.did.new')}>
         {!trunks.length ? (
           <Alert severity="info" role="status">{t('admin.did.noTrunk')}</Alert>
         ) : (
-          <form onSubmit={e => void save(e)} noValidate aria-labelledby="did-form">
+          <form onSubmit={e => void save(e)} onKeyDown={onEscape(busy, cancel)} noValidate aria-labelledby="did-form">
             <ProblemSummary count={count} />
             <TextField id="did-id" label={t('admin.did.id')} hint={t('admin.slugHint')} value={form.id} onChange={set('id')} error={field('id')} required disabled={busy || !!editing} maxLength={32} />
             <SelectField
@@ -293,16 +301,14 @@ export const Numbers = () => {
               <Button type="submit" disabled={busy} aria-busy={busy}>
                 {t('admin.did.save')}
               </Button>
-              {editing ? (
-                <Button variant="outlined" onClick={reset} disabled={busy}>
-                  {t('admin.cancel')}
-                </Button>
-              ) : null}
+              <Button variant="outlined" onClick={cancel} disabled={busy}>
+                {t('admin.cancel')}
+              </Button>
             </Stack>
           </form>
         )}
-        <NoteLine note={note} />
       </Section>
+      <NoteLine note={note} />
     </>
   )
 }

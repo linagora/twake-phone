@@ -19,6 +19,7 @@ import {
 } from '@twake/telephony-client'
 import { TargetList } from '../../admin/TargetList.js'
 import { targetLabel, useTargets } from '../../admin/targets.js'
+import { AddButton, onEscape, useItemForm } from '../../admin/itemForm.js'
 import { CheckBox, CheckGroup, ConfirmDelete, NoteLine, ProblemSummary, ReadState, Section, SelectField, TextField, useFocusLater, useProblem, useRefresh, type Note } from '../../admin/ui.js'
 import { TRUNK_FIELDS, checkTrunk, droppedOperatorLines, emptyTrunk, newOperatorLines, passwordNeededAgain, readProblem, refusalStatus, refusalWords, trunkForm, trunkRefusal, type Problem, type Problems, type TrunkField, type TrunkForm } from '../../admin/validate.js'
 import { EntityRow, Fact, Facts } from '../../ds/EntityRow/EntityRow.js'
@@ -370,6 +371,7 @@ export const Trunks = () => {
     items: OperatorLineRead[]
   } | null>(null)
   const [reading, setReading] = useState(false)
+  const panel = useItemForm('trunk')
 
   // Only the answer to the last read is shown: one asked by the button never comes after a later one.
   const asked = useRef(0)
@@ -412,11 +414,16 @@ export const Trunks = () => {
     <K extends keyof TrunkForm>(key: K) =>
     (value: TrunkForm[K]) =>
       setForm(f => ({ ...f, [key]: value }))
-  const reset = () => {
+  const close = (back = true) => {
     setEditing(null)
     setForm(emptyTrunk())
     setProblems({})
     setAtOperator(null)
+    panel.close(back)
+  }
+  const cancel = () => {
+    setNote(null)
+    close()
   }
   // A fallback replaces what the operator's manager set on the lines it does not keep yet, all of them for a first one,
   // those added to the trunk otherwise (second review 10b, n°9): read first, shown, replaced on the administrator's word.
@@ -487,7 +494,7 @@ export const Trunks = () => {
             }
           : { kind: 'ok', text: t('admin.trunk.saved', { id: saved.id }) }
       )
-      reset()
+      close()
       load()
       void readStatus()
     } catch (err) {
@@ -528,7 +535,7 @@ export const Trunks = () => {
     setEditing(trunk)
     setForm(trunkForm(trunk))
     // The form is below the list: the focus goes to its first field the administrator can change.
-    setTimeout(() => document.getElementById('trunk-name')?.focus(), 0)
+    panel.show('name')
   }
 
   const remove = async (trunk: Trunk) => {
@@ -554,7 +561,7 @@ export const Trunks = () => {
               focus: true
             }
       )
-      if (editing?.id === trunk.id) reset()
+      if (editing?.id === trunk.id) close(false)
     } catch (err) {
       setNote({
         kind: 'error',
@@ -590,7 +597,7 @@ export const Trunks = () => {
               focus: true
             }
       )
-      if (editing?.id === trunk.id) reset()
+      if (editing?.id === trunk.id) close(false)
     } catch (err) {
       setNote({
         kind: 'error',
@@ -727,14 +734,19 @@ export const Trunks = () => {
             {t('admin.trunk.none')}
           </Typography>
         )}
-        {trunks?.length ? (
-          <Button variant="outlined" className="u-mt-1" onClick={() => void readStatus()}>
-            {t('admin.trunk.refresh')}
-          </Button>
+        {trunks ? (
+          <Stack direction="row" spacing={1} useFlexGap className="u-flex-wrap">
+            <AddButton form={panel} first="id" onAdd={() => setNote(null)} disabled={busy} />
+            {trunks.length ? (
+              <Button variant="outlined" className="u-mt-1" onClick={() => void readStatus()}>
+                {t('admin.trunk.refresh')}
+              </Button>
+            ) : null}
+          </Stack>
         ) : null}
       </Section>
-      <Section id="trunk-form" ready={trunks !== null} title={editing ? t('admin.trunk.edit', { id: editing.id }) : t('admin.trunk.new')}>
-        <form onSubmit={e => void save(e)} noValidate aria-labelledby="trunk-form">
+      <Section id="trunk-form" ready={panel.open} title={editing ? t('admin.trunk.edit', { id: editing.id }) : t('admin.trunk.new')}>
+        <form onSubmit={e => void save(e)} onKeyDown={onEscape(busy, cancel)} noValidate aria-labelledby="trunk-form">
           <ProblemSummary count={count} />
           <TextField id="trunk-id" label={t('admin.trunk.id')} hint={t('admin.slugHint')} value={form.id} onChange={set('id')} error={field('id')} required disabled={busy || !!editing} maxLength={32} />
           <TextField id="trunk-name" label={t('admin.trunk.name')} value={form.name} onChange={set('name')} error={field('name')} disabled={busy} maxLength={64} />
@@ -862,15 +874,13 @@ export const Trunks = () => {
             <Button type="submit" disabled={busy} aria-busy={busy}>
               {t('admin.trunk.save')}
             </Button>
-            {editing ? (
-              <Button variant="outlined" onClick={reset} disabled={busy}>
-                {t('admin.cancel')}
-              </Button>
-            ) : null}
+            <Button variant="outlined" onClick={cancel} disabled={busy}>
+              {t('admin.cancel')}
+            </Button>
           </Stack>
         </form>
-        <NoteLine note={note} />
       </Section>
+      <NoteLine note={note} />
       {operator?.configured ? (
         <Section id="operator" title={t('admin.operator.title')}>
           <OperatorRecords status={operator} onSync={() => void syncOperator()} onAbandon={line => void abandon(line)} busy={syncing} />
