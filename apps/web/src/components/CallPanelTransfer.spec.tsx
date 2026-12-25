@@ -28,7 +28,7 @@ describe('CallPanel, a transfer', () => {
   const found = () => host.querySelector<HTMLElement>('li [role="button"]')!
   const said = () => form().querySelector('[role="status"]')?.textContent
   const click = (el: HTMLElement) => act(async () => el.click())
-  const escape = () => act(async () => field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
+  const escape = (from: HTMLElement = field()) => act(async () => from.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
   // As a browser does: no submission from a form whose submit button is disabled.
   const enter = () =>
     act(async () => {
@@ -120,14 +120,16 @@ describe('CallPanel, a transfer', () => {
     expect(transfer).not.toHaveBeenCalled()
   })
 
-  it('empties the field on Escape, and keeps the call screen as it is', async () => {
+  it('empties the field on Escape, then closes the form, then makes the call screen smaller', async () => {
     await open()
     await click(button('call.windowExpand'))
     await type('paul')
     await escape()
     expect([field().value, document.activeElement === field(), found()]).toEqual(['', true, null])
-    expect(button('call.windowReduce')).toBeDefined()
     await escape()
+    expect([host.querySelector('form'), document.activeElement === button('call.transfer')]).toEqual([null, true])
+    expect(button('call.windowReduce')).toBeDefined()
+    await escape(button('call.transfer'))
     expect(button('call.windowExpand')).toBeDefined()
   })
 

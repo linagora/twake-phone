@@ -308,3 +308,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: at 360 px a mark or the end of a number could start a line alone, two labels, the last link of the bottom bar and the state of the phone were cut, and the message of the gateway showed in English.
 - Scope: `apps/web` (`i18n`, `components/callErrors.ts`, `components/Layout.tsx`, `components/StatusMenu.tsx`, `components/TopBar.tsx`, `pages/Voicemail.tsx`).
+
+## 2026-12-25, [UI] The keyboard stays with the call
+
+- Decision: an incoming call takes no focus. Once a person is in the call window with the keyboard, the focus stays there while calls go on, and returns to what had it before when the last one is over. The keypad and the forms opened with a key take the focus, Escape closes them and gives it back to their button. After a tap the focus stays on the button. Every button and link shows the same ring.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: the buttons of a call go with its state, and the browser then puts the focus at the top of the page. On a phone, a field that takes the focus opens the keyboard.
+- Scope: `apps/web` (`components/CallPanel.tsx`, `components/useCallFocus.ts`, `ds/CallWindow`, `ds/FocusRing`).
