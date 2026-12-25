@@ -430,3 +430,11 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: these counts too cover the callers of all the organisations.
 - Scope: `apps/gateway` (`app.ts`, `metrics.ts`, `main.ts`).
+
+## 2026-12-25, [Architecture] The platform reads what Phone knows of the members
+
+- Decision: `GET /admin/members` lists, for each member of the organisation, the extension they hold and the extension and work number the platform said last (`said`). The platform's service reads it for the organisation it names (`PLATFORM_TOKEN` and `X-Organization-Id`), the administrators for their own. The owner and administrators of an organisation, who manage its trunks, do not.
+- The extension held and the one said are given apart: they differ when the one asked for was refused or the member is disabled, which saying the values again does not change.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: the platform's directory says who has which extension, and Phone follows it from the member events. The platform compares the two and says again what differs. Phone reads no directory.
+- Scope: `apps/gateway` (`app.ts`). Reading only; the values come back through the member events.

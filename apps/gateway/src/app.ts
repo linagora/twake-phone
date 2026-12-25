@@ -24,7 +24,7 @@ import { StoreDirectory, seedUserMap, type UserDirectory } from './directory.js'
 import { EventBus, PgEventBus } from './events.js'
 import { historyEntryFor } from './history.js'
 import { ENDED_TTL_SEC, MISSED_TTL_SEC, type PushMessage, type WebPush } from './push.js'
-import type { MemberAccounts } from './member-events.js'
+import { MEMBER, type MemberAccounts, type MemberRecord } from './member-events.js'
 import { MemberNames, type Colleague } from './member-names.js'
 import type { ContactSearch } from './contact-search.js'
 import type { UserLanguages } from './user-language.js'
@@ -3046,6 +3046,29 @@ export const buildApp = async (registry: ProviderRegistry, options: BuildOptions
         const user = await administrator(req)
         const mappings = await store.listMappings(user.tenantId)
         return { items: mappings.map(m => ({ userId: m.userId, extension: m.extension, ...(m.displayName ? { displayName: m.displayName } : {}), ...(m.department ? { department: m.department } : {}) })) }
+      })
+      // What Phone knows of each member, for the platform's service to compare with its directory: the extension
+      // they hold, and the extension and work number the platform said last (`said`). The two extensions differ when
+      // the one asked for was refused (taken, a group's, a public number) or the member is disabled.
+      v1.get('/admin/members', async req => {
+        const tenantId = platformOrganization(req, admin) ?? (await administrator(req)).tenantId
+        const [mappings, records] = await Promise.all([store.listMappings(tenantId), store.listOperatorState(tenantId, MEMBER)])
+        const held = new Map(mappings.map(m => [m.userId, m.extension]))
+        const said = new Map(records.map(({ key, value }) => [key.slice(MEMBER.length), value as MemberRecord]))
+        const items = [...new Set([...said.keys(), ...held.keys()])]
+          .filter(userId => !said.get(userId)?.deleted)
+          .sort()
+          .map(userId => {
+            const record = said.get(userId)
+            const extension = held.get(userId)
+            return {
+              userId,
+              ...(extension ? { extension } : {}),
+              ...(record ? { said: { ...(record.extension ? { extension: record.extension } : {}), ...(record.workPhone ? { workPhone: record.workPhone } : {}) } } : {}),
+              ...(record?.disabled ? { disabled: true } : {})
+            }
+          })
+        return { items }
       })
       // The alerts, the latest repeated first, a page at a time (`next`: the `before` of the next page), of one kind
       // or param if asked. Each one once while it repeats: `count` times, the last at `lastAt` (its fields those of the
