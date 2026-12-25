@@ -224,23 +224,42 @@ const wazoAmi = () =>
   })
 const RUN_START = new Date().toISOString()
 /** The log of wazo-sysconfd's stand-in since `since`. */
-const sysconfdLog = since =>
-  execFileSync('docker', ['compose', '-f', fileURLToPath(new URL('../../../docker/docker-compose.sip.yml', import.meta.url)), 'logs', '--no-log-prefix', ...(since ? ['--since', since] : []), 'wazo-sysconfd'], { encoding: 'utf8', timeout: 30_000 })
+const sysconfdLog = (since, ...options) =>
+  execFileSync('docker', ['compose', '-f', fileURLToPath(new URL('../../../docker/docker-compose.sip.yml', import.meta.url)), 'logs', '--no-log-prefix', ...options, ...(since ? ['--since', since] : []), 'wazo-sysconfd'], { encoding: 'utf8', timeout: 30_000 })
+/** What the stand-in said and when, the access lines of its requests apart (its threads write together: a line can hold two messages). */
+const sysconfdSaid = log =>
+  log.split('\n').flatMap(line => {
+    const [at, ...messages] = line.split('sysconfd: ')
+    return messages.map(text => ({ at: at.trim(), text: text.trim() })).filter(({ text }) => !/^"(GET|POST|DELETE) /.test(text))
+  })
+/** Each command the stand-in ran, with its duration: they run one after another, so each starts at the `busy` or the command before it. */
+const sysconfdCommands = said => {
+  let start = null
+  return said.flatMap(({ at, text }) => {
+    if (text === 'busy') start = at
+    if (!/^ran '| failed: /.test(text)) return []
+    const seconds = start ? ((new Date(at) - new Date(start)) / 1000).toFixed(1) : '?'
+    start = at
+    return [`${at} ${text} (${seconds} s)`]
+  })
+}
 /**
- * Waits until the queue of the stand-in is empty: its log, access lines apart, ends with `idle` (it says it each time its queue empties, and
- * `busy` when a request starts to run) and has not grown for a second. At most 120 s (a reload of PJSIP lasts 10 to 25 s on a CI runner), then an error.
+ * Waits until the queue of the stand-in is empty: it said `idle` (each time its queue empties) after its last `busy` (each request that starts
+ * to run), or it has had nothing to run yet, and it has said nothing more for a second. An error once it has said nothing for 120 s while busy:
+ * reloads of PJSIP that follow each other (up to 30 s each on a CI runner) can last longer than that together.
  */
 const sysconfdSettled = async () => {
-  const deadline = Date.now() + 120_000
-  for (let last = null; Date.now() < deadline; ) {
+  let count = null
+  let movedAt = Date.now()
+  for (;;) {
     await sleep(1_000)
-    const log = sysconfdLog().trimEnd()
-    // The access line of a request can come after the `idle` of its run: those lines are left out.
-    const said = log.split('\n').filter(l => !/ "(GET|POST|DELETE) /.test(l))
-    if (log === last && said.at(-1)?.endsWith('sysconfd: idle')) return
-    last = log
+    const said = sysconfdSaid(sysconfdLog(null, '--timestamps'))
+    if (said.length !== count) {
+      count = said.length
+      movedAt = Date.now()
+    } else if (said.findLast(({ text }) => text === 'busy' || text === 'idle')?.text !== 'busy') return
+    else if (Date.now() - movedAt > 120_000) throw new Error(`the queue of wazo-sysconfd has not moved for 120 s; what it ran:\n${sysconfdCommands(said).join('\n')}`)
   }
-  throw new Error('the queue of wazo-sysconfd is not empty after 120 s')
 }
 /** Polls `fn` until it returns something truthy; the message says what never came. */
 const until = async (what, fn, { timeout = 15_000, every = 250 } = {}) => {
