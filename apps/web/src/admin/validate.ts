@@ -792,7 +792,7 @@ export const checkFlow = (f: FlowForm): { flow?: CallFlow; problems: Problems<Fl
       }
       choices[m[1]!] = target
     }
-    if (!problems.choices && Object.keys(choices).length === 0) problems.choices = p('admin.flowChoicesInvalid', { choice: f.choices.trim().slice(0, 40) })
+    if (!problems.choices && Object.keys(choices).length === 0) problems.choices = p('admin.flowChoicesNone')
     const greeting = f.greeting.trim()
     if (greeting && !FLOW_SOUND.test(greeting)) problems.greeting = p('admin.flowGreetingInvalid')
     if (Object.keys(problems).length || f.kind !== 'menu') return { problems }
@@ -823,7 +823,7 @@ export const flowRefusal = (err: unknown) =>
     if (code === 'FLOW_MEMBER_NOT_EXTENSION') return { field: 'members', problem: p('admin.flowMemberNotExtension') }
     if (code === 'FLOW_RING') return { field: 'ringSec', problem: p('admin.flowRingInvalid') }
     if (code === 'FLOW_WAIT') return { field: 'waitSec', problem: p('admin.flowWaitInvalid') }
-    if (code === 'FLOW_CHOICES') return { field: 'choices', problem: p('admin.flowChoicesInvalid', { choice: '…' }) }
+    if (code === 'FLOW_CHOICES') return { field: 'choices', problem: p('admin.flowChoicesNone') }
     if (code === 'FLOW_CHOICE_TARGET') return { field: 'choices', problem: p('admin.flowChoiceTarget') }
     if (code === 'FLOW_GREETING') return { field: 'greeting', problem: p('admin.flowGreetingInvalid') }
     if (code === 'FLOW_IN_USE') return { field: 'form', problem: p('admin.flowInUse') }

@@ -342,7 +342,7 @@ export const Alerts = () => {
                   <time dateTime={a.lastAt}>{when.format(new Date(a.lastAt))}</time>
                 </Fact>
                 {a.extension || a.scope === 'tenant' ? <Fact term={t('admin.alert.who')}>{who(a)}</Fact> : null}
-                {a.number ? <Fact term={t('admin.alert.number')}>{formatNumber(a.number)}</Fact> : null}
+                {a.number ? <Fact term={t(a.kind === 'operator' ? 'admin.alert.line' : 'admin.alert.number')}>{formatNumber(a.number)}</Fact> : null}
                 {a.count > 1 ? <Fact term={t('admin.alert.count')}>{t('admin.alert.repeated', { count: a.count, first: when.format(new Date(a.at)) })}</Fact> : null}
                 {a.acknowledgedAt ? <Fact term={t('admin.alert.state')}>{t('admin.alert.acknowledgedBy', { date: when.format(new Date(a.acknowledgedAt)), by: byName(a.acknowledgedBy) })}</Fact> : null}
               </Facts>

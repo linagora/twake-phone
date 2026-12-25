@@ -486,6 +486,21 @@ describe('the administration screens (step 7)', () => {
     for (const param of ['sync-failing', 'flows-failing', 'sync-fenced', 'boxes-refused', 'hidden-calls', 'hidden-hour', 'hidden-all', 'calls-all', 'held-back', 'held-back-remove']) expect(causes).toContain(param)
   })
 
+  it('calls the number of an alert of the operator a line, and the number of another alert a number called', async () => {
+    const at = { scope: 'tenant', at: '2026-10-18T08:00:00.000Z', lastAt: '2026-10-18T08:05:00.000Z', count: 1, first: {} }
+    const terms = async (alert: object) => {
+      admin({ listAlerts: vi.fn(async () => ({ items: [{ id: '8', ...at, ...alert }] as unknown as AdminAlert[] })) })
+      await render('/admin/alerts', <Alerts />)
+      return [...host.querySelectorAll('dt')].map(d => d.textContent)
+    }
+    const line = await terms({ kind: 'operator', param: 'reconciliation', number: '+33199000100' })
+    expect(line).toContain('Ligne')
+    expect(line).not.toContain('Numéro appelé')
+    act(() => root.unmount())
+    root = createRoot(host)
+    expect(await terms({ kind: 'fraud-warning', param: 'callsPerMinute', number: '+33199000100' })).toContain('Numéro appelé')
+  })
+
   it('puts the focus back on the delete button when told no or Escape, and on what is said once deleted (review 7 n°3)', async () => {
     const deleteTrunk = vi.fn(async () => [])
     admin({ deleteTrunk })
