@@ -64,6 +64,8 @@ const setup = async (confirmNumbers = true) => {
   const refused = async (tenant: string) => (await app.inject({ url: '/api/v1/admin/trunks/status', headers: owner(tenant) })).json<{ refused?: { id: string; code: string }[] }>().refused?.map(r => `${r.id} ${r.code}`)
   const served = (tenant: string) => server.numbers.get(tenant)
   const read = async <T,>(tenant: string, path: string) => (await app.inject({ url: `/api/v1/admin/${path}`, headers: owner(tenant) })).json<T>()
+  const ask = (tenant: string, method: 'PUT' | 'DELETE', path: string, role?: string) =>
+    answer(app.inject({ method, url: `/api/v1/admin/${path}`, headers: role ? { 'x-dev-user': 'olivia', 'x-dev-tenant': tenant, 'x-dev-roles': role } : owner(tenant), ...(method === 'PUT' ? { payload: {} } : {}) }))
 
   await seats('old', 5)
   await seats('new', 5)
@@ -73,7 +75,7 @@ const setup = async (confirmNumbers = true) => {
   expect(await confirm('old', n(100), n(109))).toBe('done')
   expect(await answer(app.inject({ method: 'PUT', url: '/api/v1/admin/dids/desk', headers: owner('old'), payload: { trunkId: 'main', first: n(105), last: n(105), target: '101' } }))).toBe('done')
   await vi.waitFor(() => expect(served('old')).toEqual([n(100), n(105)]))
-  return { store, server, phones, seats, deleted, save, confirm, refused, served, read }
+  return { store, server, phones, seats, deleted, save, confirm, refused, served, read, ask }
 }
 
 describe('the numbers of a deleted organisation', () => {
@@ -133,6 +135,29 @@ describe('the numbers of a deleted organisation', () => {
     expect(await confirm('old', n(200), n(209))).toBe('done')
     await vi.waitFor(() => expect(served('old')).toEqual([n(200)]))
     expect(await refused('old')).toBeUndefined()
+  })
+
+  it('are read and no longer changed once it is deleted, with its trunks, its sites and its settings', async () => {
+    const { store, deleted, ask, read } = await setup()
+    await deleted()
+    const kept = async () => [await store.listTrunks('old'), await store.listDids('old')]
+    const before = await kept()
+    for (const [method, path] of [['PUT', 'dids/desk'], ['DELETE', 'dids/desk'], ['DELETE', 'trunks/main'], ['DELETE', 'trunks/main/operator/fallback']] as const)
+      expect([path, await ask('old', method, path)]).toEqual([path, 'ORGANISATION_DELETED'])
+    for (const [method, path] of [['PUT', 'sites/hq'], ['DELETE', 'sites/hq'], ['PUT', 'operator/config'], ['DELETE', 'operator/config'], ['PUT', 'voicemail/config'], ['DELETE', 'voicemail/config']] as const)
+      expect([path, await ask('old', method, path, 'twakephone-admin')]).toEqual([path, 'ORGANISATION_DELETED'])
+    expect(await kept()).toEqual(before)
+    expect((await read<{ items: unknown[] }>('old', 'trunks')).items).toHaveLength(1)
+    expect((await read<{ items: unknown[] }>('old', 'dids')).items).toHaveLength(1)
+  })
+
+  it('lets go of what it still owed at the operator, so that nothing is sent there if it returns', async () => {
+    const { store, seats, deleted } = await setup()
+    await store.putOperatorState('old', 'remove:0033199000100', { id: 'r1', since: '2026-12-24T09:00:00.000Z', trunkId: 'gone' })
+    await deleted()
+    await seats('old', 5)
+    expect(await store.listOperatorState('old', 'remove:')).toEqual([])
+    expect(await store.listOperatorState('old', 'removed:')).toMatchObject([{ key: 'removed:0033199000100', value: { outcome: 'abandoned', trunkId: 'gone' } }])
   })
 
   it('wait for the trunk to be saved again on a platform that does not confirm numbers too', async () => {
