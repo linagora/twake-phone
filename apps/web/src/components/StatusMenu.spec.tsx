@@ -23,6 +23,7 @@ const { gateway, phone, listeners } = vi.hoisted(() => {
   }
 })
 vi.mock('../gateway.js', () => ({ useGateway: () => gateway }))
+vi.mock('../i18n/index.js', async original => (await import('../i18n/plainSpaces.fixture.js')).plainSpaces(original))
 vi.mock('../softphone.js', () => ({ usePhone: () => phone }))
 
 const NOW = new Date(2026, 11, 24, 15, 0)

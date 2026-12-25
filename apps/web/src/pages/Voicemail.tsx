@@ -9,6 +9,7 @@ import { PersonAvatar } from '../components/PersonAvatar.js'
 import { HoverActions } from '../ds/HoverActions/HoverActions.js'
 import { RowAvatar } from '../ds/RowAvatar/RowAvatar.js'
 import { useGateway } from '../gateway.js'
+import { wholeNumbers } from '../i18n/index.js'
 import { useT } from '../i18n/useT.js'
 import { Reloader } from '../reload.js'
 import { PauseIcon, PlayIcon } from '../ds/MediaIcons/MediaIcons.js'
@@ -26,7 +27,7 @@ const Transcript = ({ id, transcript }: { id: string; transcript: NonNullable<Vo
   const text =
     transcript.status === 'done' ? (
       transcript.text ? (
-        <span lang={transcript.lang ?? 'fr'}>« {transcript.text} »</span>
+        <span lang={transcript.lang ?? 'fr'}>{`«\u00a0${transcript.text}\u00a0»`}</span>
       ) : (
         t('voicemail.transcriptEmpty')
       )
@@ -337,7 +338,7 @@ export const VoicemailPage = () => {
           </Typography>
           <List>
             {items.map(v => {
-              const who = whoOf(v)
+              const who = wholeNumbers(whoOf(v))
               const at = when.format(new Date(v.receivedAt))
               const named = { who, when: at }
               const sounding = playing?.id === v.id && !paused
@@ -346,7 +347,7 @@ export const VoicemailPage = () => {
                   <RowAvatar>
                     <PersonAvatar {...(v.fromName ? { name: v.fromName } : {})} {...(v.fromEmail ? { email: v.fromEmail } : {})} {...(v.fromAvatarUrl ? { avatarUrl: v.fromAvatarUrl } : {})} />
                   </RowAvatar>
-                  <div className="u-flex-grow-1">
+                  <div style={{ flex: '1 1 12rem', minWidth: 0 }}>
                     <Stack direction="row" spacing={1} className="u-flex-items-center">
                       <IconButton
                         color="primary"

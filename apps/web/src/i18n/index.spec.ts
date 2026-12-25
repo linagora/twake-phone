@@ -13,6 +13,13 @@ describe('i18n', () => {
     expect(translate('en', 'auth.error', {})).toBe('Sign-in failed: {reason}')
   })
 
+  it('never leaves a French punctuation mark, or the end of a number, alone on the next line', () => {
+    expect(translate('fr', 'auth.error', { reason: 'a : b' })).toBe('La connexion a échoué\u00a0: a : b')
+    expect(translate('fr', 'admin.groupDeleteConfirm', { number: '600' })).toBe('Supprimer le groupe 600\u00a0?')
+    expect(translate('fr', 'admin.groupsHelp')).toContain('«\u00a0ne pas déranger\u00a0»')
+    expect(translate('en', 'dialer.placing', { number: '+33 1 99 00 12 34' })).toBe('Calling +33\u00a01\u00a099\u00a000\u00a012\u00a034…')
+  })
+
   it('prefers the stored language, then the browser, then French', () => {
     expect(detectLang('en-GB', 'fr')).toBe('fr')
     expect(detectLang('en-US', null)).toBe('en')

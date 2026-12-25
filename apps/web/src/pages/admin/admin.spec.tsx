@@ -20,6 +20,7 @@ import { Webhooks } from './Webhooks.js'
 type Gateway = ReturnType<typeof useGateway>
 let gateway: Pick<Gateway, 'client' | 'me' | 'meError'>
 vi.mock('../../gateway.js', () => ({ useGateway: () => gateway }))
+vi.mock('../../i18n/index.js', async original => (await import('../../i18n/plainSpaces.fixture.js')).plainSpaces(original))
 
 const refused = (status: number, code: string, detail: string) => Object.assign(new Error(detail), { status, code, detail })
 const flush = () => act(async () => new Promise<void>(resolve => setTimeout(resolve, 0)))

@@ -1,6 +1,7 @@
 import { Alert, Button, Stack, Typography } from '@linagora/twake-mui'
 import { NavLink, Outlet, useMatch } from 'react-router-dom'
 import { ADMIN_SECTIONS } from '../../admin/sections.js'
+import { describeReason } from '../../components/callErrors.js'
 import { useGateway } from '../../gateway.js'
 import { useT } from '../../i18n/useT.js'
 
@@ -29,7 +30,7 @@ export const Admin = () => {
         <Title>{t('admin.title')}</Title>
         {meError ? (
           <Alert severity="error" role="alert">
-            {t('admin.error', { reason: meError })}
+            {t('admin.error', { reason: describeReason(meError, t) })}
           </Alert>
         ) : (
           <Typography component="p" role="status">

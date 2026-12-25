@@ -6,6 +6,7 @@ import { refusalKey } from '../callRules.js'
 import { useT } from '../i18n/useT.js'
 import { DAY_STARTS_AT, inAnHour, tomorrowMorning, useMyPresence } from '../presence.js'
 import { usePhone } from '../softphone.js'
+import { describeReason } from './callErrors.js'
 
 /** The softphone's registration, coloured by what it means for calls. */
 const PHONE_STATE_COLOR: Record<string, ChipProps['color']> = { registered: 'success', failed: 'error', unregistered: 'error' }
@@ -27,7 +28,7 @@ export const StatusMenu = () => {
   const color = held ? 'warning' : PHONE_STATE_COLOR[state]
   const until = held && choice?.until ? new Date(choice.until).toLocaleString(lang === 'fr' ? 'fr-FR' : 'en-GB', { dateStyle: 'short', timeStyle: 'short' }) : null
   const ends = until ? t('settings.presenceUntil', { status: label, date: until }) : undefined
-  const title = detail ?? ends
+  const title = detail ? describeReason(detail, t) : ends
   const close = () => setAnchor(null)
   const pick = (status: 'available' | 'dnd', end?: string) => () => {
     close()
@@ -41,8 +42,8 @@ export const StatusMenu = () => {
     </MenuItem>
   )
   const morning = new Date(2000, 0, 1, DAY_STARTS_AT).toLocaleTimeString(lang === 'fr' ? 'fr-FR' : 'en-GB', { timeStyle: 'short' })
-  // The rest of the bar takes 200px of a small screen: a long state is cut there, not the account menu.
-  const chip = { size: 'small', variant: 'outlined', color, title: title ?? label, label, style: { maxWidth: 'calc(100vw - 200px)' } } as const
+  // The rest of the bar takes 140px of a small screen: a long state is cut there, not the account menu.
+  const chip = { size: 'small', variant: 'outlined', color, title: title ?? label, label, style: { maxWidth: 'calc(100vw - 140px)' } } as const
   return (
     <>
       <span role="status" data-testid="phone-state">

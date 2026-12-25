@@ -2,6 +2,7 @@ import { Alert, Button, Typography } from '@linagora/twake-mui'
 import { useCallback, useEffect, useState } from 'react'
 import { useAuth } from '../auth/AuthProvider.js'
 import { isFramed } from '../embedded.js'
+import { describeReason } from '../components/callErrors.js'
 import { CenteredPage } from '../components/CenteredPage.js'
 import { useT } from '../i18n/useT.js'
 
@@ -37,7 +38,7 @@ export const SignIn = () => {
       <Typography component="p" className="u-mb-1">{t('auth.welcome')}</Typography>
       {error ? (
         <Alert severity="error" role="alert" className="u-mb-1">
-          {t('auth.error', { reason: error })}
+          {t('auth.error', { reason: describeReason(error, t) })}
         </Alert>
       ) : null}
       <Button onClick={start}>{t('auth.signin')}</Button>

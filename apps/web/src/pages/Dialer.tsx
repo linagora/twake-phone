@@ -5,7 +5,7 @@ import { useSearchParams } from 'react-router-dom'
 import { formatNumber, isEmergencyNumber, toDialTarget } from '@twake/telephony-client'
 import { useGateway } from '../gateway.js'
 import { useT } from '../i18n/useT.js'
-import { describeCallError } from '../components/callErrors.js'
+import { describeCallError, describeReason } from '../components/callErrors.js'
 import { tellIfWaiting } from '../microphoneWait.js'
 import { usePhone } from '../softphone.js'
 import { usePeopleField } from '../usePeopleField.js'
@@ -94,7 +94,7 @@ export const Dialer = () => {
         // 404 is the Gateway saying "no telephony provider on this platform": calling is not configured, which is not an error.
         // Anything else (401, network) is reported as such, and calling stays possible to retry.
         if (err instanceof Error && /Gateway 404 /.test(err.message)) setGatewayCalls(false)
-        else setStatus({ kind: 'error', text: t('dialer.capabilitiesFailed', { reason: err instanceof Error ? err.message : String(err) }) })
+        else setStatus({ kind: 'error', text: t('dialer.capabilitiesFailed', { reason: describeReason(err, t) }) })
       })
     return () => {
       cancelled = true
