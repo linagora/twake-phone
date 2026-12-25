@@ -1120,7 +1120,7 @@ describe('the administration screens (step 7)', () => {
       admin({ listAlerts })
       const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)))
       const send = (form: Element | null | undefined) => act(async () => void (form as HTMLFormElement).requestSubmit())
-      const rows = () => host.querySelectorAll('tbody tr').length
+      const rows = () => host.querySelectorAll('[aria-label="Alertes"] > li').length
       await act(async () =>
         root.render(
           <I18nProvider>
@@ -1229,7 +1229,7 @@ describe('the administration screens (step 7)', () => {
     await render('/admin/alerts', <Alerts />)
     click(button(host, "Afficher plus d'alertes"))
     await flush()
-    expect(document.activeElement?.tagName).toBe('TR')
+    expect(document.activeElement).toBe(host.querySelectorAll('[aria-label="Alertes"] > li')[1])
     click(button(host, 'Acquitter'))
     await flush()
     expect(acknowledgeAlert).toHaveBeenCalledWith('7', seen.lastAt, seen.count)
@@ -1533,7 +1533,7 @@ describe('the administration screens (step 7)', () => {
     )
     // The name of a button holds what it shows, at its start (WCAG 2.5.3, RGAA 6.1 for the links).
     const check = (min: number) => {
-      const buttons = [...host.querySelectorAll('[data-testid="admin-list"] button, #webhook-log-section table button, table button')]
+      const buttons = [...host.querySelectorAll('[data-testid="admin-list"] button, [data-testid="webhook-deliveries"] button')]
       expect(buttons.length).toBeGreaterThanOrEqual(min)
       for (const b of buttons) {
         const label = b.getAttribute('aria-label')
@@ -1542,12 +1542,12 @@ describe('the administration screens (step 7)', () => {
     }
     click(host.querySelector('[aria-label="Journal des envois à https://crm.example.org/in"]'))
     await flush()
-    expect(host.querySelector('table button')?.getAttribute('aria-label')).toMatch(/^Renvoyer : l'événement Appel manqué du 16\/10\/2026/)
+    expect(host.querySelector('[data-testid="webhook-deliveries"] button')?.getAttribute('aria-label')).toMatch(/^Renvoyer : l'événement Appel manqué du 16\/10\/2026/)
     check(12)
     click(button(host, 'English'))
     await flush()
-    expect(host.querySelector('table button')?.textContent).toBe('Send again')
-    expect(host.querySelector('table button')?.getAttribute('aria-label')).toMatch(/^Send again: Missed call of /)
+    expect(host.querySelector('[data-testid="webhook-deliveries"] button')?.textContent).toBe('Send again')
+    expect(host.querySelector('[data-testid="webhook-deliveries"] button')?.getAttribute('aria-label')).toMatch(/^Send again: Missed call of /)
     check(12)
   })
 

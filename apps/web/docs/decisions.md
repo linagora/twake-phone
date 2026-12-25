@@ -280,3 +280,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: a group or a flow was one line, cut before its members, and the text of a chip does not wrap.
 - Scope: `apps/web` (`pages/admin`).
+
+## 2026-12-24, [UI] The alerts, the people's profiles and the log of a webhook are rows, not tables
+
+- Decision: they use the row of "The administration has open lists on a small screen, and one kind of row" (same date), at every width. An alert has its cause as title. Its extension, its number and its repeats are listed only when it has them.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: these tables scrolled sideways, on a phone for the three of them and on a large screen for the alerts, whose button was then out of view.
+- Scope: `apps/web` (`pages/admin/Alerts.tsx`, `pages/admin/Rights.tsx`, `pages/admin/Webhooks.tsx`).

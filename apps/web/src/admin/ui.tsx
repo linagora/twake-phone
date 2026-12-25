@@ -43,7 +43,7 @@ const describedBy = (...ids: (string | false | undefined)[]) => ids.filter(Boole
 /** The hint under a field, named `${id}-hint` (its aria-describedby). */
 const Hint = ({ id, hint }: { id: string; hint?: string | undefined }) =>
   hint ? (
-    <FormHelperText id={`${id}-hint`} component="span">
+    <FormHelperText id={`${id}-hint`} component="div">
       {hint}
     </FormHelperText>
   ) : null

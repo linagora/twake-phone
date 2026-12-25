@@ -1,4 +1,4 @@
-import { Alert, Button, CardContent, Chip, FormHelperText, List, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField as MuiTextField, Typography } from '@linagora/twake-mui'
+import { Alert, Button, CardContent, Chip, FormHelperText, List, Stack, TextField as MuiTextField, Typography } from '@linagora/twake-mui'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { WEBHOOK_EVENT_TYPES, type WebhookDelivery, type WebhookSubscription } from '@twake/telephony-client'
 import { CheckBox, CheckGroup, ConfirmDelete, FieldError, NoteLine, ProblemSummary, Section, TextField, useFocusLater, useLatest, useProblem, type Note } from '../../admin/ui.js'
@@ -489,58 +489,33 @@ export const Webhooks = () => {
               {t('admin.webhooks.logTitle', { url: logOf.url })}
             </Typography>
             {log === null ? null : log.length ? (
-              <TableContainer role="region" tabIndex={0} aria-label={t('admin.webhooks.logTitle', { url: logOf.url })}>
-                <Table size="small">
-                  <caption className="u-visuallyhidden">{t('admin.webhooks.logTitle', { url: logOf.url })}</caption>
-                  <TableHead>
-                    <TableRow>
-                      <TableCell scope="col">{t('admin.webhooks.logWhen')}</TableCell>
-                      <TableCell scope="col">{t('admin.webhooks.logEvent')}</TableCell>
-                      <TableCell scope="col">{t('admin.webhooks.logStatus')}</TableCell>
-                      <TableCell scope="col">{t('admin.webhooks.logAttempts')}</TableCell>
-                      <TableCell scope="col">{t('admin.webhooks.logOutcome')}</TableCell>
-                      <TableCell scope="col">{t('admin.webhooks.logAction')}</TableCell>
-                    </TableRow>
-                  </TableHead>
-                  <TableBody>
-                    {log.map(d => (
-                      <TableRow key={d.id}>
-                        <TableCell>
-                          <time dateTime={d.createdAt}>{when.format(new Date(d.createdAt))}</time>
-                        </TableCell>
-                        <TableCell>
-                          {eventName(d.eventType)}{' '}
-                          <Typography component="span" variant="body2" color="textSecondary">
-                            {d.eventId}
-                          </Typography>
-                        </TableCell>
-                        <TableCell>
-                          <Chip component="span" size="small" variant="outlined" color={d.status === 'failed' ? 'error' : d.status === 'delivered' ? 'success' : 'default'} label={t(`admin.webhooks.status.${d.status}` as Key)} />
-                        </TableCell>
-                        <TableCell>{d.attempts}</TableCell>
-                        <TableCell>{outcome(d)}</TableCell>
-                        <TableCell>
-                          {d.status === 'pending' ? (
-                            '—'
-                          ) : (
-                            <Button
-                              variant="outlined"
-                              onClick={() => replay(d)}
-                              disabled={busy}
-                              aria-label={t('admin.webhooks.replayOf', {
-                                event: eventName(d.eventType),
-                                date: when.format(new Date(d.createdAt))
-                              })}
-                            >
-                              {t('admin.webhooks.replay')}
-                            </Button>
-                          )}
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </TableContainer>
+              <List data-testid="webhook-deliveries" aria-label={t('admin.webhooks.logTitle', { url: logOf.url })}>
+                {log.map(d => (
+                  <EntityRow
+                    key={d.id}
+                    title={eventName(d.eventType)}
+                    note={d.eventId}
+                    actions={
+                      d.status === 'pending' ? null : (
+                        <Button variant="outlined" onClick={() => replay(d)} disabled={busy} aria-label={t('admin.webhooks.replayOf', { event: eventName(d.eventType), date: date(d.createdAt) })}>
+                          {t('admin.webhooks.replay')}
+                        </Button>
+                      )
+                    }
+                  >
+                    <Facts>
+                      <Fact term={t('admin.webhooks.logWhen')}>
+                        <time dateTime={d.createdAt}>{date(d.createdAt)}</time>
+                      </Fact>
+                      <Fact term={t('admin.webhooks.logStatus')}>
+                        <Chip component="span" size="small" variant="outlined" color={d.status === 'failed' ? 'error' : d.status === 'delivered' ? 'success' : 'default'} label={t(`admin.webhooks.status.${d.status}` as Key)} />
+                      </Fact>
+                      <Fact term={t('admin.webhooks.logAttempts')}>{d.attempts}</Fact>
+                      <Fact term={t('admin.webhooks.logOutcome')}>{outcome(d)}</Fact>
+                    </Facts>
+                  </EntityRow>
+                ))}
+              </List>
             ) : (
               <Typography component="p" variant="body2" color="textSecondary">
                 {t('admin.webhooks.logNone')}
