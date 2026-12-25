@@ -1,7 +1,7 @@
 import { Button, List, Stack, Typography } from '@linagora/twake-mui'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
-import { FRAUD_PARAMS, OUTBOUND_CAPS, TRUNK_OUTBOUND_CLASSES, formatNumber, type AdminAlert, type AdminUser, type AlertFilter, type HeldBackMailboxes } from '@twake/telephony-client'
-import { isHeldBack, useHeldBack } from '../../admin/heldBack.js'
+import { FRAUD_PARAMS, OUTBOUND_CAPS, TRUNK_OUTBOUND_CLASSES, formatNumber, type AdminAlert, type AdminUser, type AlertFilter, type HeldBackCounts, type HeldBackMailboxes, type MailboxRelease } from '@twake/telephony-client'
+import { isHeldBack, lastRelease, useHeldBack } from '../../admin/heldBack.js'
 import { CheckBox, ConfirmDelete, NoteLine, ReadState, Section, SelectField, useProblem, useRefresh, type Note } from '../../admin/ui.js'
 import { readProblem, refusalCode, refusalOf, refusalStatus, type Problem } from '../../admin/validate.js'
 import { EntityRow, Fact, Facts } from '../../ds/EntityRow/EntityRow.js'
@@ -14,7 +14,7 @@ const PAGE = 25
 /** How long after an answer the first page is read again while shown: a repeat counted meanwhile is seen (review 7 n°2). */
 export const ALERTS_REFRESH_MS = 30_000
 const ALL = ''
-type HeldBackCounts = NonNullable<HeldBackMailboxes['heldBack']>
+type HeldBack = NonNullable<HeldBackMailboxes['heldBack']>
 /** What the screen shows first: the alerts not yet looked at. */
 const INITIAL = { kind: ALL, param: ALL, state: 'open' }
 
@@ -107,13 +107,14 @@ export const Alerts = () => {
   }>(INITIAL)
   const [shown, setShown] = useState(filter)
   const [items, setItems] = useState<AdminAlert[] | null>(null)
-  const { held, read: readHeld } = useHeldBack(items)
+  const { held, pending: pendingHeld, read: readHeld, confirm: confirmHeld } = useHeldBack(items)
   // The read that failed, with the filter it was for: "try again" asks the same.
   const [unread, setUnread] = useState<{ problem: Problem; of: typeof filter } | null>(null)
   const [next, setNext] = useState<string | undefined>()
   const [users, setUsers] = useState<AdminUser[]>([])
   const [busy, setBusy] = useState(false)
-  const [note, setNote] = useState<Note>(null)
+  // `held`: the message of a confirmation, which follows what comes of it.
+  const [note, setNote] = useState<(Note & { held?: boolean }) | null>(null)
   const firstNew = useRef<HTMLLIElement | null>(null)
   // The row to take the focus once shown: given once, when asked (a new page), never again as the rows change
   // (review 7 ter, n°7). An object, so that the same index asked again is asked.
@@ -255,9 +256,10 @@ export const Alerts = () => {
     setNote(null)
     void asking(async () => {
       try {
-        await client.releaseHeldBackMailboxes(counts)
-        setNote({ kind: 'ok', text: t('admin.held.asked'), focus: true })
+        await confirmHeld(counts)
+        setNote({ kind: 'ok', text: t('admin.held.asked'), focus: true, held: true })
       } catch (err) {
+        await readHeld()
         const code = refusalCode(err)
         setNote({
           kind: 'error',
@@ -265,22 +267,67 @@ export const Alerts = () => {
           focus: true
         })
       }
-      await readHeld()
     })
   }
   /** Both counts when both are held: a confirmation covers all that is held back. */
-  const heldQuestion = ({ park, remove, of }: HeldBackCounts) =>
-    [remove === undefined ? '' : t('admin.held.removeQuestion', { count: remove }), park === undefined ? '' : t('admin.held.parkQuestion', { count: park, of }), t('admin.held.check')].filter(Boolean).join(' ')
+  const heldQuestion = ({ park, remove, of, graceDays, removeWithMessages }: HeldBack) =>
+    [
+      remove === undefined ? '' : t(removeWithMessages === false ? 'admin.held.removeQuestionEmpty' : 'admin.held.removeQuestion', { count: remove }),
+      park === undefined ? '' : t(graceDays === 0 ? 'admin.held.parkQuestionNoReturn' : 'admin.held.parkQuestion', { count: park, of }),
+      t('admin.held.check')
+    ]
+      .filter(Boolean)
+      .join(' ')
+  const partSaid = (release: MailboxRelease, part: 'park' | 'remove') => {
+    const named = release[part]
+    if (named === undefined) return ''
+    const done = release.result?.[part]
+    if (!done) return t(`admin.held.${part}Unknown`)
+    if (done.reason === 'refused') return t(`admin.held.${part}Refused`, { count: done.count, of: named })
+    if (done.reason && !done.count) return t(`admin.held.${part}Changed`)
+    return `${t(`admin.held.${part}Done`, { count: done.count })}${done.reason ? ` ${t('admin.held.countChanged')}` : ''}`
+  }
+  /** What came of a confirmation, both its parts: the row and the message say this same text. */
+  const releaseSaid = (release: MailboxRelease, { heldBack }: HeldBackMailboxes) => {
+    const notDone = (['remove', 'park'] as const).some(part => release[part] !== undefined && release.result?.[part]?.reason === 'changed')
+    return [
+      t('admin.held.confirmedOn', { date: when.format(new Date(release.at)) }),
+      partSaid(release, 'remove'),
+      partSaid(release, 'park'),
+      notDone && !heldBack ? t('admin.held.nothing') : ''
+    ]
+      .filter(Boolean)
+      .join(' ')
+  }
+  const pendingSaid = () => t(pendingHeld?.waitingFor ? 'admin.held.waitingServer' : 'admin.held.asked')
+  /** The numbers of one reading, for the row and its question, not those the alert was raised with. */
+  const numbersOf = (counts: HeldBack, part: 'park' | 'remove') =>
+    part === 'remove' ? { value: counts.remove } : { value: counts.park, threshold: counts.of, waiting: counts.waiting, noneReached: counts.noneReached }
   const heldState = (a: AdminAlert) => {
     if (!held || !isHeldBack(a)) return null
     if (held === 'unread') return { said: t('admin.held.unread') }
+    const part = a.param === 'held-back-remove' ? 'remove' : 'park'
+    if (pendingHeld && pendingHeld.counts[part] !== undefined) return { now: numbersOf(pendingHeld.counts, part), said: pendingSaid() }
+    // A confirmation is this alert's when read after it was last raised, and given before a later one was.
+    const later = items?.filter(x => x.param === a.param && x.lastAt > a.lastAt) ?? []
+    const release = held.releases?.find(r => !r.replaced && r[part] !== undefined && r.done >= a.lastAt && !later.some(x => x.lastAt <= r.at))
     const counts = held.heldBack
-    const removing = a.param === 'held-back-remove'
-    if (!counts || (removing ? counts.remove : counts.park) === undefined) return { said: t('admin.held.nothing') }
-    // The row and its question give the numbers of this one reading, not those the alert was raised with.
-    const now = removing ? { value: counts.remove } : { value: counts.park, threshold: counts.of, waiting: counts.waiting, noneReached: counts.noneReached }
-    if (held.release) return { now, said: t('admin.held.asked') }
-    return { now, counts, action: removing ? ('admin.held.remove' as const) : ('admin.held.park' as const) }
+    if (counts?.[part] !== undefined) {
+      // Held again since it was done: another mass, not yet confirmed.
+      const done = release?.result?.[part]
+      const said = release && !(done && !done.reason) && (counts.since ?? '') <= release.done ? releaseSaid(release, held) : undefined
+      return { now: numbersOf(counts, part), counts, action: `admin.held.${part}` as const, said }
+    }
+    if (!release) return { said: t('admin.held.nothing') }
+    // Raised again since it was confirmed: the alert's own number is the later one.
+    return { now: a.lastAt > release.at ? undefined : numbersOf(release, part), said: releaseSaid(release, held) }
+  }
+  /** What the message of a confirmation says now: that it waits, then what came of it. */
+  const noteSaid = () => {
+    if (!note?.held || !held) return undefined
+    if (held === 'unread') return t('admin.held.unread')
+    const last = lastRelease(held)
+    return pendingHeld || !last ? pendingSaid() : releaseSaid(last, held)
   }
   const withHeld = (alert: AdminAlert) => {
     const waiting = heldState(alert)
@@ -417,7 +464,7 @@ export const Alerts = () => {
         ) : null}
       </Stack>
       <CheckBox id="alerts-auto" label={t('admin.alert.auto', { seconds: ALERTS_REFRESH_MS / 1000 })} hint={t('admin.alert.autoHint')} checked={auto} onChange={setAuto} />
-      <NoteLine note={note} />
+      <NoteLine note={note} text={noteSaid()} />
     </Section>
   )
 }

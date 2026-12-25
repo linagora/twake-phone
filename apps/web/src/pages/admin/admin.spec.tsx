@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AdminAlert, DidRange, EmergencySite, HeldBackMailboxes, OutboundSettings, Trunk, WebhookDelivery, WebhookSubscription } from '@twake/telephony-client'
 import type { useGateway } from '../../gateway.js'
+import { HELD_REFRESH_MS } from '../../admin/heldBack.js'
 import { I18nProvider, useT } from '../../i18n/useT.js'
 import { Admin } from './Admin.js'
 import { CallFlows } from './CallFlows.js'
@@ -539,7 +540,7 @@ describe('the administration screens (step 7)', () => {
 
     it.each<[string, HeldBackMailboxes]>([
       ['the button', { heldBack: { park: 9, of: 21, waiting: 2 } }],
-      ['a confirmation asked', { heldBack: { park: 9, of: 21, waiting: 2 }, release: { by: 'bob', at: at.at } }]
+      ['a confirmation asked', { heldBack: { park: 9, of: 21, waiting: 2 }, release: { park: 9, of: 21, by: 'bob', at: at.at } }]
     ])('gives the numbers of now in the row, with %s', async (_, answer) => {
       await shown({ ...park, waiting: 6, noneReached: true }, async () => answer)
       expect(facts()).toMatchObject({ 'Boîtes vocales': '9 sur 21', "Personnes sans boîte d'ici là": '2' })
@@ -554,7 +555,136 @@ describe('the administration screens (step 7)', () => {
       click(button(host, 'Oui, confirmer'))
       await flush()
       expect(release).toHaveBeenCalledWith({ remove: 7, of: 30 })
-      expect(text()).toContain('Confirmé : ce sera fait à la prochaine synchronisation')
+      expect(text()).toContain('Confirmé, en attente de la prochaine synchronisation')
+    })
+
+    it.each<[string, object, NonNullable<HeldBackMailboxes['heldBack']>, string, string]>([
+      ['a removal of mailboxes without a message', remove, { remove: 4, of: 20, removeWithMessages: false }, 'Ces boîtes ne contiennent plus de message.', 'perdus pour de bon'],
+      ['a removal that takes messages', remove, { remove: 4, of: 20, removeWithMessages: true }, 'perdus pour de bon', 'ne contiennent plus'],
+      ['a set-aside with no time for a return', park, { park: 6, of: 20, graceDays: 0 }, 'une deuxième confirmation vous sera demandée', 'est rendue'],
+      ['a set-aside with a time for a return', park, { park: 6, of: 20, graceDays: 30 }, 'est rendue à qui retrouve un poste à temps', 'deuxième confirmation']
+    ])('says what happens to the messages: %s', async (_, alert, heldBack, said, not) => {
+      await shown(alert, async () => ({ heldBack }))
+      click(button(host, alert === remove ? 'Confirmer la suppression' : 'Confirmer la mise de côté'))
+      expect(question()).toContain(said)
+      expect(question()).not.toContain(not)
+    })
+
+    describe('after a confirmation', () => {
+      const asked = { by: 'bob', at: '2026-10-18T09:00:00.000Z' }
+      const done = { ...asked, done: '2026-10-18T09:00:05.000Z', applied: true }
+      afterEach(() => void vi.useRealTimers())
+      /** Confirms, with what the Gateway answers after it, one answer per read. */
+      const confirmed = async (alert: object, heldBack: NonNullable<HeldBackMailboxes['heldBack']>, answers: (HeldBackMailboxes | Error)[]) => {
+        let given = false
+        const { read } = await shown(
+          alert,
+          async () => {
+            if (!given) return { heldBack }
+            const answer = answers.length > 1 ? answers.shift()! : answers[0]!
+            if (answer instanceof Error) throw answer
+            return answer
+          },
+          vi.fn(async () => {
+            given = true
+            return { release: 'asked' }
+          })
+        )
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+        click(button(host, alert === remove ? 'Confirmer la suppression' : 'Confirmer la mise de côté'))
+        click(button(host, 'Oui, confirmer'))
+        await act(async () => void (await vi.advanceTimersByTimeAsync(0)))
+        return read
+      }
+      const later = () => act(async () => void (await vi.advanceTimersByTimeAsync(HELD_REFRESH_MS)))
+      const message = () => $('[role="status"]')?.textContent
+
+      it('waits with the number confirmed, not the one of the alert, then says the result by itself', async () => {
+        const read = await confirmed(park, { park: 9, of: 21 }, [{}, new Error('down'), { releases: [{ ...done, park: 9, of: 21, result: { park: { count: 9 } } }] }])
+        const waiting = 'Confirmé, en attente de la prochaine synchronisation des boîtes vocales.'
+        expect(facts()).toMatchObject({ 'Boîtes vocales': '9 sur 21', Confirmation: waiting })
+        expect(message()).toBe(waiting)
+        await later()
+        expect(facts()).toMatchObject({ 'Boîtes vocales': '9 sur 21', Confirmation: waiting })
+        await later()
+        expect(facts()).toMatchObject({ 'Boîtes vocales': '9 sur 21' })
+        expect(facts().Confirmation).toMatch(/^Confirmé le .+\. Boîtes vocales mises de côté : 9\.$/)
+        expect(message()).toBe(facts().Confirmation)
+        const reads = read.mock.calls.length
+        await later()
+        expect(read).toHaveBeenCalledTimes(reads)
+      })
+
+      it('says when it waits for the voicemail server', async () => {
+        await confirmed(park, { park: 6, of: 20 }, [{ heldBack: { park: 6, of: 20 }, release: { ...asked, park: 6, of: 20, waitingFor: 'voicemail-server' } }])
+        expect(facts().Confirmation).toBe('Confirmé, en attente du serveur de messagerie vocale.')
+        expect(message()).toBe(facts().Confirmation)
+      })
+
+      it.each<[string, NonNullable<HeldBackMailboxes['releases']>[number]['result'], string]>([
+        ['one part done, the other not', { park: { count: 6 }, remove: { count: 0, reason: 'changed' } }, 'Suppression non faite : le nombre de boîtes vocales a changé depuis. Boîtes vocales mises de côté : 6.'],
+        ['a part refused by the server', { park: { count: 5, reason: 'refused' }, remove: { count: 4 } }, 'Boîtes vocales supprimées : 4. Boîtes vocales mises de côté : 5 sur 6, le serveur de messagerie vocale a refusé les autres.'],
+        ['fewer than confirmed', { park: { count: 3, reason: 'changed' }, remove: { count: 4 } }, 'Boîtes vocales supprimées : 4. Boîtes vocales mises de côté : 3. Leur nombre a changé depuis la confirmation.'],
+        ['not known', undefined, "Suppression : ce qui a été fait n'est pas connu. Mise de côté : ce qui a été fait n'est pas connu."]
+      ])('says what came of each part: %s', async (_, result, said) => {
+        await confirmed(park, { park: 6, remove: 4, of: 20 }, [{ releases: [{ ...done, park: 6, remove: 4, of: 20, result }] }])
+        expect(facts().Confirmation).toMatch(/^Confirmé le /)
+        expect(facts().Confirmation).toContain(said)
+        expect(message()).toBe(facts().Confirmation)
+      })
+
+      it('offers the button again for the number of now when it changed', async () => {
+        await confirmed(park, { park: 6, of: 20 }, [
+          { heldBack: { park: 7, of: 20, since: done.at }, releases: [{ ...done, applied: false, park: 6, of: 20, result: { park: { count: 0, reason: 'changed' } } }] }
+        ])
+        expect(facts()['Boîtes vocales']).toBe('7 sur 20')
+        expect(facts().Confirmation).toContain('Mise de côté non faite : le nombre de boîtes vocales a changé depuis.')
+        click(button(host, 'Confirmer la mise de côté'))
+        expect(question()).toContain('7 sur 20')
+      })
+
+      it('still waits, for a confirmation of someone else, between its reading and its result', async () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+        const answers: HeldBackMailboxes[] = [{ heldBack: { park: 6, of: 20 }, release: { ...asked, park: 6, of: 20 } }, {}, { releases: [{ ...done, park: 6, of: 20, result: { park: { count: 6 } } }] }]
+        admin({ listAlerts: vi.fn(async () => ({ items: [park] as unknown as AdminAlert[] })), getHeldBackMailboxes: vi.fn(async () => (answers.length > 1 ? answers.shift()! : answers[0]!)) })
+        await act(async () =>
+          root.render(
+            <I18nProvider>
+              <MemoryRouter>
+                <Alerts />
+              </MemoryRouter>
+            </I18nProvider>
+          )
+        )
+        await later()
+        expect(answers).toHaveLength(1)
+        expect(facts().Confirmation).toContain('Confirmé, en attente')
+        await later()
+        expect(facts().Confirmation).toContain('Boîtes vocales mises de côté : 6.')
+      })
+
+      it('keeps the number of the alert raised again since, once nothing is held any more', async () => {
+        const release = { ...done, applied: false, park: 9, of: 16, result: { park: { count: 0, reason: 'changed' as const } } }
+        await shown({ ...park, value: 10, threshold: 16, lastAt: '2026-10-18T09:00:01.000Z' }, async () => ({ releases: [release] }))
+        expect(facts()['Boîtes vocales']).toBe('10 sur 16')
+        expect(facts().Confirmation).toMatch(/Mise de côté non faite : .+ Plus aucune boîte vocale n'attend de confirmation ici\.$/)
+      })
+
+      it('keeps the result of a removal when a later confirmation names a set-aside only', async () => {
+        const later = { ...done, at: '2026-10-18T10:00:00.000Z', done: '2026-10-18T10:00:05.000Z' }
+        await shown(remove, async () => ({
+          releases: [
+            { ...later, park: 6, of: 20, result: { park: { count: 6 } } },
+            { ...done, remove: 4, of: 20, result: { remove: { count: 4 } } }
+          ]
+        }))
+        expect(facts().Confirmation).toMatch(/Boîtes vocales supprimées : 4\.$/)
+      })
+
+      it('does not give an alert raised since the result of an earlier confirmation', async () => {
+        await shown({ ...park, lastAt: '2026-10-19T08:00:00.000Z' }, async () => ({ releases: [{ ...done, park: 6, of: 20, result: { park: { count: 6 } } }] }))
+        expect(facts().Confirmation).toBe("Plus aucune boîte vocale n'attend de confirmation ici.")
+      })
     })
 
     it('says the messages of a mailbox set aside are kept, and confirms nothing when told no', async () => {
@@ -607,7 +737,7 @@ describe('the administration screens (step 7)', () => {
 
     it.each<[string, () => Promise<HeldBackMailboxes>, string]>([
       ['nothing is held any more', async () => ({}), "Plus aucune boîte vocale n'attend"],
-      ['it is confirmed already', async () => ({ heldBack: { park: 6, of: 20 }, release: { by: 'bob', at: at.at } }), 'Confirmé : ce sera fait'],
+      ['it is confirmed already', async () => ({ heldBack: { park: 6, of: 20 }, release: { park: 6, of: 20, by: 'bob', at: at.at } }), 'Confirmé, en attente'],
       ['it could not be read', async () => Promise.reject(new Error('down')), "n'a pas pu être lu"]
     ])('says so and offers no button when %s', async (_, answer, said) => {
       await shown(park, answer)

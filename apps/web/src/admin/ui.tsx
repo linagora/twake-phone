@@ -202,22 +202,23 @@ export const useFocusLater = () => {
 
 /**
  * What a form says after a send: a success (status) or a failure (alert), the second read at once. `focus`: the
- * focus goes to it, when what had it is gone (a row deleted or acknowledged, its buttons with it).
+ * focus goes to it, when what had it is gone (a row deleted or acknowledged, its buttons with it). `text`: what it says
+ * now, when that changes on its own (the focus does not come back to it).
  */
 export type Note = { kind: 'ok' | 'error'; text: string; focus?: boolean } | null
 
-export const NoteLine = ({ note }: { note: Note }) => {
+export const NoteLine = ({ note, text = note?.text }: { note: Note; text?: string }) => {
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (note?.focus) ref.current?.focus()
   }, [note])
   return note?.kind === 'error' ? (
     <Alert ref={ref} severity="error" role="alert" tabIndex={-1} className="u-mb-1">
-      {note.text}
+      {text}
     </Alert>
   ) : (
     <Typography ref={ref} component="p" variant="body2" color="textSecondary" role="status" tabIndex={-1} className="u-mb-1">
-      {note?.text ?? ''}
+      {text ?? ''}
     </Typography>
   )
 }

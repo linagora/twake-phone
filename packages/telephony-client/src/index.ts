@@ -291,11 +291,36 @@ export type AdminAlert = TelephonyAlert & {
 /**
  * The mailboxes held back: `park` to set aside with their messages, `remove` to remove for good, out of `of`; `release`
  * once an administrator confirmed and until it is applied. `waiting`: the new holders without a mailbox until then;
- * `noneReached`: no extension reaches a mailbox.
+ * `noneReached`: no extension reaches a mailbox. `graceDays`: how long a mailbox set aside is kept for a return.
+ * `removeWithMessages`: those to remove can still contain messages. `releases`: the confirmations given, the last first.
  */
 export interface HeldBackMailboxes {
-  heldBack?: { park?: number; remove?: number; of: number; waiting?: number; noneReached?: boolean }
-  release?: { by: string; at: string }
+  heldBack?: HeldBackCounts & { waiting?: number; noneReached?: boolean; graceDays?: number; removeWithMessages?: boolean; since?: string }
+  release?: HeldBackCounts & { by: string; at: string; waitingFor?: 'voicemail-server' }
+  releases?: MailboxRelease[]
+}
+
+export interface HeldBackCounts {
+  park?: number
+  remove?: number
+  of: number
+}
+
+/** A confirmation given: what it named, and what came of each part. A part named and absent from `result`: not known. */
+export interface MailboxRelease extends HeldBackCounts {
+  by: string
+  at: string
+  done: string
+  applied: boolean
+  /** Another confirmation came before this one was read. */
+  replaced?: boolean
+  result?: { park?: MailboxReleasePart; remove?: MailboxReleasePart }
+}
+
+export interface MailboxReleasePart {
+  /** How many mailboxes were set aside, or removed. */
+  count: number
+  reason?: 'changed' | 'refused' | 'replaced'
 }
 
 /**
@@ -709,7 +734,7 @@ export class TelephonyClient {
    * Confirms what is held back, with the counts that were read: refused (409 VOICEMAIL_HELD_CHANGED) when they are no
    * longer those, and (409 VOICEMAIL_NOTHING_HELD) when nothing is held. Applied at the next synchronisation.
    */
-  releaseHeldBackMailboxes({ park, remove, of }: NonNullable<HeldBackMailboxes['heldBack']>) {
+  releaseHeldBackMailboxes({ park, remove, of }: HeldBackCounts) {
     return this.request<{ release: 'asked' }>('/admin/voicemail/release', { method: 'POST', body: JSON.stringify({ park, remove, of }) })
   }
 
