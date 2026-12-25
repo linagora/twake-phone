@@ -135,3 +135,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: behind a proxy every phone comes from the proxy's address, each from a port of its own, and OpenSIPS 3.6 reads neither the handshake's headers nor the PROXY protocol. An office that reconnects at once has one count per phone.
 - Scope: the main route, `entrypoint.sh`. The number of counts is the number of connections, which OpenSIPS bounds with `tcp_max_connections` (its default here); how many connections one client address may open is for the proxy in front, which knows that address.
+
+## 2026-12-25, [Architecture] An address can be counted too, where OpenSIPS sees it
+
+- Decision: `PHONE_ADDRESS_DENSITY` counts, by address, the requests that begin something on the phones' sockets (no To tag, CANCEL left out), and drops the next ones past it for the rest of the 2 s. 0 by default: not counted. A deployment where OpenSIPS takes the phones without a proxy sets 2000. Requests of a call in progress (ACK, BYE, re-INVITE) are never counted by address: the calls of an address past its limit go on and end as usual. The cache frees its expired keys every 10 s (`cache_clean_period`).
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: without a proxy nothing else knows the address, and an office behind one address shares it, so the value is far above a phone's 60. Behind a proxy every phone has the proxy's address, so the count stays off there (the test stack and the pilot kit, which has Caddy in front). A pass over the cache locks one bucket at a time, and no key relies on the long period: an expired key is replaced when it is read or counted again.
+- Scope: the main route, `entrypoint.sh`.

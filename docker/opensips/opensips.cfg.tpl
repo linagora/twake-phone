@@ -353,6 +353,9 @@ modparam("fraud_detection", "db_url", "${OPENSIPS_DB_URL}")
 # extension on that trunk (`dn:<tenant>:<extension>`): the caller's own number presented all the same (step 6b); the
 # number of its site (`es:`); and the generation of the last read of each (`dn_gen:<tenant>`, `es_gen:<tenant>`).
 loadmodule "cachedb_local.so"
+# Expired keys are freed by a pass over the cache: every 10 s, not every 10 minutes, as the counts of the requests
+# (2 s each) are many. A pass locks one bucket at a time.
+modparam("cachedb_local", "cache_clean_period", 10)
 
 #### Routing ###########################################################################################################
 
@@ -605,6 +608,19 @@ route {
 			if ($var(rate) == 1)
 				xlog("L_WARN", "phone: more than ${PHONE_DENSITY} requests in 2 s from $si:$sp, the next ones dropped\n");
 			exit;
+		}
+		# Where OpenSIPS sees the phones' own addresses (no proxy in front; PHONE_ADDRESS_DENSITY, 0: not counted), the
+		# requests that begin something (REGISTER, a new call...) are also counted by address. Those of a call in progress
+		# (ACK, BYE, re-INVITE...) and CANCEL are not: past the limit, the calls of that address go on and end as usual.
+		$var(address_density) = ${PHONE_ADDRESS_DENSITY};
+		if ($var(address_density) > 0 && !has_totag() && !is_method("CANCEL")) {
+			cache_add("local", "phone_address_rate:$si", 1, 2, $var(rate));
+			if ($var(rate) > $var(address_density)) {
+				$var(rate) = $var(rate) - $var(address_density);
+				if ($var(rate) == 1)
+					xlog("L_WARN", "phone: more than ${PHONE_ADDRESS_DENSITY} new requests in 2 s from $si, the next ones dropped\n");
+				exit;
+			}
 		}
 	}
 
