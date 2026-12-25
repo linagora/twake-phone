@@ -5,7 +5,7 @@ import { fakeOpensips } from '../test/fake-opensips.js'
 const quiet = { info: () => undefined, warn: () => undefined }
 const NOT_FOUND = { code: -32601, message: 'Method not found' }
 const trunk = { id: 'operator', auth: 'register' as const, domain: 'operator.example', proxies: ['192.0.2.20'], username: '0033199000100', password: 'not-a-real-one', codecs: ['PCMA' as const], numberFormat: 'e164' as const, defaultNumber: '+33199000100' }
-const sets = [{ id: 'operator', setid: 1, aor: 'sip:0033199000100@operator.example' }]
+const sets = [{ id: 'operator', setid: 1, registration: { aor: 'sip:0033199000100@operator.example', contact: 'sip:0033199000100@192.0.2.10:5070', registrar: 'sip:operator.example' } }]
 
 const cleanups: (() => unknown)[] = []
 afterEach(async () => {
@@ -112,6 +112,13 @@ describe('ending a registration (reg_disable)', () => {
     const partial = await answering()
     partial.state.registrants.set(registration.aor, [undefined])
     await expect(stillUnregistering(partial.url, [registration])).rejects.toThrow(/reg_list: no state/)
+  })
+
+  it('fails at once on an answer that cannot be read, with its size and not its content', async () => {
+    const sips = await answering()
+    sips.state.unreadable.add('reg_list')
+    const failure = await stillUnregistering(sips.url, [registration], { timeoutMs: 60_000 }).catch((err: unknown) => String(err))
+    expect(failure).toBe('Error: OpenSIPS MI reg_list: unreadable answer (18 bytes, not JSON)')
   })
 
   it('has OpenSIPS load its trunks again without a provider: a standby has no registration to load, any other error fails', async () => {
