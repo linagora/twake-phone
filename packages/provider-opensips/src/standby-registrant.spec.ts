@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { OpensipsProvider, disableRegistration, type TrunkTables } from './index.js'
+import { OpensipsProvider, disableRegistration, reloadTrunks, type TrunkTables } from './index.js'
 import { fakeOpensips } from '../test/fake-opensips.js'
 
 const quiet = { info: () => undefined, warn: () => undefined }
@@ -75,5 +75,17 @@ describe('ending a registration (reg_disable)', () => {
     const silent = await answering()
     silent.state.down = true
     await expect(disableRegistration(silent.url, registration, 100)).rejects.toThrow(/reg_disable: no reply/)
+  })
+
+  it('has OpenSIPS load its trunks again without a provider: a standby has no registration to load, any other error fails', async () => {
+    for (const error of [undefined, NOT_FOUND]) {
+      const sips = await answering(error)
+      await expect(reloadTrunks(sips.url, ['ds_reload', 'reg_reload'])).resolves.toBeUndefined()
+      expect(sips.requests.map(r => r.method)).toEqual(['ds_reload', 'reg_reload'])
+    }
+    await expect(reloadTrunks((await answering({ code: 500, message: 'Internal error' })).url, ['reg_reload'])).rejects.toThrow('Internal error')
+    const silent = await answering()
+    silent.state.down = true
+    await expect(reloadTrunks(silent.url, ['ds_reload'], 100)).rejects.toThrow(/ds_reload: no reply/)
   })
 })

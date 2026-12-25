@@ -488,18 +488,15 @@ export interface TrunkRegistration {
   registrar: string
 }
 
-/**
- * Has OpenSIPS end a registration at its operator (MI `reg_disable`: un-REGISTER, not registered again), for a tenant
- * whose provider is closed. One it does not have, or a standby without uac_registrant (ADR 0037), has nothing to end.
- */
-export const disableRegistration = async (miUrl: string, { aor, contact, registrar }: TrunkRegistration, timeoutMs = 2_000): Promise<void> => {
+/** One MI request on a socket of its own, for a tenant whose provider is closed. The errors `expected` are no failure. */
+const askOnce = async (miUrl: string, method: string, params: object | undefined, timeoutMs: number, expected: readonly number[]): Promise<void> => {
   const { host, port } = parseUdpUrl(miUrl, 'OpenSIPS MI URL')
   const id = randomBytes(12).toString('hex')
   const socket = dgram.createSocket('udp4')
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
     const { error } = await new Promise<Rpc>((resolve, reject) => {
-      timer = setTimeout(() => reject(new Error(`OpenSIPS MI reg_disable: no reply within ${timeoutMs} ms`)), timeoutMs)
+      timer = setTimeout(() => reject(new Error(`OpenSIPS MI ${method}: no reply within ${timeoutMs} ms`)), timeoutMs)
       socket.on('error', reject)
       socket.on('message', raw => {
         try {
@@ -509,13 +506,27 @@ export const disableRegistration = async (miUrl: string, { aor, contact, registr
           // Not a reply of the MI.
         }
       })
-      socket.send(JSON.stringify({ jsonrpc: '2.0', id, method: 'reg_disable', params: { aor, contact, registrar } }), port, host, err => err && reject(err))
+      socket.send(JSON.stringify({ jsonrpc: '2.0', id, method, params }), port, host, err => err && reject(err))
     })
-    if (error && error.code !== -32601 && error.code !== 404) throw new Error(`OpenSIPS MI reg_disable: ${error.message ?? 'error'}`)
+    if (error && !expected.includes(error.code ?? 0)) throw new Error(`OpenSIPS MI ${method}: ${error.message ?? 'error'}`)
   } finally {
     clearTimeout(timer)
     socket.close()
   }
+}
+
+/** A standby without uac_registrant (ADR 0037) does not know the reg_* methods: it has nothing registered. */
+const METHOD_NOT_FOUND = -32601
+
+/**
+ * Has OpenSIPS end a registration at its operator (MI `reg_disable`: un-REGISTER, not registered again). One it does
+ * not have, or a standby, has nothing to end.
+ */
+export const disableRegistration = (miUrl: string, { aor, contact, registrar }: TrunkRegistration, timeoutMs = 2_000) => askOnce(miUrl, 'reg_disable', { aor, contact, registrar }, timeoutMs, [METHOD_NOT_FOUND, 404])
+
+/** Has OpenSIPS read its trunks again, by the MI methods given (`ds_reload`, `reg_reload`). */
+export const reloadTrunks = async (miUrl: string, methods: readonly string[], timeoutMs = 2_000) => {
+  for (const method of methods) await askOnce(miUrl, method, undefined, timeoutMs, method === 'reg_reload' ? [METHOD_NOT_FOUND] : [])
 }
 
 /** A registered contact and, when OpenSIPS says, when it expires (ms since the epoch). */

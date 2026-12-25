@@ -225,6 +225,64 @@ if (process.env.TEST_DATABASE_URL) {
       }
     })
 
+    it("removes a tenant's trunks and numbers for good, gives them to another one only once OpenSIPS has dropped them, and no late write brings them back", async () => {
+      await pool.query('DROP SCHEMA IF EXISTS spec_remove CASCADE; CREATE SCHEMA spec_remove')
+      const own = new pg.Pool({ connectionString: process.env.TEST_DATABASE_URL, max: 2, options: '-c search_path=spec_remove' })
+      try {
+        const provisioners = ['a', 'b', 'c'].map(name => new SubscriberProvisioner({ pool: own, realm: `${name}.sip.example.test` }))
+        const [a, b, c] = provisioners as [SubscriberProvisioner, SubscriberProvisioner, SubscriberProvisioner]
+        await a.ensureSchema()
+        for (const [i, p] of provisioners.entries()) await p.claimDomain(`spec-${'abc'[i]}`)
+        const tablesOf = (p: SubscriberProvisioner, tenantId: string) => p.trunkTables({ tenantId, socket: 'udp:192.0.2.1:5070' })
+        const trunk = { id: 'main', auth: 'register' as const, domain: 'operator.example', username: 'line', password: 'not-a-real-one', codecs: ['PCMA' as const], numberFormat: 'e164' as const, defaultNumber: '+33199000100' }
+        const desk = { id: 'desk', trunkId: 'main', first: '+33199000110', last: '+33199000119', target: '101' }
+        const site = { id: 'paris', trunkId: 'main', name: 'Paris', address: '1 rue de la Paix, Paris', number: trunk.defaultNumber, members: ['alice'] }
+        const handOver = (p: SubscriberProvisioner, tenantId: string) => tablesOf(p, tenantId).set([trunk], [desk], [site])
+        await handOver(a, 'spec-a')
+        await tablesOf(c, 'spec-c').set([{ ...trunk, username: 'other', defaultNumber: '+33199000200' }], [])
+        const count = async (table: string, where = "tenant_id = 'spec-a'") => Number((await own.query(`SELECT count(*) FROM ${table} WHERE ${where}`)).rows[0].count)
+        const rows = async () => ({
+          trunks: await count('trunks'),
+          dids: await count('dids'),
+          sites: await count('emergency_sites'),
+          people: await count('emergency_site_users'),
+          servers: await count('dispatcher', "attrs = 'tenant=spec-a'"),
+          registrations: await count('registrant', "username = 'line'")
+        })
+        expect(Object.values(await rows()).every(n => n > 0)).toBe(true)
+
+        await a.releaseDomain('spec-a')
+        const asked: string[][] = []
+        await expect(tablesOf(a, 'spec-a').remove(async () => { throw new Error('no reply') })).rejects.toThrow('no reply')
+        expect(await rows()).toMatchObject({ trunks: 1, dids: 1, servers: 0, registrations: 0 })
+        await expect(handOver(b, 'spec-b')).rejects.toMatchObject({ code: 'NUMBER_OTHER_TENANT' })
+        // Another Gateway hands over what it read before the removal.
+        expect(await handOver(a, 'spec-a')).toEqual({ dispatcher: false, registrant: false, forget: [] })
+        expect(await rows()).toMatchObject({ servers: 0, registrations: 0 })
+
+        const reload = async (methods: string[]) => void asked.push(methods)
+        await tablesOf(a, 'spec-a').remove(reload)
+        await tablesOf(a, 'spec-a').remove(reload)
+        expect(asked).toEqual([['ds_reload', 'reg_reload']])
+        const none = { trunks: 0, dids: 0, sites: 0, people: 0, servers: 0, registrations: 0 }
+        expect(await rows()).toEqual(none)
+        await handOver(a, 'spec-a')
+        expect(await rows()).toEqual(none)
+        expect(await count('trunks', "tenant_id = 'spec-c'")).toBe(1)
+        expect(await count('registrant', "username = 'other'")).toBe(1)
+
+        await handOver(b, 'spec-b')
+        // Back, it is refused what the other one has now.
+        await a.claimDomain('spec-a')
+        await expect(handOver(a, 'spec-a')).rejects.toMatchObject({ code: 'NUMBER_OTHER_TENANT' })
+        await expect(tablesOf(a, 'spec-a').set([{ ...trunk, defaultNumber: '+33199000300' }], [])).rejects.toMatchObject({ code: 'REGISTRATION_OTHER_TENANT' })
+        expect(await count('trunks', "tenant_id = 'spec-b'")).toBe(1)
+      } finally {
+        await own.end()
+        await pool.query('DROP SCHEMA spec_remove CASCADE')
+      }
+    })
+
     it('removes only the accounts it wrote whose holder no longer holds the extension, within a bound, never on an empty mapping', async () => {
       // A subscriber table from before the holder column, with an account written by hand; in a schema of its own:
       // the other specs use the same database at the same time.
