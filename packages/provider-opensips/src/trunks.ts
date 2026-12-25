@@ -453,6 +453,54 @@ export class TrunkTables {
     if (registration) throw Object.assign(new Error('Another organisation registers with this user name at this operator'), { statusCode: 409, code: 'REGISTRATION_OTHER_TENANT', trunkId: registration.trunk })
   }
 
+  /** Whether the tenant has servers in `dispatcher`: each of its trunks has one at least. */
+  private async servers(q: Queryable): Promise<boolean> {
+    const r = (await q.query(`SELECT 1 FROM dispatcher WHERE ${OF_TENANT} LIMIT 1`, [this.tenantId])) as { rows?: unknown[] } | undefined
+    return !!r?.rows?.length
+  }
+
+  /** The tenant's rows OpenSIPS keeps in memory until it reloads them. Before deleteOwned: they are found by its trunks. */
+  private async deleteLoaded(q: Queryable) {
+    await q.query("DELETE FROM registrant WHERE aor IN (SELECT reg_aor FROM trunks WHERE tenant_id = $1 AND reg_aor <> '')", [this.tenantId])
+    await q.query(`DELETE FROM dispatcher WHERE ${OF_TENANT}`, [this.tenantId])
+  }
+
+  /** The tenant's rows that keep its numbers and registrations from the others. */
+  private async deleteOwned(q: Queryable) {
+    for (const table of ['emergency_site_users', 'emergency_sites', 'dids', 'trunks']) await q.query(`DELETE FROM ${table} WHERE tenant_id = $1`, [this.tenantId])
+  }
+
+  /**
+   * Removes the trunks and numbers of a tenant whose domain is released, for another one to have them. `reload` has
+   * OpenSIPS drop them first, by the MI methods it is given: when it fails, the tenant keeps its numbers and this
+   * rejects, so call it again.
+   */
+  async remove(reload?: (methods: string[]) => Promise<void>) {
+    const { rows } = (await this.opts.pool.query("SELECT count(*)::int AS held, count(*) FILTER (WHERE reg_aor <> '')::int AS registered FROM trunks WHERE tenant_id = $1", [this.tenantId])) as { rows: { held: number; registered: number }[] }
+    if (!rows[0]?.held) return
+    await this.locked(q => this.deleteLoaded(q))
+    await reload?.(['ds_reload', ...(rows[0].registered ? ['reg_reload'] : [])])
+    await this.locked(q => this.deleteOwned(q))
+  }
+
+  /** `run` in a transaction, one writer of the trunks at a time: two tenants writing at once never take the same set, number or registration. */
+  private async locked<T>(run: (q: Queryable) => Promise<T>): Promise<T> {
+    const client = this.opts.pool.connect ? await this.opts.pool.connect() : undefined
+    const q = client ?? this.opts.pool
+    try {
+      await q.query('BEGIN')
+      await q.query('LOCK TABLE trunks IN SHARE ROW EXCLUSIVE MODE')
+      const result = await run(q)
+      await q.query('COMMIT')
+      return result
+    } catch (err) {
+      await q.query('ROLLBACK').catch(() => undefined)
+      throw err
+    } finally {
+      client?.release()
+    }
+  }
+
   /**
    * Exactly these trunks and direct numbers for the tenant, in one transaction. Nothing is written when the database
    * holds them already: OpenSIPS is asked to reload nothing (a registration is not sent again for nothing). Refused
@@ -462,12 +510,10 @@ export class TrunkTables {
   async set(trunks: (Trunk & { password?: string })[], dids: DidRange[], sites: EmergencySite[] = []): Promise<{ dispatcher: boolean; registrant: boolean; forget: string[] }> {
     const wantedSites = projectSites(sites, trunks)
     await this.opts.ready?.()
-    const client = this.opts.pool.connect ? await this.opts.pool.connect() : undefined
-    const q = client ?? this.opts.pool
-    try {
-      await q.query('BEGIN')
-      // One writer at a time: two tenants writing at once never take the same set, number or registration.
-      await q.query('LOCK TABLE trunks IN SHARE ROW EXCLUSIVE MODE')
+    return this.locked(async q => {
+      const suspended = await this.suspended(q)
+      // Removed: what another Gateway read before never comes back.
+      if (suspended && !(await this.servers(q))) return { dispatcher: false, registrant: false, forget: [] }
       // Checked before any set is taken: a value of the sequence is never given back, even by a ROLLBACK.
       const checked = projectTrunks(trunks, dids, this.socket, this.advertise)
       await this.checkOthers(q, trunks, dids, checked.trunks.map(r => ({ trunkId: String(r[0]), aor: String(r[11]) })))
@@ -478,7 +524,6 @@ export class TrunkTables {
       // As current() reads them: by set (the servers of each trunk, then the sources), the highest priority first.
       wanted.dispatcher.sort((a, b) => Number(a[0]) - Number(b[0]) || Number(b[6]) - Number(a[6]))
       const now = await this.current(q)
-      const suspended = await this.suspended(q)
       // One that OpenSIPS has not ended yet keeps its 0: releaseDomain, called again, finds it by that.
       const toEnd = new Set(now.registrant.filter(r => Number(r[8]) === 0).map(r => r[2]))
       wanted.registrant = wanted.registrant.map(r => [...r, suspended && !toEnd.has(r[2]) ? 1 : 0])
@@ -488,16 +533,9 @@ export class TrunkTables {
         forget: ownersToForget(now, wanted)
       }
       const nowSites = await this.currentSites(q)
-      if (!changed.dispatcher && !changed.registrant && sameRows(now.trunks, wanted.trunks) && sameRows(now.dids, wanted.dids) && sameRows(nowSites.sites, wantedSites.sites) && sameRows(nowSites.users, wantedSites.users)) {
-        await q.query('COMMIT')
-        return changed
-      }
-      await q.query("DELETE FROM registrant WHERE aor IN (SELECT reg_aor FROM trunks WHERE tenant_id = $1 AND reg_aor <> '')", [this.tenantId])
-      await q.query(`DELETE FROM dispatcher WHERE ${OF_TENANT}`, [this.tenantId])
-      await q.query('DELETE FROM emergency_site_users WHERE tenant_id = $1', [this.tenantId])
-      await q.query('DELETE FROM emergency_sites WHERE tenant_id = $1', [this.tenantId])
-      await q.query('DELETE FROM dids WHERE tenant_id = $1', [this.tenantId])
-      await q.query('DELETE FROM trunks WHERE tenant_id = $1', [this.tenantId])
+      if (!changed.dispatcher && !changed.registrant && sameRows(now.trunks, wanted.trunks) && sameRows(now.dids, wanted.dids) && sameRows(nowSites.sites, wantedSites.sites) && sameRows(nowSites.users, wantedSites.users)) return changed
+      await this.deleteLoaded(q)
+      await this.deleteOwned(q)
       for (const r of wanted.trunks)
         await q.query(
           'INSERT INTO trunks (tenant_id, id, setid, position, domain, number_format, assert_identity, auth_username, auth_password, auth_realm, codec_flags, default_number, reg_aor, allowed, countries, fallback) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)',
@@ -513,13 +551,7 @@ export class TrunkTables {
       for (const r of wantedSites.users) await q.query('INSERT INTO emergency_site_users (tenant_id, user_id, site_id) VALUES ($1, $2, $3)', [this.tenantId, ...r])
       for (const r of wanted.dispatcher) await q.query('INSERT INTO dispatcher (setid, destination, socket, state, probe_mode, weight, priority, attrs, description) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)', r)
       for (const r of wanted.registrant) await q.query('INSERT INTO registrant (registrar, proxy, aor, username, password, binding_URI, expiry, forced_socket, state) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)', r)
-      await q.query('COMMIT')
       return changed
-    } catch (err) {
-      await q.query('ROLLBACK').catch(() => undefined)
-      throw err
-    } finally {
-      client?.release()
-    }
+    })
   }
 }

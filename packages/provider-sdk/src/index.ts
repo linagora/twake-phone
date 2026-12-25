@@ -568,6 +568,8 @@ export interface ProviderFactory<C = unknown> {
   create(config: C, context?: ProviderContext): TelephonyProvider & Partial<MediaProvider>
   /** Takes back what a provider of this configuration holds for the tenant at the telephony server, once it is closed. */
   release?(config: C, context: ProviderContext): Promise<void>
+  /** Removes the tenant's trunks and numbers from the telephony server, once released, for another tenant to have them. */
+  forget?(config: C, context: ProviderContext): Promise<void>
 }
 
 /**
