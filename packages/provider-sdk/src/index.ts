@@ -256,8 +256,24 @@ export interface VoicemailSync {
    * `release`.
    */
   heldBack?: VoicemailHeldBack
-  /** The release given (VoicemailSyncOptions' `release`) was applied: what it named was done. */
+  /** The release given (VoicemailSyncOptions' `release`) was applied, one of its parts at least: `result` says which. */
   released?: boolean
+  /** With a release given: what this synchronisation did of each part it named. */
+  result?: VoicemailReleaseResult
+}
+
+/**
+ * What came of each part of a release: how many mailboxes were set aside (`park`) or removed (`remove`), and why not all
+ * those it named: `changed`, their number is no longer the one seen; `refused`, the voicemail server refused some;
+ * `replaced`, another release was asked before this one was read. A part named and absent here: not known.
+ */
+export interface VoicemailReleaseResult {
+  park?: VoicemailReleasePart
+  remove?: VoicemailReleasePart
+}
+export interface VoicemailReleasePart {
+  count: number
+  reason?: 'changed' | 'refused' | 'replaced'
 }
 
 /**
@@ -328,6 +344,8 @@ export interface VoicemailProvider {
   readonly id: string
   /** The longest a message lasts, in seconds, when the provider bounds it (compared with the SIP server's calls). */
   readonly maxMessageSec?: number
+  /** How long a mailbox set aside is kept at least, in days (0: due for removal at once when it has no message left). */
+  readonly graceDays?: number
   getStatus(): ProviderStatus
   /** Why the status is not CONNECTED, in a few words without addresses or secrets. */
   getStatusReason?(): string | undefined

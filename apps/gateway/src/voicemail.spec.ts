@@ -4,7 +4,7 @@ import pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { VOICEMAIL_BOXES_SCHEMA, VOICEMAIL_FENCE_RESET, VoicemailBoxes } from '@twake/provider-opensips'
 import { WazoVoicemail, holderKey, mailboxNumber, type WebSocketLike } from '@twake/provider-wazo'
-import type { CallFlowRoute, ProviderFactory, RoutedEvent, TelephonyProvider, VoicemailBox, VoicemailBoxesWrite, VoicemailOwner, VoicemailProvider, VoicemailSubscribeOptions, VoicemailSync, VoicemailSyncOptions } from '@twake/telephony-provider-sdk'
+import type { CallFlowRoute, ProviderFactory, RoutedEvent, TelephonyProvider, VoicemailBox, VoicemailBoxesWrite, VoicemailHeldBack, VoicemailOwner, VoicemailProvider, VoicemailSubscribeOptions, VoicemailSync, VoicemailSyncOptions } from '@twake/telephony-provider-sdk'
 import type { RingGroup, TelephonyEvent, Voicemail } from '@twake/telephony-types'
 import { buildApp } from './app.js'
 import { TicketStore } from './auth.js'
@@ -13,6 +13,8 @@ import { EventBus } from './events.js'
 import { RateLimiter } from './rate-limiter.js'
 import { ProviderRegistry } from './registry.js'
 import { MemoryStore } from './store/memory.js'
+import { PgStore } from './store/pg.js'
+import type { ReplicaStore } from './store/types.js'
 import { holderSecretOf, retentionDaysOf, voicemailMismatch, wazoFromEnv } from './voicemail.js'
 import { voicemailRole } from './voicemail-lease.js'
 import { fakeWazo, made } from '../../../packages/provider-wazo/test/fake-wazo.js'
@@ -59,6 +61,7 @@ const fakeVoicemail = () => {
   /** How many mailboxes the next synchronisations say Wazo refused; how many synchronisations were asked. */
   let refused = 0
   let tries = 0
+  let graceDays = 7
   /** What the next synchronisations hold back, and the `release` each one was given. */
   let heldBack: VoicemailSync['heldBack']
   const releases: string[] = []
@@ -80,8 +83,15 @@ const fakeVoicemail = () => {
   /** The id of the mailbox at each extension (`box-<extension>-<holder>`), as the events name it. */
   const boxIds = new Map<string, string>()
   const mine = (o: VoicemailOwner) => holders.get(o.extension) === o.userId
+  const resultOf = ({ park, remove }: VoicemailHeldBack, released: boolean) => {
+    const part = (n: number) => (released ? { count: n } : { count: 0, reason: 'changed' as const })
+    return { ...(park !== undefined ? { park: part(park) } : {}), ...(remove !== undefined ? { remove: part(remove) } : {}) }
+  }
   const vm: VoicemailProvider = {
     id: 'fake-wazo',
+    get graceDays() {
+      return graceDays
+    },
     getStatus: () => (answered ? 'CONNECTED' : 'DISCONNECTED'),
     getStatusReason: () => (answered ? undefined : 'voicemail server not reached'),
     probe: async () => reached(),
@@ -126,7 +136,7 @@ const fakeVoicemail = () => {
       for (const ext of [...boxIds.keys()]) if (!holders.has(ext)) boxIds.delete(ext)
       for (const h of list) boxIds.set(h.extension, `box-${h.extension}-${h.userId}`)
       await after?.()
-      return { boxes: list.map(h => ({ extension: h.extension, mailbox: boxOf(h.userId) })), failed: refused, ...(held ? { heldBack: held } : {}), ...(released ? { released: true } : {}) }
+      return { boxes: list.map(h => ({ extension: h.extension, mailbox: boxOf(h.userId) })), failed: refused, ...(held ? { heldBack: held } : {}), ...(released ? { released: true } : {}), ...(options.release ? { result: resultOf(options.release, released) } : {}) }
     },
     mailboxIsOf: (mailbox, userId) => mailbox === boxOf(userId),
     // With the mailbox of an event: that very mailbox must be the one at the extension, the person's (as provider-wazo).
@@ -228,6 +238,7 @@ const fakeVoicemail = () => {
     refuse: (n: number) => void (refused = n),
     tries: () => tries,
     down: (d: boolean) => void (down = d),
+    grace: (days: number) => void (graceDays = days),
     hold: () => {
       let open!: () => void
       gate = new Promise<void>(resolve => (open = resolve))
@@ -353,7 +364,7 @@ const sipServer = (withMailboxes = true, access?: boolean | 'error', db?: Voicem
   return { factory, given, withdrawn, asked, order, hooks, writes, errors, withdraw, lines: () => lines, linesTold, linesHook, flows: () => flowRoutes, flowsTold, flowsHook, groups }
 }
 
-const setup = async (opts: { withMailboxes?: boolean; access?: boolean | 'error'; voicemail?: boolean | 'other-tenant'; roster?: Roster; store?: MemoryStore; slow?: boolean; retentionDays?: number; purgeMs?: number; syncMs?: number; hub?: boolean; accessCacheMs?: number; changeMs?: number; alertMs?: number; mapped?: boolean; db?: VoicemailBoxes; erasureLimiter?: RateLimiter; voicemailProvider?: VoicemailProvider; retryMs?: number[] } = {}) => {
+const setup = async (opts: { withMailboxes?: boolean; access?: boolean | 'error'; voicemail?: boolean | 'other-tenant'; roster?: Roster; store?: ReplicaStore; slow?: boolean; retentionDays?: number; purgeMs?: number; syncMs?: number; hub?: boolean; accessCacheMs?: number; changeMs?: number; alertMs?: number; mapped?: boolean; db?: VoicemailBoxes; erasureLimiter?: RateLimiter; voicemailProvider?: VoicemailProvider; retryMs?: number[] } = {}) => {
   process.env.AUTH_MODE = 'dev'
   const store = opts.store ?? new MemoryStore()
   if (opts.mapped !== false) {
@@ -400,9 +411,9 @@ const setup = async (opts: { withMailboxes?: boolean; access?: boolean | 'error'
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
 /** Another Gateway takes the lease of the mailboxes of A (a greater weight: at once). */
-const steal = (store: MemoryStore) => store.takeWebhookLease(voicemailRole('A'), 'gw_other', 60_000, 99)
+const steal = (store: ReplicaStore) => store.takeWebhookLease(voicemailRole('A'), 'gw_other', 60_000, 99)
 /** A change of holder marked by another Gateway (VOICEMAIL_CHANGED): the one that writes the mailboxes synchronises. */
-const changed = (store: MemoryStore) => store.putOperatorState('A', 'voicemail:changed', { at: `${Date.now()}-${Math.random()}` })
+const changed = (store: ReplicaStore) => store.putOperatorState('A', 'voicemail:changed', { at: `${Date.now()}-${Math.random()}` })
 
 const person = (id: string, extension: string): Person => ({ id, displayName: `Person ${id}`, numbers: [{ type: 'extension', number: extension }] })
 
@@ -490,6 +501,8 @@ const massGoneThroughTheGateway = async (db?: VoicemailBoxes, then: 'release' | 
     expect((await app.inject({ method: 'POST', url: '/api/v1/admin/voicemail/release', headers: as('root'), payload: { park: 4, of: 6 } })).statusCode).toBe(202)
     await until('set aside', () => wazo.state.voicemails.filter(v => v.name.startsWith('TwakePhone aside ')).length === 4, 5_000)
     await until('no longer reached', () => reached().join() === '201,202', 5_000)
+    await until('recorded', async () => !!(await store.getOperatorState('A', 'voicemail:releases')), 5_000)
+    expect(await store.getOperatorState('A', 'voicemail:releases')).toEqual([expect.objectContaining({ applied: true, result: { park: { count: 4 } } })])
     expect(messagesOf('p3')).toHaveLength(1)
     expect(await store.listOperatorState('A', 'voicemail:erase:')).toEqual([])
     // It was wrong for one of them: listed again, theirs again, messages and all.
@@ -502,6 +515,32 @@ const massGoneThroughTheGateway = async (db?: VoicemailBoxes, then: 'release' | 
   }
   await app.close()
   for (const state of made.splice(0)) expect(state.denied).toEqual([])
+}
+
+/** A release asked, and read, on a Gateway without a voicemail server, while the one that writes the mailboxes cannot reach its own. */
+const releaseWhileDown = async (store: ReplicaStore, otherStore: ReplicaStore) => {
+  const { app, wazo, sip } = await setup({ store, changeMs: 30 })
+  const without = await setup({ store: otherStore, voicemail: false, mapped: false })
+  type Seen = { heldBack?: object; release?: { waitingFor?: string }; releases?: object[] }
+  const read = async (): Promise<Seen> => (await without.app.inject({ url: '/api/v1/admin/voicemail', headers: without.as('root') })).json()
+  await until('the mailboxes', () => sip.given.length >= 2)
+  wazo.holdBack({ park: 3, of: 4 })
+  await changed(store)
+  await until('held back', async () => !!(await read()).heldBack, 5_000)
+  wazo.down(true)
+  expect((await without.app.inject({ method: 'POST', url: '/api/v1/admin/voicemail/release', headers: without.as('root'), payload: { park: 3, of: 4 } })).statusCode).toBe(202)
+  await until('waiting for the server', async () => (await read()).release?.waitingFor === 'voicemail-server', 5_000)
+  expect((await read()).releases).toBeUndefined()
+  wazo.down(false)
+  await until('done', async () => !!(await read()).releases, 5_000)
+  const seen = await read()
+  expect(seen.release).toBeUndefined()
+  // The rounds that only failed to read it changed nothing: not a release applied in part.
+  expect(seen.releases).toEqual([expect.objectContaining({ applied: true, result: { park: { count: 3 } } })])
+  expect(seen.releases![0]).not.toHaveProperty('interrupted')
+  expect(await store.getOperatorState('A', 'voicemail:release-waiting')).toBeUndefined()
+  await without.app.close()
+  await app.close()
 }
 
 const message = (id: string, over: Partial<Voicemail> = {}): Voicemail => ({ id, from: '101', fromName: 'Alice Martin', receivedAt: '2026-10-18T02:12:04.000Z', durationSec: 7, unread: true, ...over })
@@ -793,6 +832,19 @@ describe('the mailboxes (step 11a)', () => {
     await changed(store)
     await until('told again', async () => (await told()).length === 2)
     expect((await told()).sort()).toEqual([['held-back', 4, 6], ['held-back-remove', 5, undefined]].sort())
+    await app.close()
+  })
+
+  it.each([
+    [30, false, /each without a message left/],
+    [0, true, /with their messages/]
+  ])('says whether the mailboxes a removal waits for can still contain messages (%i days of retention)', async (retentionDays, removeWithMessages, effect) => {
+    const { app, as, wazo, sip, store } = await setup({ changeMs: 30, retentionDays })
+    await until('the mailboxes', () => sip.given.length >= 2)
+    wazo.holdBack({ remove: 3, of: 4 })
+    await changed(store)
+    await until('held back', async () => !!(await store.getOperatorState('A', 'voicemail:held')))
+    expect((await app.inject({ url: '/api/v1/admin/voicemail', headers: as('root') })).json()).toMatchObject({ heldBack: { remove: 3, removeWithMessages }, effect: { remove: expect.stringMatching(effect) } })
     await app.close()
   })
 
@@ -1300,15 +1352,36 @@ describe('the mailboxes, with several Gateways', () => {
     await until('the release', () => wazo.releases.includes(JSON.stringify({ park: 3, of: 4 })))
     await until('nothing held', () => (void held().then(h => (seen = h)), !seen.heldBack && !seen.release))
     expect(wazo.releases.filter(r => r)).toHaveLength(1)
-    expect(seen.releases).toEqual([expect.objectContaining({ park: 3, of: 4, by: 'root', applied: true })])
+    expect(seen.releases).toEqual([expect.objectContaining({ park: 3, of: 4, by: 'root', applied: true, result: { park: { count: 3 } } })])
     // Another mass appears; a release asked for it finds yet another at the next round: not applied, held again, said.
     wazo.holdBack({ park: 4, of: 5 })
     await until('held back again', () => (void held().then(h => (seen = h)), !!seen.heldBack))
     wazo.foundAtRelease({ park: 5, of: 5 })
     expect((await app.inject({ method: 'POST', url: '/api/v1/admin/voicemail/release', headers: as('root'), payload: { park: 4, of: 5 } })).statusCode).toBe(202)
     await until('the release used', () => (void held().then(h => (seen = h)), (seen.releases?.length ?? 0) === 2))
-    expect(seen.releases![0]).toMatchObject({ park: 4, of: 5, applied: false })
+    expect(seen.releases![0]).toMatchObject({ park: 4, of: 5, applied: false, result: { park: { count: 0, reason: 'changed' } } })
     await until('held back with what it found', () => (void held().then(h => (seen = h)), (seen.heldBack)?.park === 5))
+    await app.close()
+  })
+
+  it('says a release waits for the voicemail server while it does not answer, on every Gateway, and what it did once it answers', async () => {
+    const store = new MemoryStore()
+    await releaseWhileDown(store, store)
+  })
+  it('promises no time to come back when mailboxes set aside are kept none', async () => {
+    const store = new MemoryStore()
+    const { app, as, wazo, sip } = await setup({ store, changeMs: 30 })
+    await until('the mailboxes', () => sip.given.length >= 2)
+    wazo.grace(0)
+    wazo.holdBack({ park: 3, of: 4 })
+    await changed(store)
+    const read = async () => (await app.inject({ url: '/api/v1/admin/voicemail', headers: as('root') })).json<{ heldBack?: { graceDays?: number }; effect?: { park: string } }>()
+    await until('held back', async () => !!(await read()).heldBack, 5_000)
+    const seen = await read()
+    expect(seen.heldBack!.graceDays).toBe(0)
+    expect(seen.effect!.park).toMatch(/no time kept for a return.*another confirmation/)
+    const res = await app.inject({ method: 'POST', url: '/api/v1/admin/voicemail/release', headers: as('root'), payload: { park: 3, of: 4 } })
+    expect(res.json<{ effect: { park: string } }>().effect.park).toBe(seen.effect!.park)
     await app.close()
   })
 
@@ -1619,7 +1692,9 @@ describe('the mailboxes, at the junction with the providers', () => {
     expect((await release(without)).statusCode).toBe(202)
     let seen = await read(without)
     expect(seen.releases).toHaveLength(20)
-    expect(seen.releases![0]).toMatchObject({ park: 4, of: 5, applied: false, replaced: true })
+    expect(seen.releases![0]).toMatchObject({ park: 4, of: 5, applied: false, replaced: true, result: { park: { count: 0, reason: 'replaced' } } })
+    // Recorded before the parts were: as it was, nothing said of them.
+    expect(seen.releases![1]).not.toHaveProperty('result')
     expect(seen.releases![1]!.at).toBe(`${day(20)}T00:00:00.000Z`)
     expect(seen.releases![19]!.at).toBe(`${day(2)}T00:00:00.000Z`)
     await without.app.close()
@@ -1634,10 +1709,13 @@ describe('the mailboxes, at the junction with the providers', () => {
     await until('held back', async () => !!(await app.inject({ url: '/api/v1/admin/voicemail', headers: as('root') })).json<{ heldBack?: unknown }>().heldBack)
     await sleep(100)
     wazo.foundAtRelease({ park: 5, of: 5 })
-    wazo.failNext(1)
+    wazo.duringSync(async () => {
+      wazo.duringSync(undefined)
+      throw new Error('voicemail server not reached')
+    })
     expect((await app.inject({ method: 'POST', url: '/api/v1/admin/voicemail/release', headers: as('root'), payload: { park: 4, of: 5 } })).statusCode).toBe(202)
     await until('the release recorded', async () => ((seen = (await app.inject({ url: '/api/v1/admin/voicemail', headers: as('root') })).json()), (seen.releases?.length ?? 0) === 1), 5_000)
-    expect(seen.releases![0]).toMatchObject({ park: 4, of: 5, applied: false, interrupted: true })
+    expect(seen.releases![0]).toMatchObject({ park: 4, of: 5, applied: false, interrupted: true, result: {} })
     await app.close()
   })
 })
@@ -1688,6 +1766,14 @@ if (process.env.TEST_DATABASE_URL) {
       await massGoneThroughTheGateway(db())
       // The two kept, and the one listed again after the release, at their own mailbox.
       expect((await rows()).map(r => r.split('>')[0])).toEqual(['201', '202', '204'])
+    }, 15_000)
+
+    it('says what came of a release to two Gateways that share a PostgreSQL store', async () => {
+      const [a, b] = [new PgStore(process.env.TEST_DATABASE_URL!), new PgStore(process.env.TEST_DATABASE_URL!)]
+      await a.migrate()
+      await releaseWhileDown(a, b)
+      await a.close()
+      await b.close()
     }, 15_000)
 
     it("never lets a round of one Gateway undo another Gateway's withdrawal made between its last read of the holders and its write", async () => {

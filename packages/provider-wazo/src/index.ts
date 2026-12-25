@@ -366,6 +366,7 @@ export class WazoVoicemail implements VoicemailProvider {
   private readonly log: WazoLogger
   private readonly now: () => number
   private readonly graceMs: number
+  readonly graceDays: number
   private readonly maxMessages: number
   /** The longest a message lasts, in seconds (maxsecs of each mailbox). */
   readonly maxMessageSec: number
@@ -427,6 +428,7 @@ export class WazoVoicemail implements VoicemailProvider {
     this.writeMs = positive(config.writeTimeoutMs, 10_000, 'writeTimeoutMs')
     this.graceMs = config.graceMs ?? 7 * DAY_MS
     if (!Number.isFinite(this.graceMs) || this.graceMs < 0) throw new Error('Wazo provider: graceMs is 0 or more')
+    this.graceDays = this.graceMs / DAY_MS
   }
 
   getStatus(): ProviderStatus {
@@ -862,7 +864,17 @@ export class WazoVoicemail implements VoicemailProvider {
     boxes.sort((a, b) => a.extension.localeCompare(b.extension))
     this.lastBoxes = boxes
     this.lastPeople = people
-    return { boxes, failed, ...(heldBack ? { heldBack } : {}), ...(parkReleased || removeReleased ? { released: true } : {}) }
+    const part = (named: number | undefined, count: number, released: boolean) =>
+      named === undefined ? undefined : { count, ...(count === named ? {} : { reason: released ? ('refused' as const) : ('changed' as const) }) }
+    const park = part(release?.park, counts.aside, parkReleased)
+    const remove = part(release?.remove, counts.removed, removeReleased)
+    return {
+      boxes,
+      failed,
+      ...(heldBack ? { heldBack } : {}),
+      ...(parkReleased || removeReleased ? { released: true } : {}),
+      ...(release ? { result: { ...(park ? { park } : {}), ...(remove ? { remove } : {}) } } : {})
+    }
   }
 
   /** The ids of the messages of a mailbox, as wazo-calld lists them (none when it has no spool yet). */
