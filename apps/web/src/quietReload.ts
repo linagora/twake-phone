@@ -26,6 +26,19 @@ const rememberReload = (build: string) => {
 }
 
 /**
+ * Whether nothing on this page would be lost: no field filled (by the keyboard or the keypad), nothing open over the
+ * page, no message playing, and the person was not last in the contacts or the feedback form, whose fields cannot be
+ * seen from here. The settings and the administration hold choices not saved yet that do not show: never there.
+ */
+export const isLeftAlone = () =>
+  !/^\/(settings|admin)(\/|$)/.test(window.location.pathname) &&
+  document.activeElement?.tagName !== 'IFRAME' &&
+  !document.activeElement?.shadowRoot &&
+  ![...document.querySelectorAll<HTMLInputElement>('input:not([type="range"]), textarea')].some(field => field.value) &&
+  ![...document.querySelectorAll('[role="dialog"], [role="menu"]')].some(open => !open.closest('[data-testid="new-version-dialog"]')) &&
+  ![...document.querySelectorAll('audio')].some(audio => !audio.paused)
+
+/**
  * Reloads a page that runs another build than the one served, once `isFree` says that nothing would be lost. It looks
  * when the page is shown or hidden and when the event stream opens. Any doubt (no answer, a sign-in that would need
  * the person) leaves the page as it is until the next of these.

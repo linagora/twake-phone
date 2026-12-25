@@ -1074,6 +1074,33 @@ try {
     await reloaded
     await page.unroute(/version\.json/)
   })
+  await step('a hidden tab moves to the new build by itself, but keeps a number typed', async () => {
+    await page.clock.install()
+    // The shortest wait: with this clock five minutes ahead, the page would refuse its new sign-in as too old.
+    await page.addInitScript(() => {
+      Math.random = () => 0
+    })
+    await page.route(/version\.json/, route => route.fulfill({ json: { build: 'newer' } }))
+    await page.goto(appOrigin)
+    const number = page.getByLabel('Number to call')
+    await number.fill('201')
+    await page.evaluate(() => {
+      window.firstLoad = true
+      Object.defineProperty(document, 'hidden', { get: () => true })
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    const minute = async () => {
+      await page.clock.fastForward(60_000)
+      await new Promise(r => setTimeout(r, 200))
+    }
+    for (let i = 0; i < 3; i++) await minute()
+    expectEqual(await page.evaluate(() => window.firstLoad), true, 'the page with a number typed')
+    await number.fill('')
+    const reloaded = page.waitForEvent('load')
+    await minute()
+    await reloaded
+    await page.unroute(/version\.json/)
+  })
   await step('the built app ran under its Content Security Policy without a violation', async () => {
     // For a host that sends no header, the build writes a CSP in the page; the app's server sends its own alone.
     const built = readFileSync(new URL('../dist/index.html', import.meta.url), 'utf8')

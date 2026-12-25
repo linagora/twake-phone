@@ -530,3 +530,12 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Why: this page shows nothing between two calls, so nobody can be told to reload it, and nothing is lost when it does. The wait spreads the registrations of everyone who has the page open when a version is deployed. The frame keeps the right to ring that a click in the app around it gave.
 - Scope: `apps/web/src/quietReload.ts`, `apps/web/src/components/NewVersion.tsx`.
 - Limit: not in Safari, where the sound after such a reload was not measured. This window does not ring while it reloads.
+
+## 2026-12-25, [UX] A hidden page moves to a new version by itself
+
+- Decision: a page of the app hidden for at least a minute reloads by itself once a newer build is served, under the rules of the calls in the bar (its own wait, the build checked again, the sign-in renewed without a word, once per build). The dialog that offers the reload stays for a page on screen. "Not now" closes the dialog only.
+- It waits while something would be lost: a call, going on or being placed, a field filled, a dialog or a menu open, a message playing, or the person last in the contacts or in the feedback form.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: a page left open for days kept the version it was loaded with, and what it does not know yet it cannot say.
+- Scope: `apps/web/src/quietReload.ts`, `apps/web/src/components/NewVersion.tsx`.
+- Limit: never in the settings and the administration, where a choice not saved yet does not show. Only in Chromium: after such a reload Firefox does not ring until the next click, and Safari was not measured. These pages keep the dialog.
