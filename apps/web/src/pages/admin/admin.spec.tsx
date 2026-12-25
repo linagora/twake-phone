@@ -396,10 +396,10 @@ describe('the administration screens (step 7)', () => {
     }))
     admin({ listAlerts })
     await render('/admin/alerts', <Alerts />)
-    expect(text()).toContain('Des boîtes vocales que le serveur de messagerie refuse toujours de créer ou de modifier (combien) : 2')
+    expect(text()).toContain('Des boîtes vocales que le serveur de messagerie vocale refuse toujours de créer ou de modifier (combien) : 2')
     expect(text()).toContain("Les appelants sans numéro ont atteint leur plafond d'appels simultanés vers cette boîte : 5 pour 5")
     // A set-aside held back: who waits for a mailbox, and the voicemail off for everyone, said.
-    expect(text()).toContain("(le temps de la retenue ne compte pas) : 6 pour 6 ; 6 nouveau(x) titulaire(s) sans boîte jusqu'à la levée ; messagerie coupée pour tout le tenant : aucun poste ne joint de boîte")
+    expect(text()).toContain("(le temps de la retenue ne compte pas) : 6 pour 6 ; 6 nouveau(x) titulaire(s) sans boîte jusqu'à la levée ; messagerie vocale coupée pour tout le tenant : aucun poste ne joint de boîte")
     const causes = [...host.querySelectorAll('option')].map(o => o.value)
     for (const param of ['sync-failing', 'flows-failing', 'sync-fenced', 'boxes-refused', 'hidden-calls', 'hidden-hour', 'hidden-all', 'calls-all', 'held-back', 'held-back-remove']) expect(causes).toContain(param)
   })
@@ -561,7 +561,7 @@ describe('the administration screens (step 7)', () => {
     const line = $('[aria-label="Lignes chez l\'opérateur"]')?.textContent
     expect(line).toContain('Ligne 0033199000100 : renvoi sur indisponibilité vers +33 6 39 98 00 01 ; renvoi après 150 s sans réponse vers +33 6 39 98 00 01 · renvoi de repli en place')
     expect(line).toContain("changé chez l'opérateur, remis en place le")
-    expect(line).toContain('Ligne 0033199000200 : renvoi sur indisponibilité vers la messagerie ; renvoi après 30 s sans réponse vers +33 6 39 98 00 02 · renvoi réglé hors de la plateforme')
+    expect(line).toContain('Ligne 0033199000200 : renvoi sur indisponibilité vers la messagerie vocale ; renvoi après 30 s sans réponse vers +33 6 39 98 00 02 · renvoi réglé hors de la plateforme')
     expect(line).toContain("Ligne 0033199000300 : aucun renvoi · l'opérateur n'a pas gardé ce réglage : enregistrez le trunk pour réessayer")
     expect(line).toContain('Ligne 0033199000400 : aucun renvoi · deux trunks demandent deux renvois différents sur cette ligne')
     const records = $('[aria-labelledby="operator"]')?.textContent
@@ -590,7 +590,7 @@ describe('the administration screens (step 7)', () => {
     // A first fallback: what OVH has on the line now, read and shown, replaced on the administrator's word (review 10b,
     // n°13), and said once read (second review n°17).
     expect(readOperatorLines).toHaveBeenCalledWith(['0033199000100'])
-    expect($('[aria-label="Réglé chez l\'opérateur maintenant"]')?.textContent).toBe('Ligne 0033199000100 : renvoi sur indisponibilité vers la messagerie')
+    expect($('[aria-label="Réglé chez l\'opérateur maintenant"]')?.textContent).toBe('Ligne 0033199000100 : renvoi sur indisponibilité vers la messagerie vocale')
     expect($('[aria-label="Réglé chez l\'opérateur maintenant"]')?.parentElement?.getAttribute('role')).toBe('status')
     // Unavailability by default; on no answer, the delay must leave the 120 s of the inside first.
     expect(($('#trunk-onUnavailable') as HTMLInputElement).checked).toBe(true)
@@ -627,12 +627,12 @@ describe('the administration screens (step 7)', () => {
     await render('/admin/trunks', <Trunks />)
     click($('[aria-label="Supprimer le trunk operator"]'))
     expect($('[role="group"]')?.getAttribute('aria-label')).toBe(
-      "Supprimer le trunk operator et ses numéros directs ? Le renvoi de repli qu'il tient chez l'opérateur sera retiré de ses lignes. Ligne 0033199000100 : ses renvois d'avant la plateforme seront remis (renvoi après 20 s sans réponse vers la messagerie)."
+      "Supprimer le trunk operator et ses numéros directs ? Le renvoi de repli qu'il tient chez l'opérateur sera retiré de ses lignes. Ligne 0033199000100 : ses renvois d'avant la plateforme seront remis (renvoi après 20 s sans réponse vers la messagerie vocale)."
     )
     click(button(host, 'Non, garder'))
     click($('[aria-label="Retirer le renvoi de repli du trunk operator chez l\'opérateur"]'))
     expect($('[role="group"]')?.getAttribute('aria-label')).toBe(
-      "Retirer le renvoi de repli des lignes du trunk operator chez l'opérateur ? La plateforme ne le tiendra plus. Ligne 0033199000100 : ses renvois d'avant la plateforme seront remis (renvoi après 20 s sans réponse vers la messagerie)."
+      "Retirer le renvoi de repli des lignes du trunk operator chez l'opérateur ? La plateforme ne le tiendra plus. Ligne 0033199000100 : ses renvois d'avant la plateforme seront remis (renvoi après 20 s sans réponse vers la messagerie vocale)."
     )
     expect(removeOperatorFallback).not.toHaveBeenCalled()
     click(button(host, 'Oui, retirer'))
@@ -673,7 +673,7 @@ describe('the administration screens (step 7)', () => {
     // Only the line added is read, shown and to be confirmed.
     expect(readOperatorLines).toHaveBeenCalledTimes(1)
     expect(readOperatorLines).toHaveBeenCalledWith(['0033199000200'])
-    expect($('[aria-label="Réglé chez l\'opérateur maintenant"]')?.textContent).toBe('Ligne 0033199000200 : renvoi sur indisponibilité vers la messagerie')
+    expect($('[aria-label="Réglé chez l\'opérateur maintenant"]')?.textContent).toBe('Ligne 0033199000200 : renvoi sur indisponibilité vers la messagerie vocale')
     expect(host.textContent).toContain("Réglé chez l'opérateur maintenant, sur les lignes que ce trunk ne tient pas encore")
     type($('#trunk-operatorNumber'), '06 39 98 00 01')
     await submit($('form'))
@@ -684,7 +684,7 @@ describe('the administration screens (step 7)', () => {
     type($('#trunk-operatorLines'), '0033199000300')
     await settle()
     expect(readOperatorLines).toHaveBeenLastCalledWith(['0033199000300'])
-    expect($('[aria-label="Réglé chez l\'opérateur maintenant"]')?.textContent).toBe('Ligne 0033199000300 : renvoi sur indisponibilité vers la messagerie')
+    expect($('[aria-label="Réglé chez l\'opérateur maintenant"]')?.textContent).toBe('Ligne 0033199000300 : renvoi sur indisponibilité vers la messagerie vocale')
     expect(($('#trunk-replaceConfirmed') as HTMLInputElement).checked).toBe(false)
     // The line dropped loses the forward, said before saving.
     expect(host.textContent).toContain("À l'enregistrement, le renvoi de repli que ce trunk tient sera retiré chez l'opérateur de : 0033199000100.")
@@ -768,7 +768,7 @@ describe('the administration screens (step 7)', () => {
       "Retirer le renvoi de repli des lignes du trunk operator chez l'opérateur ? La plateforme ne le tiendra plus. Ligne 0033199000100 : ses renvois d'avant la plateforme ne sont pas connus, ils ne seront pas remis. Ligne 0033199000200 : ses renvois d'avant la plateforme (renvoi après 20 s sans réponse vers une autre destination) vont où elle ne sait pas écrire, ils ne seront pas remis."
     )
     click(button(host, 'Non, garder'))
-    expect($('[aria-label="Renvois pas encore retirés chez l\'opérateur"]')?.textContent).toContain("Ligne 0033199000900 : ses renvois d'avant la plateforme seront remis (renvoi sur indisponibilité vers la messagerie).")
+    expect($('[aria-label="Renvois pas encore retirés chez l\'opérateur"]')?.textContent).toContain("Ligne 0033199000900 : ses renvois d'avant la plateforme seront remis (renvoi sur indisponibilité vers la messagerie vocale).")
     expect($('[aria-label="Retraits des 7 derniers jours"]')?.textContent).toMatch(/^Ligne 0033199000800 : changée dans le manager de l'opérateur depuis la demande, laissée telle quelle le 17\/10\/2026 .*Ligne 0033199000700 : renvoi retiré le 17\/10\/2026 .*, ses renvois d'avant remis$/)
     // Let go, once confirmed.
     click($('[aria-label="Abandonner le retrait du renvoi de la ligne 0033199000900"]'))
@@ -815,7 +815,7 @@ describe('the administration screens (step 7)', () => {
     await render('/admin/trunks', <Trunks />)
     click($('[aria-label="Retirer le renvoi de repli du trunk operator chez l\'opérateur"]'))
     expect($('[role="group"]')?.getAttribute('aria-label')).toBe(
-      "Retirer les renvois posés chez l'opérateur sur les lignes du trunk operator ? Ceux qu'un autre trunk tient restent. Ligne 0033199000100 : ses renvois d'avant la plateforme seront remis (renvoi après 20 s sans réponse vers la messagerie). Ligne 0033199000200 : ses renvois d'avant la plateforme (renvoi sur indisponibilité vers +33 1 99 00 01 01) ne seront pas remis : ils ramèneraient les appels vers la plateforme."
+      "Retirer les renvois posés chez l'opérateur sur les lignes du trunk operator ? Ceux qu'un autre trunk tient restent. Ligne 0033199000100 : ses renvois d'avant la plateforme seront remis (renvoi après 20 s sans réponse vers la messagerie vocale). Ligne 0033199000200 : ses renvois d'avant la plateforme (renvoi sur indisponibilité vers +33 1 99 00 01 01) ne seront pas remis : ils ramèneraient les appels vers la plateforme."
     )
     click(button(host, 'Non, garder'))
     expect($('[aria-label="Renvois pas encore retirés chez l\'opérateur"]')?.textContent).toContain("ne seront pas remis : ils vont vers un numéro que son trunk n'appelle pas.")
