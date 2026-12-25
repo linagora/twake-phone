@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { TelephonyClient } from '@twake/telephony-client'
+import { MEMBER_INACTIVE, TelephonyClient } from '@twake/telephony-client'
 import type { TelephonyEvent } from '@twake/telephony-types'
 import { useAuth } from './auth/AuthProvider.js'
 import type { AppConfig } from './config.js'
@@ -20,6 +20,8 @@ interface Gateway {
   client: TelephonyClient
   me: Me | null
   meError: string | null
+  /** The platform deleted or disabled this member: the Gateway refuses them until a reload finds them active again. */
+  inactive: boolean
   /** What the Gateway tells as it happens (calls, voicemail); one stream for the whole app. */
   onEvent: (listener: (event: TelephonyEvent) => void) => () => void
   /**
@@ -34,7 +36,8 @@ const GatewayContext = createContext<Gateway | null>(null)
 /** The Gateway client for the signed-in user, plus who the Gateway says they are (extension included). */
 export const GatewayProvider = ({ config, children }: { config: AppConfig; children: ReactNode }) => {
   const { getToken, state } = useAuth()
-  const client = useMemo(() => new TelephonyClient({ baseUrl: config.gatewayUrl, getToken }), [config.gatewayUrl, getToken])
+  const [inactive, setInactive] = useState(false)
+  const client = useMemo(() => new TelephonyClient({ baseUrl: config.gatewayUrl, getToken, onInactive: () => setInactive(true) }), [config.gatewayUrl, getToken])
   const [me, setMe] = useState<Me | null>(null)
   const [meError, setMeError] = useState<string | null>(null)
   const signedIn = state.status === 'signed-in'
@@ -44,6 +47,7 @@ export const GatewayProvider = ({ config, children }: { config: AppConfig; child
       // eslint-disable-next-line react-hooks/set-state-in-effect -- never under Gate (App.tsx mounts this only signed in); mounted elsewhere, a sign-out forgets the user at once
       setMe(null)
       setMeError(null)
+      setInactive(false)
       return
     }
     let cancelled = false
@@ -55,20 +59,23 @@ export const GatewayProvider = ({ config, children }: { config: AppConfig; child
           setMeError(null)
         }
       })
-      .catch((err: Error & { detail?: string }) => {
-        if (!cancelled) setMeError(err.detail ? `${err.message}: ${err.detail}` : err.message)
+      .catch((err: Error & { detail?: string; code?: string }) => {
+        if (cancelled) return
+        if (err.code === MEMBER_INACTIVE) setInactive(true)
+        else setMeError(err.detail ? `${err.message}: ${err.detail}` : err.message)
       })
     return () => {
       cancelled = true
     }
   }, [client, signedIn])
 
-  // The event stream stays open while signed in; each part of the app listens to what concerns it.
+  // The event stream stays open while signed in; each part of the app listens to what concerns it. Closed for a
+  // member no longer active, whichever request said so first.
   const listeners = useRef(new Set<(event: TelephonyEvent) => void>())
   const connectedListeners = useRef(new Set<() => void>())
   const established = useRef(false)
   useEffect(() => {
-    if (!signedIn) return
+    if (!signedIn || inactive) return
     const stop = client.connect(
       event => {
         for (const listener of listeners.current) listener(event)
@@ -87,7 +94,7 @@ export const GatewayProvider = ({ config, children }: { config: AppConfig; child
       established.current = false
       stop()
     }
-  }, [client, signedIn])
+  }, [client, signedIn, inactive])
   const onEvent = useCallback((listener: (event: TelephonyEvent) => void) => {
     listeners.current.add(listener)
     return () => void listeners.current.delete(listener)
@@ -98,7 +105,7 @@ export const GatewayProvider = ({ config, children }: { config: AppConfig; child
     return () => void connectedListeners.current.delete(listener)
   }, [])
 
-  const value = useMemo(() => ({ client, me, meError, onEvent, onConnected }), [client, me, meError, onEvent, onConnected])
+  const value = useMemo(() => ({ client, me, meError, inactive, onEvent, onConnected }), [client, me, meError, inactive, onEvent, onConnected])
   return <GatewayContext.Provider value={value}>{children}</GatewayContext.Provider>
 }
 

@@ -9,6 +9,7 @@ import { ReportingProvider } from './feedback.js'
 import { GatewayProvider } from './gateway.js'
 import { I18nProvider, useT } from './i18n/useT.js'
 import { CenteredPage } from './components/CenteredPage.js'
+import { ActiveOnly } from './components/Inactive.js'
 import { Layout } from './components/Layout.js'
 import { Admin } from './pages/admin/Admin.js'
 import { Alerts } from './pages/admin/Alerts.js'
@@ -59,7 +60,7 @@ const Gate = ({ config }: { config: AppConfig }) => {
           <AlertProvider>
             <BrowserRouter>
               <Routes>
-                <Route element={<Layout />}>
+                <Route element={<ActiveOnly><Layout /></ActiveOnly>}>
                   <Route index element={<Phone contactsUrl={config.contactsUrl} />} />
                   <Route path="recents" element={<Recents />} />
                   <Route path="voicemail" element={<VoicemailPage />} />
