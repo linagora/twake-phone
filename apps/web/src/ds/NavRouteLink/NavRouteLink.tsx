@@ -15,6 +15,8 @@ export const NavRouteLink = styled(NavLink)(({ theme }) => ({
   lineHeight: 1.375,
   color: theme.vars?.palette.text.primary,
   textDecoration: 'none',
+  overflowWrap: 'anywhere',
+  hyphens: 'auto',
   display: 'flex',
   alignItems: 'center',
   '&.active': {
@@ -28,7 +30,9 @@ export const NavRouteLink = styled(NavLink)(({ theme }) => ({
     padding: 0,
     textAlign: 'center',
     fontSize: theme.typography.pxToRem(11),
-    lineHeight: '12px',
+    lineHeight: 1,
+    // Six names side by side on 320 px, whatever the size of text chosen in the browser, in a bar of a fixed height.
+    '& span': { fontSize: 'min(0.75rem, 3.4vw, 16px)' },
     '&.active': {
       color: theme.vars?.palette.text.primary,
       '& svg, & span': { color: theme.vars?.palette.text.primary }

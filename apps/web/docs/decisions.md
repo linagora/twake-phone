@@ -452,3 +452,11 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - A member who is no longer active still gets their own screen, whatever `/me` said before.
 - Why: "not connected" reads as a breakdown that will pass. A suspension only ends when the organisation has seats again.
 - Scope: `apps/web` (`gateway.tsx`, `softphone.tsx`, `pages/Dialer.tsx`, `pages/Voicemail.tsx`, `components/StatusMenu.tsx`, the texts).
+
+## 2026-12-25, [UX] The names of the links stay whole on 320 px and with a large text
+
+- Decision: under 360 px, the names of the bottom bar get a little smaller (10.9 px on 320 px), so that the six links of an administrator are whole. With a large text chosen in the browser, they grow up to 16 px and never wider than the screen.
+- In the side menu of a large screen, a name too long for the menu goes on to a second line, cut between syllables where the browser knows the language.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: the sixth link was cut on 320 px, and three links were out of the screen with a text at 200 %.
+- Scope: `apps/web` (`ds/NavRouteLink`, `components/Layout.tsx`).
