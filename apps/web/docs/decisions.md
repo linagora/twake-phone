@@ -498,3 +498,11 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: with a slow service, a title alone reads as an empty list.
 - Scope: `apps/web` (`components/Loading.tsx`, `pages/Recents.tsx`, `pages/Voicemail.tsx`).
+
+## 2026-12-25, [UX] The end of a suspension brings the settings back
+
+- Decision: when an organisation is no longer suspended, an open page asks again for the status of the person, the forward of calls and what the dialer can call. This is the one exception to "The settings and the dialer ask again until they have an answer" (2026-12-25), where an answer is final.
+- The forward of calls already on screen stays through the suspension, with what is typed in it.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: a suspended organisation is told it has none of these. A page opened then missed them until a reload.
+- Scope: `apps/web` (`useUntilRead.ts`, `presence.tsx`).

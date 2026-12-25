@@ -10,11 +10,12 @@ import { PresenceProvider } from './presence.js'
 
 const { gateway, listeners } = vi.hoisted(() => {
   const listeners = new Set<(event: unknown) => void>()
+  const me: { id: string; displayName: string; extension: string; phone?: 'suspended' } = { id: 'alice', displayName: 'Alice Martin', extension: '101' }
   return {
     listeners,
     gateway: {
       client: { getPresence: vi.fn(), setPresence: vi.fn() },
-      me: { id: 'alice', displayName: 'Alice Martin', extension: '101' },
+      me,
       onEvent: (listener: (event: unknown) => void) => (listeners.add(listener), () => void listeners.delete(listener)),
       onConnected: vi.fn((listener: () => void) => (listener(), () => {}))
     }
@@ -81,6 +82,20 @@ describe('the status shared by the app', () => {
     gateway.client.getPresence.mockRejectedValue(Object.assign(new Error('404'), { status: 404 }))
     await mount()
     expect(host.querySelector('#availability')).toBeNull()
+  })
+
+  it('reads the status again once the organisation is no longer suspended', async () => {
+    const { me } = gateway
+    gateway.me = { ...me, phone: 'suspended' }
+    gateway.client.getPresence.mockRejectedValueOnce(Object.assign(new Error('404'), { status: 404 }))
+    // The live connection opened before: nothing but the end of the suspension asks again.
+    gateway.onConnected.mockImplementation(() => () => {})
+    await mount()
+    expect(host.querySelector('#availability')).toBeNull()
+    gateway.me = me
+    await mount()
+    expect(shown()).toBe('Votre statut : Disponible')
+    gateway.onConnected.mockImplementation((listener: () => void) => (listener(), () => {}))
   })
 
   it('reads the status even when the live connection never opens', async () => {
