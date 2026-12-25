@@ -272,6 +272,34 @@ describe('the Messagerie vocale page', () => {
     expect(document.activeElement).toBe(host.querySelector('h1'))
   })
 
+  it('keeps the messages and the one being played through an outage, and says they may be out of date until the next good read', async () => {
+    lists = [[v('a', at)]]
+    await render()
+    await click('a', 'voicemail.listenTo')
+    const audio = host.querySelector('[data-testid="voicemail-audio"]')
+    expect(audio).not.toBeNull()
+    listVoicemails.mockRejectedValueOnce(Object.assign(new Error('Gateway 503 on /voicemails'), { status: 503 }))
+    connected()
+    await flush()
+    expect(ids()).toEqual(['a'])
+    expect(host.querySelector('[data-testid="voicemail-audio"]')).toBe(audio)
+    expect(host.querySelector('[role="alert"]')!.textContent).toContain('error.outOfDate')
+    connected()
+    await flush()
+    expect(host.querySelector('[data-testid="voicemail-audio"]')).toBe(audio)
+    expect(host.querySelector('[role="alert"]')).toBeNull()
+  })
+
+  it('shows no messages any more once they are refused', async () => {
+    lists = [[v('a', at)]]
+    await render()
+    listVoicemails.mockRejectedValueOnce(Object.assign(new Error('Gateway 403 on /voicemails'), { status: 403 }))
+    connected()
+    await flush()
+    expect(ids()).toEqual([])
+    expect(host.querySelector('[role="alert"]')!.textContent).toContain('voicemail.error')
+  })
+
   it('plays the message asked last, not the answer that came last', async () => {
     lists = [[v('b', '2026-10-18T02:13:00.000Z'), v('a', at)]]
     let slow!: (b: Blob) => void
