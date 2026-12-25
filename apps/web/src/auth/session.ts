@@ -11,6 +11,8 @@ export interface Session {
   adopt: (login: SignInResult, onRenewed?: (login: SignInResult) => void) => void
   /** The bearer for the Gateway. `refused`: the one it answered 401 to, renewed whatever its age. */
   getToken: (refused?: string) => Promise<string>
+  /** Whether the person would be signed in again without a word, tried by a renewal: a failure asks nothing of them. */
+  renewNow: () => Promise<boolean>
   /** Another window signed out: nothing is renewed any more. */
   end: (onEnded: () => void) => void
   /** While a call goes on, `onLoginRequired` and `onEnded` wait for its end: both stop the softphone. */
@@ -65,6 +67,19 @@ export const createSession = (onLoginRequired: () => void): Session => {
     tellRenewed?.(login)
   }
 
+  const renewOnce = () =>
+    (renewal ??= renew().finally(() => {
+      renewal = undefined
+    }))
+
+  const renewNow = () =>
+    over
+      ? Promise.resolve(false)
+      : renewOnce().then(
+          () => true,
+          () => false
+        )
+
   const getToken = async (refused?: string) => {
     const token = getAccessToken()
     if (refused && refused === token && Date.now() - renewedAt < RENEWED_RECENTLY_MS) return token
@@ -72,15 +87,13 @@ export const createSession = (onLoginRequired: () => void): Session => {
     const works = token !== undefined && token !== refusedToken && Date.now() < expiresAt
     if (works && Date.now() < expiresAt - RENEW_BEFORE_MS) return token
     if (over) throw new LoginRequiredError(window.location.pathname)
-    renewal ??= renew().finally(() => {
-      renewal = undefined
-    })
+    const renewed = renewOnce()
     if (works) {
-      renewal.catch(() => undefined)
+      renewed.catch(() => undefined)
       return token
     }
     try {
-      await renewal
+      await renewed
     } catch (err) {
       // Once: a second sign-in would replace the first one, already on its way.
       if (err instanceof LoginRequiredError && !over) end(onLoginRequired)
@@ -94,5 +107,5 @@ export const createSession = (onLoginRequired: () => void): Session => {
     tellWhenIdle()
   }
 
-  return { adopt, getToken, end, setInCall }
+  return { adopt, getToken, renewNow, end, setInCall }
 }
