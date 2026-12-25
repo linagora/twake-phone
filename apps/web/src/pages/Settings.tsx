@@ -167,17 +167,17 @@ export const Settings = ({ config }: { config: AppConfig }) => {
       <SettingsSection id="account" title={t('settings.account')}>
         <Stack direction="row" spacing={2} className="u-flex-items-center">
           <PersonAvatar name={name} {...(user?.email ? { email: user.email } : {})} {...(avatarUrl ? { avatarUrl } : {})} />
-          <div className="u-ellipsis">
-            <Typography component="p" noWrap>
+          <div style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+            <Typography component="p">
               <strong>{name}</strong>
             </Typography>
             {user?.email ? (
-              <Typography variant="body2" color="textSecondary" component="p" noWrap>
+              <Typography variant="body2" color="textSecondary" component="p">
                 {user.email}
               </Typography>
             ) : null}
             {me ? (
-              <Typography variant="body2" color="textSecondary" component="p" noWrap>
+              <Typography variant="body2" color="textSecondary" component="p">
                 {me.extension ? t('auth.extension', { extension: me.extension }) : t('auth.noExtension')}
               </Typography>
             ) : null}

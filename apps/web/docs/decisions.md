@@ -506,3 +506,11 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: a suspended organisation is told it has none of these. A page opened then missed them until a reload.
 - Scope: `apps/web` (`useUntilRead.ts`, `presence.tsx`).
+
+## 2026-12-25, [UI] More room for the names on a small screen
+
+- Decision: on a small screen the messages of the voicemail start under the page title, as the recent calls do, and the room beside the picture of a person is 16px in both lists.
+- In the settings, the name and the address of the person wrap instead of being cut.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: at 320 px, the picture, the play button and the empty room around them took half of the line.
+- Scope: `apps/web` (`RowAvatar.tsx`, `Voicemail.tsx`, `Settings.tsx`).
