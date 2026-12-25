@@ -1990,6 +1990,12 @@ describe.skipIf(!hasEnvsubst)('docker/opensips', () => {
     for (const v of ['', '59', '100001', '1e3', 'x']) expect(render({ TRUNK_DENSITY: v }).status, v).toBe(v ? 1 : 0)
   })
 
+  it('reads a long message of a browser in up to 64 pieces, on both WebSocket sockets', () => {
+    const { cfg } = render()
+    expect(cfg).toContain('modparam("proto_ws", "ws_max_msg_chunks", 64)')
+    expect(cfg).toContain('modparam("proto_wss", "wss_max_msg_chunks", 64)')
+  })
+
   it('counts the requests of each phone by the address and port it sends from, before it answers any, and never those of the other sockets', () => {
     const { cfg } = render({ PHONE_DENSITY: '40' })
     const main = cfg.slice(cfg.indexOf('\nroute {'))

@@ -142,3 +142,17 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: without a proxy nothing else knows the address, and an office behind one address shares it, so the value is far above a phone's 60. Behind a proxy every phone has the proxy's address, so the count stays off there (the test stack and the pilot kit, which has Caddy in front). A pass over the cache locks one bucket at a time, and no key relies on the long period: an expired key is replaced when it is read or counted again.
 - Scope: the main route, `entrypoint.sh`.
+
+## 2026-12-25, [Tech] A message of a browser is read in up to 64 pieces
+
+- Decision: `ws_max_msg_chunks` and `wss_max_msg_chunks` are 64, for every message a browser sends (their default is 4). The longest message stays OpenSIPS's own limit, 64 kB: a longer one closes the connection, as before.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: a browser lists each address of its computer in the INVITE. Firefox with some 120 addresses sends 16 kB, and the connection closed when that came in more than three pieces: the call was lost and the phone went offline until it reconnected. A slow sender does not hold a process: the socket never blocks, and the process serves its other connections between two pieces.
+- Scope: the transport section of `docker/opensips/opensips.cfg.tpl`.
+
+## 2026-12-25, [UX] A window rings only once it is registered
+
+- Decision: a call that comes before a window has registered does not ring it. The caller reads that the person cannot be reached. With call notifications on, the call waits for the window and rings it.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: a known limit, kept as it is. The call bar of another application registers 1 to 3 s after that application's page shows it (measured), and the caller is told at once.
+- Scope: the main route, `apps/web` (the call bar).
