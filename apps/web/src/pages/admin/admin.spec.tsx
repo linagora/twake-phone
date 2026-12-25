@@ -519,6 +519,16 @@ describe('the administration screens (step 7)', () => {
       return { read, release: releaseHeldBackMailboxes }
     }
     const question = () => $('[role="group"][aria-label^="Boîtes"]')?.textContent
+    const facts = () => Object.fromEntries([...host.querySelectorAll('dt')].map(dt => [dt.textContent, dt.nextElementSibling?.textContent]))
+
+    it.each<[string, HeldBackMailboxes]>([
+      ['the button', { heldBack: { park: 9, of: 21, waiting: 2 } }],
+      ['a confirmation asked', { heldBack: { park: 9, of: 21, waiting: 2 }, release: { by: 'bob', at: at.at } }]
+    ])('gives the numbers of now in the row, with %s', async (_, answer) => {
+      await shown({ ...park, waiting: 6, noneReached: true }, async () => answer)
+      expect(facts()).toMatchObject({ 'Boîtes vocales': '9 sur 21', "Personnes sans boîte d'ici là": '2' })
+      expect(facts()).not.toHaveProperty('Messagerie vocale')
+    })
 
     it('asks with the counts of now, not those of the alert, then confirms them', async () => {
       const { release } = await shown(remove, async () => ({ heldBack: { remove: 7, of: 30 } }))
@@ -574,6 +584,7 @@ describe('the administration screens (step 7)', () => {
       await flush()
       expect(text()).toContain("a changé depuis son affichage : rien n'a été confirmé")
       expect(read).toHaveBeenCalledTimes(2)
+      expect(facts()).toMatchObject({ 'Boîtes vocales': '6 sur 21' })
       click(button(host, 'Confirmer la mise de côté'))
       expect(question()).toContain('6 sur 21')
     })

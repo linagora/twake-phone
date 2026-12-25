@@ -307,8 +307,14 @@ export const Alerts = () => {
     const counts = held.heldBack
     const removing = a.param === 'held-back-remove'
     if (!counts || (removing ? counts.remove : counts.park) === undefined) return { said: t('admin.held.nothing') }
-    if (held.release) return { said: t('admin.held.asked') }
-    return { counts, action: removing ? ('admin.held.remove' as const) : ('admin.held.park' as const) }
+    // The row and its question give the numbers of this one reading, not those the alert was raised with.
+    const now = removing ? { value: counts.remove } : { value: counts.park, threshold: counts.of, waiting: counts.waiting, noneReached: counts.noneReached }
+    if (held.release) return { now, said: t('admin.held.asked') }
+    return { now, counts, action: removing ? ('admin.held.remove' as const) : ('admin.held.park' as const) }
+  }
+  const withHeld = (alert: AdminAlert) => {
+    const waiting = heldState(alert)
+    return { a: { ...alert, ...waiting?.now }, waiting }
   }
 
   const when = new Intl.DateTimeFormat(lang === 'fr' ? 'fr-FR' : 'en-GB', {
@@ -373,7 +379,7 @@ export const Alerts = () => {
       <ReadState ready={items !== null} problem={unread?.problem ?? null} onRetry={() => void asking(() => read(unread?.of ?? shown))} />
       {items === null ? null : items.length ? (
         <List aria-label={t('admin.alert.list')} ref={list}>
-          {items.map(a => ({ a, waiting: heldState(a) })).map(({ a, waiting }, i) => (
+          {items.map(withHeld).map(({ a, waiting }, i) => (
             <EntityRow
               key={a.id}
               rowRef={i === focusAt?.at ? firstNew : undefined}

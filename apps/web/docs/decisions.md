@@ -413,3 +413,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: the Gateway refuses every request of such a member, so nothing in the app can work, and asking again changes nothing until the platform says otherwise.
 - Scope: `packages/telephony-client` (`connect`, `onInactive`), `apps/web` (`gateway.tsx`, `softphone.tsx`, `components/Inactive.tsx`, `App.tsx`).
+
+## 2026-12-25, [UI] The row of the mailboxes held back shows the numbers of its question
+
+- Decision: while mailboxes are held back, the alert's row gives the numbers read from the Gateway now. The question takes them from the same reading. Once nothing is held, the row gives the numbers of the alert again.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: an alert keeps the numbers it was raised with. After a refusal because the number changed, the row said 9 and the question 10.
+- Scope: `apps/web` (`pages/admin/Alerts.tsx`), `packages/telephony-client`.
