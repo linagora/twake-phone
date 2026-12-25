@@ -29,6 +29,7 @@ export const PresenceProvider = ({ children }: { children: ReactNode }) => {
   // The answer of an older request never replaces that of a newer one.
   const latest = useRef(0)
   const userId = me?.id
+  const suspended = me?.phone === 'suspended'
   const read = useCallback(() => {
     const mine = ++latest.current
     client.getPresence().then(
@@ -52,7 +53,8 @@ export const PresenceProvider = ({ children }: { children: ReactNode }) => {
     read()
     const stops = [onConnected(read), onEvent(event => event.type === 'presence.changed' && event.payload.userId === userId && read())]
     return () => stops.forEach(stop => stop())
-  }, [userId, onConnected, onEvent, read])
+    // suspended: a suspended organisation has no status to read, until it has seats again.
+  }, [userId, suspended, onConnected, onEvent, read])
 
   const until = presence?.choice?.until
   useEffect(() => {
