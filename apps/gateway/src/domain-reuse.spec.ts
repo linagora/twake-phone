@@ -94,8 +94,11 @@ describe('a mail domain that passes from a deleted organisation to a new one', (
     const { as, handOver } = await setup()
     await handOver()
     expect((await as('new', 'GET', '/me')).json()).toMatchObject({ tenantId: 'new', extension: '101' })
-    expect((await as('old', 'GET', '/me')).json()).not.toHaveProperty('extension')
-    expect((await as('old', 'GET', '/me/push-subscriptions')).statusCode).toBe(404)
+    // Deleted with its organisation: refused there, whatever the token says.
+    for (const url of ['/me', '/me/push-subscriptions']) {
+      const res = await as('old', 'GET', url)
+      expect([res.statusCode, res.json().code]).toEqual([403, 'MEMBER_INACTIVE'])
+    }
   })
 
   it('shows the calls and the colleagues of the new organisation only', async () => {

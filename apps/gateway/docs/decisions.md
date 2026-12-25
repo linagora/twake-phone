@@ -496,3 +496,23 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: an MI answer over UDP holds 65,457 bytes, fixed when OpenSIPS is compiled. The whole list stops at 190 registrations (measured), for all the organisations at once.
 - Scope: `packages/provider-opensips` (`events.ts`, `trunks.ts`, `index.ts`).
+
+## 2026-12-25, [Architecture] A member the platform deleted or disabled is refused, whatever their token says
+
+- Decision: every route that authenticates a person answers 403 `MEMBER_INACTIVE` to someone whose member record says deleted or disabled, an administrator of `ADMIN_USERS` too. Their open event stream is closed at its next check (30 s at most), and a WebSocket ticket taken just before opens nothing.
+- Someone the Gateway has no member record of is let in as before, and a member enabled again is let in again. The platform's own service (`PLATFORM_TOKEN`) is not a member and is not concerned.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: a token stays valid until it expires, and what the platform said of the member is already in the store of every replica.
+- Scope: `apps/gateway` (`app.ts`). Known limit: the web app shows this refusal as any other error and keeps trying to open its event stream.
+
+## 2026-12-25, [Product] What a member who is deleted or disabled keeps
+
+- Decision: this says what the entries above leave unsaid. Nothing here is new behaviour.
+- "Neither name nor numbers" in "What the platform said of a member is kept, dated, and outlives them" speaks of the member record (`member:<uuid>`) only, not of the call history or the chosen presence.
+- A call under way goes on until somebody hangs up: the account and the windows go, the call is not ended.
+- The forwards of a member who is disabled go with their extension and do not come back when they are enabled again. Their chosen presence does.
+- Webhooks belong to the organisation: those an administrator created stay after that administrator is deleted.
+- A group keeps the extension among its members: it rings whoever holds the extension next.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: written down so that each of these is a choice somebody can change, not a surprise.
+- Scope: `apps/gateway`, `packages/provider-opensips`.
