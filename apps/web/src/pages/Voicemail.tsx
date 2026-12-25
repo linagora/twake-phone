@@ -369,7 +369,7 @@ export const VoicemailPage = () => {
               const named = { who, when: at }
               const sounding = playing?.id === v.id && !paused
               return (
-                <ListItem key={v.id} divider alignItems="flex-start" className="u-flex-wrap" data-testid="voicemail" data-id={v.id} data-unread={v.unread ? '1' : '0'}>
+                <ListItem key={v.id} divider alignItems="flex-start" className="u-flex-wrap u-ph-0-s" data-testid="voicemail" data-id={v.id} data-unread={v.unread ? '1' : '0'}>
                   <RowAvatar>
                     <PersonAvatar {...(v.fromName ? { name: v.fromName } : {})} {...(v.fromEmail ? { email: v.fromEmail } : {})} {...(v.fromAvatarUrl ? { avatarUrl: v.fromAvatarUrl } : {})} />
                   </RowAvatar>

@@ -260,6 +260,12 @@ describe('the Messagerie vocale page', () => {
     expect(ids()).toEqual([])
   })
 
+  it('starts its rows under the title on a small screen, as the recent calls do', async () => {
+    lists = [[v('a', at)]]
+    await render()
+    expect(host.querySelector('[data-testid="voicemail"]')!.classList.contains('u-ph-0-s')).toBe(true)
+  })
+
   it('says it is loading once the messages take a while', async () => {
     let answer = (_: Voicemail[]) => {}
     lists = [new Promise(resolve => (answer = resolve))]

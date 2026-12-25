@@ -45,6 +45,11 @@ it('shows the picture of the person in their account', async () => {
   expect(findColleague).toHaveBeenCalledExactlyOnceWith('101')
 })
 
+it('never cuts their name, their address nor their extension', async () => {
+  await show()
+  expect(host.querySelectorAll('.MuiTypography-noWrap, .u-ellipsis')).toHaveLength(0)
+})
+
 it('says in the words of the person why their account could not be loaded', async () => {
   gateway = { ...gateway, me: null, meError: 'Gateway 503 on /me' }
   await show()
