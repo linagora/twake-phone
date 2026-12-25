@@ -140,7 +140,8 @@ export const Recents = () => {
                     </RowAvatar>
                     <ListItemText
                       primary={<span data-testid="recent-number">{person.name ?? number}</span>}
-                      slotProps={{ primary: { noWrap: true } }}
+                      ellipsis={false}
+                      style={{ overflowWrap: 'anywhere' }}
                       secondary={
                         <>
                           <Direction aria-hidden="true" color={it.missed ? 'error' : 'action'} className="u-mr-half" style={{ fontSize: 16, verticalAlign: 'text-bottom' }} />

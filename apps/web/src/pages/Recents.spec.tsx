@@ -118,6 +118,12 @@ describe('the Récents page', () => {
     expect(call).toHaveBeenCalledWith('103')
   })
 
+  it('never cuts who called, their number nor what became of the call', async () => {
+    await render([item('a', '103', { remoteName: 'Bob Durand', forwardedToFallback: true }), item('b', 'anonymous')])
+    expect(host.querySelector('.MuiListItemText-secondary')!.textContent).toBe('recents.outbound · 103 · recents.forwardedToFallback')
+    expect(host.querySelectorAll('.MuiListItemText-root .MuiTypography-noWrap')).toHaveLength(0)
+  })
+
   it('calls by the phone of the row too', async () => {
     await render([item('a', '103')])
     await act(async () => button(/^actions\.callNumberWhen 103 /)!.click())
