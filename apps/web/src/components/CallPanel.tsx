@@ -1,6 +1,6 @@
 import { Exchange, PersonAdd, Telephone } from '@linagora/twake-icons'
 import { Alert, Button, Card, CardContent, List, ListItem, Stack, SvgIcon, TextField, Typography, type ButtonBaseProps } from '@linagora/twake-mui'
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type Ref, type SyntheticEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode, type Ref, type SyntheticEvent } from 'react'
 import type { SoftCall } from '@twake/softphone'
 import { formatNumber, isEmergencyNumber, toDialTarget, type CallVisio, type Person } from '@twake/telephony-client'
 import type { ConferenceParticipant } from '@twake/telephony-types'
@@ -11,12 +11,13 @@ import { usePhone } from '../softphone.js'
 import { useColleague } from '../useColleague.js'
 import { usePeopleField } from '../usePeopleField.js'
 import { describeCallError, describeConferenceError } from './callErrors.js'
+import { useCallFocus } from './useCallFocus.js'
 import { PeopleResults } from './PeopleResults.js'
 import { PersonAvatar } from './PersonAvatar.js'
 import { CallEndIcon, MicIcon, MicOffIcon, PauseIcon } from '../ds/MediaIcons/MediaIcons.js'
 import { Appear } from '../ds/Appear/Appear.js'
 import { CallButton, CallControls, DialpadIcon, RowBreak, type CallButtonTone } from '../ds/CallButton/CallButton.js'
-import { CallSection, CallWindow } from '../ds/CallWindow/CallWindow.js'
+import { CallSection, CallSections, CallWindow } from '../ds/CallWindow/CallWindow.js'
 import { Key as KeypadKey, SmallKeypad } from '../ds/Keypad/Keypad.js'
 
 const TONES = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '0', '#']
@@ -172,10 +173,13 @@ const Timer = ({ since }: { since: Date }) => {
   )
 }
 
-const Incoming = ({ call, compact }: { call: SoftCall; compact: boolean }) => {
+const Incoming = ({ call, compact, keepFocus }: { call: SoftCall; compact: boolean; keepFocus: () => void }) => {
   const { t } = useT()
   const colleague = useFarEnd(call)
   const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    if (!busy) keepFocus()
+  }, [busy, keepFocus])
   const [error, setError] = useState<string | null>(null)
   const act = (fn: () => Promise<void>) => () => {
     void (async () => {
@@ -211,6 +215,16 @@ const Incoming = ({ call, compact }: { call: SoftCall; compact: boolean }) => {
   )
 }
 
+/** A click made with the keyboard: what it opens takes the focus. After a tap, a field would open the keyboard of the phone. */
+const byKeyboard = (e: MouseEvent) => e.detail === 0
+
+/** Escape closes what is open in a call. The call screen, which it would make smaller, does not see the key. */
+const closeOnEscape = (e: KeyboardEvent<HTMLElement>, close: () => void) => {
+  if (e.key !== 'Escape' || e.defaultPrevented) return
+  e.preventDefault()
+  close()
+}
+
 /** How often the participants of a conference are read again (the Gateway's reads are limited to 60 a minute). */
 export const PARTICIPANTS_EVERY_MS = 5_000
 /** Reads after which a panel that never finds its own call in the room takes whoever is there as there before it. */
@@ -220,7 +234,7 @@ const OWN_CALL_READS = 3
  * Whom to add to a conference (step 8b): typed once, then called by the room. `run` makes the conference first when
  * the call is not one yet. The form closes as soon as it is sent: the call shows the progress, the panel any error.
  */
-const AddParticipantForm = ({ id, run, onClose, onError, making }: { id: string; run: (number: string) => Promise<void>; onClose: () => void; onError: (message: string | null) => void; making: boolean }) => {
+const AddParticipantForm = ({ id, run, onClose, onError, making, autoFocus }: { id: string; run: (number: string) => Promise<void>; onClose: () => void; onError: (message: string | null) => void; making: boolean; autoFocus: boolean }) => {
   const { t } = useT()
   const [target, setTarget] = useState('')
   const dialable = toDialTarget(target)
@@ -232,8 +246,8 @@ const AddParticipantForm = ({ id, run, onClose, onError, making }: { id: string;
     run(dialable).catch((err: unknown) => onError(describeConferenceError(err, t, { making, who: formatNumber(dialable) })))
   }
   return (
-    <form id={id} onSubmit={submit} data-testid="add-participant-form">
-      <TextField id={`${id}-target`} label={t('call.addParticipantTarget')} type="tel" fullWidth className="u-mb-1" slotProps={{ htmlInput: { inputMode: 'tel', autoComplete: 'off' } }} value={target} onChange={e => setTarget(e.target.value)} />
+    <form id={id} onSubmit={submit} onKeyDown={e => closeOnEscape(e, onClose)} data-testid="add-participant-form">
+      <TextField autoFocus={autoFocus} id={`${id}-target`} label={t('call.addParticipantTarget')} type="tel" fullWidth className="u-mb-1" slotProps={{ htmlInput: { inputMode: 'tel', autoComplete: 'off' } }} value={target} onChange={e => setTarget(e.target.value)} />
       <Actions>
         <Button type="submit" disabled={!dialable}>
           {t('call.addParticipantSubmit')}
@@ -449,6 +463,7 @@ const ConferenceCall = ({ call, tones, onError, onNotice }: { call: SoftCall; to
   const phone = usePhone()
   const { client } = useGateway()
   const [adding, setAdding] = useState(false)
+  const [typing, setTyping] = useState(false)
   const [asking, setAsking] = useState<'leave' | 'end' | null>(null)
   const addButton = useRef<HTMLButtonElement>(null)
   const leaveButton = useRef<HTMLButtonElement>(null)
@@ -616,7 +631,7 @@ const ConferenceCall = ({ call, tones, onError, onNotice }: { call: SoftCall; to
           </Button>
         ) : null}
         {mine && meetingId ? (
-          <Button ref={addButton} type="button" variant={adding ? 'contained' : 'outlined'} aria-pressed={adding} aria-controls={`add-${call.id}`} disabled={!!waitingFor || visioGoing} onClick={() => (adding ? closeAdd() : setAdding(true))}>
+          <Button ref={addButton} type="button" variant={adding ? 'contained' : 'outlined'} aria-pressed={adding} aria-controls={`add-${call.id}`} disabled={!!waitingFor || visioGoing} onClick={e => (adding ? closeAdd() : (setTyping(byKeyboard(e)), setAdding(true)))}>
             {t('call.addParticipant')}
           </Button>
         ) : null}
@@ -662,13 +677,13 @@ const ConferenceCall = ({ call, tones, onError, onNotice }: { call: SoftCall; to
           </Button>
         </Confirm>
       ) : null}
-      {adding && mine && meetingId ? <AddParticipantForm id={`add-${call.id}`} making={false} run={n => phone.inviteToConference(meetingId, n)} onClose={closeAdd} onError={onError} /> : null}
+      {adding && mine && meetingId ? <AddParticipantForm id={`add-${call.id}`} making={false} autoFocus={typing} run={n => phone.inviteToConference(meetingId, n)} onClose={closeAdd} onError={onError} /> : null}
     </CallSection>
   )
 }
 
 /** Where to send the person: a number, or someone found by name, then transferred at once or called first (consultation). */
-const TransferForm = ({ call, onClose, onError }: { call: SoftCall; onClose: () => void; onError: (message: string | null) => void }) => {
+const TransferForm = ({ call, onClose, onError, autoFocus }: { call: SoftCall; onClose: () => void; onError: (message: string | null) => void; autoFocus: boolean }) => {
   const { t } = useT()
   const phone = usePhone()
   const [target, setTarget] = useState('')
@@ -703,9 +718,15 @@ const TransferForm = ({ call, onClose, onError }: { call: SoftCall; onClose: () 
     e.preventDefault()
     toFirstFound()
   }
+  // A first Escape empties the search, the next one closes the form.
+  const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
+    onEscape(e)
+    closeOnEscape(e, onClose)
+  }
   return (
-    <form ref={form} tabIndex={-1} id={`transfer-form-${call.id}`} onSubmit={run(to => call.transfer(to))} onKeyDown={onEscape} data-testid="transfer-form">
+    <form ref={form} tabIndex={-1} id={`transfer-form-${call.id}`} onSubmit={run(to => call.transfer(to))} onKeyDown={onKeyDown} data-testid="transfer-form">
       <TextField
+        autoFocus={autoFocus}
         id={`transfer-${call.id}`}
         inputRef={field}
         label={t(searchable ? 'call.transferWho' : 'call.transferTarget')}
@@ -760,6 +781,8 @@ const Active = ({ call, tones, original, hasOther, waits, compact, onError }: { 
   const [transfer, setTransfer] = useState(false)
   const [adding, setAdding] = useState(false)
   const [sent, setSent] = useState('')
+  const [typing, setTyping] = useState(false)
+  const keypadButton = useRef<HTMLButtonElement>(null)
   const transferButton = useRef<HTMLButtonElement>(null)
   const addButton = useRef<HTMLButtonElement>(null)
   const connected = call.state === 'connected' || call.state === 'held'
@@ -774,6 +797,10 @@ const Active = ({ call, tones, original, hasOther, waits, compact, onError }: { 
     })()
   }
   // The form goes, the focus comes back to the button that opened it (not to the top of the page).
+  const closeKeypad = () => {
+    setKeypad(false)
+    keypadButton.current?.focus()
+  }
   const closeTransfer = () => {
     setTransfer(false)
     transferButton.current?.focus()
@@ -834,10 +861,10 @@ const Active = ({ call, tones, original, hasOther, waits, compact, onError }: { 
       ) : null}
       {keypad && connected ? (
         <Appear>
-        <div id={`dtmf-${call.id}`}>
+        <div id={`dtmf-${call.id}`} onKeyDown={e => closeOnEscape(e, closeKeypad)}>
           <SmallKeypad className="u-mb-1" role="group" aria-label={t('call.keypad')}>
-            {TONES.map(k => (
-              <KeypadKey key={k} type="button" onClick={guard(() => {
+            {TONES.map((k, i) => (
+              <KeypadKey key={k} type="button" autoFocus={typing && !i} onClick={guard(() => {
                 call.sendDtmf(k)
                 setSent(s => s + k)
               })} aria-label={t('call.sendTone', { tone: k })}>
@@ -853,9 +880,9 @@ const Active = ({ call, tones, original, hasOther, waits, compact, onError }: { 
         <Appear>
           <div>
             {form === 'transfer' ? (
-              <TransferForm call={call} onClose={closeTransfer} onError={onError} />
+              <TransferForm call={call} autoFocus={typing} onClose={closeTransfer} onError={onError} />
             ) : (
-              <AddParticipantForm id={`add-${call.id}`} making run={n => phone.addParticipant(call, n)} onClose={closeAdd} onError={onError} />
+              <AddParticipantForm id={`add-${call.id}`} making autoFocus={typing} run={n => phone.addParticipant(call, n)} onClose={closeAdd} onError={onError} />
             )}
           </div>
         </Appear>
@@ -865,11 +892,11 @@ const Active = ({ call, tones, original, hasOther, waits, compact, onError }: { 
         {connected ? (
           <>
             {all ? <RoundAction label={call.muted ? t('call.unmute') : t('call.mute')} icon={call.muted ? <MicOffIcon /> : <MicIcon />} pressed={call.muted} onClick={guard(() => call.setMuted(!call.muted))} /> : null}
-            {!form ? <RoundAction label={t('call.keypad')} icon={<DialpadIcon />} pressed={keypad} aria-controls={`dtmf-${call.id}`} onClick={() => setKeypad(k => !k)} /> : null}
+            {!form ? <RoundAction buttonRef={keypadButton} label={t('call.keypad')} icon={<DialpadIcon />} pressed={keypad} aria-controls={`dtmf-${call.id}`} onClick={e => (keypad ? closeKeypad() : (setTyping(byKeyboard(e)), setKeypad(true)))} /> : null}
             {/* With two calls, hold and resume belong to the consultation (automatic): no switching between the two. */}
             {all && !room ? <RoundAction label={call.state === 'held' ? t('call.resume') : t('call.hold')} icon={<PauseIcon />} pressed={call.state === 'held'} disabled={busy || hasOther} onClick={guard(() => (call.state === 'held' ? call.resume() : call.hold()))} /> : null}
-            {(all || form === 'transfer') && !hasOther && !room ? <RoundAction buttonRef={transferButton} label={t('call.transfer')} icon={<SvgIcon component={Exchange} inheritViewBox />} pressed={transfer} aria-controls={`transfer-form-${call.id}`} disabled={busy} onClick={() => (transfer ? closeTransfer() : setTransfer(true))} /> : null}
-            {(all || form === 'add') && canAdd ? <RoundAction buttonRef={addButton} label={t('call.addParticipant')} icon={<SvgIcon component={PersonAdd} inheritViewBox />} pressed={adding} aria-controls={`add-${call.id}`} disabled={busy} onClick={() => (adding ? closeAdd() : setAdding(true))} /> : null}
+            {(all || form === 'transfer') && !hasOther && !room ? <RoundAction buttonRef={transferButton} label={t('call.transfer')} icon={<SvgIcon component={Exchange} inheritViewBox />} pressed={transfer} aria-controls={`transfer-form-${call.id}`} disabled={busy} onClick={e => (transfer ? closeTransfer() : (setTyping(byKeyboard(e)), setTransfer(true)))} /> : null}
+            {(all || form === 'add') && canAdd ? <RoundAction buttonRef={addButton} label={t('call.addParticipant')} icon={<SvgIcon component={PersonAdd} inheritViewBox />} pressed={adding} aria-controls={`add-${call.id}`} disabled={busy} onClick={e => (adding ? closeAdd() : (setTyping(byKeyboard(e)), setAdding(true)))} /> : null}
           </>
         ) : null}
         {all ? <RowBreak /> : null}
@@ -893,6 +920,7 @@ export const CallPanel = () => {
   const [error, setError] = useState<string | null>(null)
   const alert = useRef<HTMLDivElement>(null)
   const status = useRef<HTMLDivElement>(null)
+  const { region, keepFocus } = useCallFocus(calls.length > 0)
   // The window scrolls when it is full: what is said under the calls would be out of sight.
   useEffect(() => {
     if (error) alert.current?.scrollIntoView?.({ block: 'nearest' })
@@ -915,9 +943,9 @@ export const CallPanel = () => {
   const ours = shown.filter(c => !ringing(c))
   return (
     <CallWindow quiet={!shown.length} title={t('call.window')} labels={{ move: t('call.windowMove'), expand: t('call.windowExpand'), reduce: t('call.windowReduce') }}>
-      <div data-testid="calls">
+      <CallSections ref={region} tabIndex={-1} role="group" aria-label={t('call.window')} data-testid="calls">
       {shown.map(call => {
-        if (ringing(call)) return <Incoming key={call.id} call={call} compact={shown.length > 1} />
+        if (ringing(call)) return <Incoming key={call.id} call={call} compact={shown.length > 1} keepFocus={keepFocus} />
         // A call shown fades in rather than pushing the page down at once (it goes at once: hanging up is immediate).
         if (call.room === 'conference')
           return (
@@ -955,7 +983,7 @@ export const CallPanel = () => {
           {error}
         </Alert>
       ) : null}
-      </div>
+      </CallSections>
     </CallWindow>
   )
 }
