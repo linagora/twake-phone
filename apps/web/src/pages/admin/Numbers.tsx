@@ -1,11 +1,12 @@
-import { Alert, Button, FormControl, FormControlLabel, FormLabel, List, Radio, RadioGroup, Stack, Typography } from '@linagora/twake-mui'
+import { Alert, Button, FormControl, FormControlLabel, List, Radio, RadioGroup, Stack, Typography } from '@linagora/twake-mui'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import type { DidRange, HeldDid, Trunk } from '@twake/telephony-client'
+import { formatNumber, type DidRange, type HeldDid, type Trunk } from '@twake/telephony-client'
 import { TargetList } from '../../admin/TargetList.js'
 import { targetLabel, useTargets } from '../../admin/targets.js'
 import { ConfirmDelete, NoteLine, ProblemSummary, ReadState, Section, SelectField, TextField, useFocusLater, useProblem, type Note } from '../../admin/ui.js'
 import { DID_FIELDS, checkDid, didForm, didRefusal, emptyDid, readProblem, refusalStatus, type DidField, type DidForm, type Problem, type Problems } from '../../admin/validate.js'
 import { EntityRow, Fact, Facts } from '../../ds/EntityRow/EntityRow.js'
+import { Legend } from '../../ds/Legend/Legend.js'
 import { useGateway } from '../../gateway.js'
 import { useT } from '../../i18n/useT.js'
 
@@ -142,7 +143,7 @@ export const Numbers = () => {
 
   const field = (key: DidField) => say(problems[key])
   const count = Object.keys(problems).length
-  const numbers = (r: DidRange) => (r.first === r.last ? r.first : t('admin.did.range', { first: r.first, last: r.last }))
+  const numbers = (r: DidRange) => (r.first === r.last ? formatNumber(r.first) : t('admin.did.range', { first: formatNumber(r.first), last: formatNumber(r.last) }))
   const heldWords = (id: string) => {
     const code = held.find(h => h.id === id)?.code
     if (!code) return null
@@ -240,7 +241,7 @@ export const Numbers = () => {
               maxLength={24}
             />
             <FormControl component="fieldset" className="u-mb-1">
-              <FormLabel component="legend">{t('admin.did.rings')}</FormLabel>
+              <Legend>{t('admin.did.rings')}</Legend>
               <RadioGroup row name="did-mode" value={form.mode} onChange={(_, v) => set('mode')(v as DidForm['mode'])}>
                 {(['target', 'suffix'] as const).map(m => (
                   <FormControlLabel key={m} value={m} control={<Radio disabled={busy} />} label={t(m === 'target' ? 'admin.did.modeTarget' : 'admin.did.modeSuffix')} />

@@ -1,4 +1,4 @@
-import { Alert, Button, FormControl, FormHelperText, FormLabel, Grid, Stack, TextField, Typography } from '@linagora/twake-mui'
+import { Alert, Button, FormControl, FormHelperText, Grid, Stack, TextField, Typography } from '@linagora/twake-mui'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { FRAUD_PARAMS, OUTBOUND_CAPS, type FraudRule, type OutboundSettings } from '@twake/telephony-client'
 import { CapFields } from '../../admin/CapFields.js'
@@ -21,6 +21,7 @@ import {
   type Problem,
   type ThresholdForm
 } from '../../admin/validate.js'
+import { Legend } from '../../ds/Legend/Legend.js'
 import { useGateway } from '../../gateway.js'
 import type { Key } from '../../i18n/index.js'
 import { useT } from '../../i18n/useT.js'
@@ -94,8 +95,8 @@ const FraudFields = ({
   const level = (v: number | undefined) => (v ? String(v) : t('admin.fraud.noLevel'))
   return (
     <FormControl component="fieldset" fullWidth className="u-mb-1" aria-describedby={`limits-${zone}-hint`}>
-      <FormLabel component="legend">{t(zone === 'national' ? 'admin.fraud.national' : 'admin.fraud.international')}</FormLabel>
-      <FormHelperText id={`limits-${zone}-hint`} component="span">
+      <Legend>{t(zone === 'national' ? 'admin.fraud.national' : 'admin.fraud.international')}</Legend>
+      <FormHelperText id={`limits-${zone}-hint`} component="span" className="u-mh-0">
         {t(zone === 'national' ? 'admin.fraud.nationalHint' : 'admin.fraud.internationalHint')}
       </FormHelperText>
       {FRAUD_PARAMS.map(k => {

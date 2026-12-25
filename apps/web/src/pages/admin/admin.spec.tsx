@@ -223,6 +223,24 @@ describe('the administration screens (step 7)', () => {
     expect(document.activeElement?.closest('section')).toBe(section)
   })
 
+  it('writes the numbers of the trunks, the direct numbers and the alerts in groups of digits', async () => {
+    const alert: AdminAlert = { id: '7', at: '2026-10-16T08:00:00.000Z', lastAt: '2026-10-16T08:00:00.000Z', count: 1, kind: 'rights', param: 'international', scope: 'user', extension: '101', number: '+442079460123', first: {} }
+    gateway = {
+      client: client({
+        listDids: vi.fn(async () => ({ items: [{ id: 'staff', trunkId: 'operator', first: '+33199000100', last: '+33199000109', suffixDigits: 3 }] })),
+        listAlerts: vi.fn(async () => ({ items: [alert] }))
+      }),
+      me: { id: 'alice', displayName: 'Alice', features: { admin: true } },
+      meError: null
+    }
+    await render('/admin/trunks', <Trunks />)
+    expect($('ul[aria-label="Trunks existants"]')?.textContent).toMatch(/\+33 1 99 00 0\d \d\d/)
+    await render('/admin/numbers', <Numbers />)
+    expect(text()).toContain('+33 1 99 00 01 00 à +33 1 99 00 01 09')
+    await render('/admin/alerts', <Alerts />)
+    expect(text()).toContain('+44 20 7946 0123')
+  })
+
   it('says what is wrong next to each field before sending, the focus on the first one', async () => {
     const setTrunk = vi.fn()
     gateway = { client: client({ setTrunk }), me: { id: 'alice', displayName: 'Alice', features: { admin: true } }, meError: null }

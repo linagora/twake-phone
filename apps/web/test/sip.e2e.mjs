@@ -2521,7 +2521,7 @@ try {
     const didSaved = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().endsWith('/admin/dids/staff'))
     await page.getByRole('button', { name: 'Enregistrer les numéros directs' }).click()
     expectEqual((await didSaved).status(), 201, 'PUT /admin/dids/staff')
-    await page.getByRole('list', { name: 'Numéros directs existants' }).getByText('+33199000100 à +33199000109').waitFor()
+    await page.getByRole('list', { name: 'Numéros directs existants' }).getByText('+33 1 99 00 01 00 à +33 1 99 00 01 09').waitFor()
     const listed = await api('GET', '/admin/trunks')
     if (listed.body.includes(TRUNK_PASSWORD)) throw new Error('GET /admin/trunks shows the password')
     // Bob is no administrator: the Gateway refuses him the trunks, their state and the direct numbers.
@@ -2538,7 +2538,7 @@ try {
     await openAdmin(page, 'Trunks')
     const trunks = page.getByRole('list', { name: 'Trunks existants' })
     await trunks.getByText('Enregistré', { exact: true }).waitFor({ timeout: 30_000 })
-    for (const address of trunkBody.proxies) await trunks.getByText(`Serveur ${address} : Joignable`).waitFor({ timeout: 30_000 })
+    for (const address of trunkBody.proxies) await trunks.locator('dl > div', { hasText: `Serveur ${address}` }).getByText('Joignable', { exact: true }).waitFor({ timeout: 30_000 })
     await trunks.getByText('enregistré (jamais affiché)').waitFor()
     if ((await page.content()).includes(TRUNK_PASSWORD)) throw new Error('the trunk screen shows the password')
   })

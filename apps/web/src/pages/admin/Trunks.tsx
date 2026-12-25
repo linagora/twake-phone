@@ -1,4 +1,4 @@
-import { Alert, Button, Chip, FormControl, FormControlLabel, FormLabel, List, ListItem, ListItemText, Radio, RadioGroup, Stack, Typography } from '@linagora/twake-mui'
+import { Alert, Button, Chip, FormControl, FormControlLabel, List, ListItem, ListItemText, Radio, RadioGroup, Stack, Typography } from '@linagora/twake-mui'
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import {
   TRUNK_CODECS,
@@ -22,6 +22,7 @@ import { targetLabel, useTargets } from '../../admin/targets.js'
 import { CheckBox, CheckGroup, ConfirmDelete, NoteLine, ProblemSummary, ReadState, Section, SelectField, TextField, useFocusLater, useProblem, useRefresh, type Note } from '../../admin/ui.js'
 import { TRUNK_FIELDS, checkTrunk, droppedOperatorLines, emptyTrunk, newOperatorLines, passwordNeededAgain, readProblem, refusalStatus, refusalWords, trunkForm, trunkRefusal, type Problem, type Problems, type TrunkField, type TrunkForm } from '../../admin/validate.js'
 import { EntityRow, Fact, Facts } from '../../ds/EntityRow/EntityRow.js'
+import { Legend } from '../../ds/Legend/Legend.js'
 import { useGateway } from '../../gateway.js'
 import type { Key } from '../../i18n/index.js'
 import { useT } from '../../i18n/useT.js'
@@ -70,40 +71,40 @@ const TrunkState = ({ id, of }: { id: string; of: TrunksStatus }) => {
   if (refusal && !waiting) {
     const words = refusalWords(refusal.code)
     return (
-      <Lines label={t('admin.trunk.status')}>
-        <Line error>{t('admin.trunk.refused')}</Line>
-        <Line>
-          {words ? (
-            t(words)
-          ) : (
-            <>
-              {t('admin.trunk.refusedAnswer')} <span lang="en">{refusal.message}</span>
-            </>
-          )}
-        </Line>
-      </Lines>
+      <Fact term={t('admin.trunk.status')}>
+        <Typography component="span" variant="inherit" color="error">
+          {t('admin.trunk.refused')}
+        </Typography>{' '}
+        {words ? (
+          t(words)
+        ) : (
+          <>
+            {t('admin.trunk.refusedAnswer')} <span lang="en">{refusal.message}</span>
+          </>
+        )}
+      </Fact>
     )
   }
   const status = of.items.find(s => s.id === id)
   if (waiting || !of.available || !status)
     return (
-      <Typography component="p" variant="body2" color="textSecondary">
+      <Fact term={t('admin.trunk.status')} empty>
         {t(waiting ? 'admin.trunk.numberWaiting' : of.active === false ? 'admin.trunk.notActive' : 'admin.trunk.statusUnknown')}
-      </Typography>
+      </Fact>
     )
   return (
-    <Lines label={t('admin.trunk.status')}>
+    <>
       {status.registration ? (
-        <Line>
-          {t('admin.trunk.registration')} : <State state={status.registration.state}>{t(`admin.trunk.reg.${status.registration.state}` as Key)}</State>
-        </Line>
+        <Fact term={t('admin.trunk.registration')}>
+          <State state={status.registration.state}>{t(`admin.trunk.reg.${status.registration.state}` as Key)}</State>
+        </Fact>
       ) : null}
       {status.servers.map(s => (
-        <Line key={s.address}>
-          {t('admin.trunk.server', { address: s.address })} : <State state={s.state}>{t(`admin.trunk.srv.${s.state}` as Key)}</State>
-        </Line>
+        <Fact key={s.address} term={t('admin.trunk.server', { address: s.address })}>
+          <State state={s.state}>{t(`admin.trunk.srv.${s.state}` as Key)}</State>
+        </Fact>
       ))}
-    </Lines>
+    </>
   )
 }
 
@@ -162,9 +163,9 @@ const OperatorLines = ({ lines }: { lines: OperatorLine[] }) => {
     timeStyle: 'short'
   })
   return (
-    <Lines label={t('admin.operator.lines')}>
+    <ul aria-label={t('admin.operator.lines')} className="u-m-0 u-p-0">
       {lines.map(l => (
-        <Line key={l.line}>
+        <li key={l.line} className="u-db">
           {t('admin.operator.line', {
             line: l.line,
             forwards: l.readAt ? forwardsOf(l.forwards, t) : t('admin.operator.notRead')
@@ -190,9 +191,9 @@ const OperatorLines = ({ lines }: { lines: OperatorLine[] }) => {
               })}
             </>
           ) : null}
-        </Line>
+        </li>
       ))}
-    </Lines>
+    </ul>
   )
 }
 
@@ -704,15 +705,19 @@ export const Trunks = () => {
                   <Fact term={t('admin.trunk.password')} empty={!trunk.hasPassword}>
                     {t(trunk.hasPassword ? 'admin.trunk.passwordKept' : 'admin.trunk.passwordNone')}
                   </Fact>
-                  <Fact term={t('admin.trunk.defaultNumber')}>{trunk.defaultNumber}</Fact>
+                  <Fact term={t('admin.trunk.defaultNumber')}>{formatNumber(trunk.defaultNumber)}</Fact>
                   <Fact term={t('admin.trunk.allowed')} empty={!trunk.allowed?.length && !trunk.countries?.length}>
                     {(trunk.allowed ?? []).map(classLabel).join(', ') || t('admin.trunk.allowedDefault')}
                     {trunk.countries?.length ? ` (${trunk.countries.map(c => `+${c}`).join(', ')})` : ''}
                   </Fact>
                   {trunk.fallbackTarget ? <Fact term={t('admin.trunk.fallbackTarget')}>{targetLabel(targets, trunk.fallbackTarget)}</Fact> : null}
+                  <TrunkState id={trunk.id} of={status} />
+                  {operator?.trunks?.find(o => o.id === trunk.id)?.lines.length ? (
+                    <Fact term={t('admin.operator.lines')}>
+                      <OperatorLines lines={operator.trunks.find(o => o.id === trunk.id)!.lines} />
+                    </Fact>
+                  ) : null}
                 </Facts>
-                <TrunkState id={trunk.id} of={status} />
-                {operator?.trunks?.find(o => o.id === trunk.id)?.lines.length ? <OperatorLines lines={operator.trunks.find(o => o.id === trunk.id)!.lines} /> : null}
               </EntityRow>
             ))}
           </List>
@@ -733,7 +738,7 @@ export const Trunks = () => {
           <TextField id="trunk-id" label={t('admin.trunk.id')} hint={t('admin.slugHint')} value={form.id} onChange={set('id')} error={field('id')} required disabled={busy || !!editing} maxLength={32} />
           <TextField id="trunk-name" label={t('admin.trunk.name')} value={form.name} onChange={set('name')} error={field('name')} disabled={busy} maxLength={64} />
           <FormControl component="fieldset" className="u-mb-1">
-            <FormLabel component="legend">{t('admin.trunk.auth')}</FormLabel>
+            <Legend>{t('admin.trunk.auth')}</Legend>
             <RadioGroup row name="trunk-auth" value={form.auth}>
               {(['register', 'ip'] as const).map(a => (
                 <FormControlLabel key={a} value={a} label={t(a === 'register' ? 'admin.trunk.authRegister' : 'admin.trunk.authIp')} control={<Radio checked={form.auth === a} onChange={() => set('auth')(a)} disabled={busy} />} />
@@ -794,7 +799,7 @@ export const Trunks = () => {
           <TextField id="trunk-fallbackTarget" label={t('admin.trunk.fallbackTarget')} hint={t('admin.trunk.fallbackTargetHint')} inputMode="numeric" value={form.fallbackTarget} onChange={set('fallbackTarget')} error={field('fallbackTarget')} disabled={busy} maxLength={6} list="trunk-targets" />
           <TargetList id="trunk-targets" targets={targets} />
           <FormControl component="fieldset" fullWidth className="u-mb-1">
-            <FormLabel component="legend">{t('admin.trunk.operator')}</FormLabel>
+            <Legend className="u-mb-1">{t('admin.trunk.operator')}</Legend>
             <TextField id="trunk-operatorLines" label={t('admin.trunk.operatorLines')} hint={t('admin.trunk.operatorLinesHint')} value={form.operatorLines} onChange={setLines('operatorLines')} error={field('operatorLines')} disabled={busy} />
             <CheckBox
               id="trunk-fallbackManaged"
