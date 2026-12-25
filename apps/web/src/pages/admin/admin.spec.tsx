@@ -311,14 +311,15 @@ describe('the administration screens (step 7)', () => {
     const did = (id: string, first: string) => ({ id, trunkId: 'operator', first, last: first, target: '101' })
     gateway = {
       client: client({
-        listDids: vi.fn(async () => ({ items: [did('desk', '+33199000101'), did('new', '+33199000102'), did('other', '+33199000103')] })),
+        listDids: vi.fn(async () => ({ items: [did('desk', '+33199000101'), did('new', '+33199000102'), did('other', '+33199000103'), did('kept', '+33199000104')] })),
         getTrunkStatus: vi.fn(async () => ({
           available: true,
           active: true,
           items: [],
           heldDids: [
             { id: 'new', code: 'NUMBERS_WAITING' },
-            { id: 'other', code: 'NUMBERS_REFUSED' }
+            { id: 'other', code: 'NUMBERS_REFUSED' },
+            { id: 'kept', code: 'TRUNK_FREED' }
           ]
         }))
       }),
@@ -326,10 +327,11 @@ describe('the administration screens (step 7)', () => {
       meError: null
     }
     await render('/admin/numbers', <Numbers />)
-    const [desk, waiting, refusal] = [...document.querySelectorAll('h3')].map(h => h.closest('li')!.textContent)
+    const [desk, waiting, refusal, kept] = [...document.querySelectorAll('h3')].map(h => h.closest('li')!.textContent)
     expect(desk).not.toContain("l'équipe de la plateforme")
     expect(waiting).toContain("En attente : l'équipe de la plateforme n'a pas encore confirmé tous ces numéros.")
     expect(refusal).toContain("L'équipe de la plateforme a refusé au moins un de ces numéros")
+    expect(kept).toContain("tant que leur trunk n'est pas enregistré de nouveau")
   })
 
   it('refuses a range of direct numbers ending with emergency numbers, and shows a target the Gateway does not know', async () => {
@@ -515,6 +517,7 @@ describe('the administration screens (step 7)', () => {
   it.each([
     ['in our words when its code is known', { code: 'NUMBER_OTHER_TENANT', message: '+33199000100: another organisation has some of these numbers' }, "Une autre organisation de la plateforme a déjà l'un de ces numéros. Vérifiez-les auprès de votre opérateur."],
     ['its number refused by the platform', { code: 'NUMBERS_REFUSED', message: 'The platform refused the number this trunk presents' }, "L'équipe de la plateforme a refusé son numéro présenté par défaut. Mettez-en un autre, ou contactez cette équipe."],
+    ['its organisation deleted since', { code: 'TRUNK_FREED', message: 'The organisation was deleted since this trunk was saved: save it again' }, "Votre organisation a été supprimée puis rétablie. Vérifiez ce trunk et enregistrez-le de nouveau : l'équipe de la plateforme confirmera ensuite ses numéros."],
     ['its name turned private', { code: 'TRUNK_ADDRESS', message: 'domain: backup.example is not a public address, the only ones a trunk may have on this platform' }, "L'une de ses adresses n'est plus publique, ou son DNS nomme un serveur qui n'en a pas."],
     ["in the platform's words otherwise", { message: 'Trunk backup: domain is not a host name' }, 'Réponse de la plateforme : Trunk backup: domain is not a host name']
   ])('says that a trunk is refused and why, %s, and leaves the others their state', async (_how, refusal, reason) => {

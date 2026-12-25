@@ -154,10 +154,10 @@ export const Numbers = () => {
   const heldWords = (id: string) => {
     const code = held.find(h => h.id === id)?.code
     if (!code) return null
-    const refused = code === 'NUMBERS_REFUSED'
+    const words = { NUMBERS_REFUSED: 'admin.did.refused', NUMBERS_WAITING: 'admin.did.waiting', TRUNK_FREED: 'admin.did.trunkFreed' } as const
     return (
-      <Typography component="p" variant="body2" color={refused ? 'error' : 'textSecondary'}>
-        {t(refused ? 'admin.did.refused' : 'admin.did.waiting')}
+      <Typography component="p" variant="body2" color={code === 'NUMBERS_WAITING' ? 'textSecondary' : 'error'}>
+        {t(words[code])}
       </Typography>
     )
   }

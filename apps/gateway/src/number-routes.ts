@@ -38,7 +38,7 @@ export const parseDecision = (body: unknown): NumberDecision & { decidedBy: stri
  */
 export const numberRoutes = (v1: FastifyInstance, { store, reader, platform, inTurn, decided, now = () => new Date() }: NumberRoutes) => {
   const claims = async (tenantId: string) =>
-    claimsOf((await store.listTrunks(tenantId)).map(t => ({ id: t.id, defaultNumber: t.config.defaultNumber, numbers: t.config.numbers })), await store.listDids(tenantId))
+    claimsOf((await store.listTrunks(tenantId)).map(t => ({ id: t.id, ...t.config })), await store.listDids(tenantId))
   const standing = async (tenantId: string) => {
     const decisions = await store.listNumberDecisions(tenantId)
     return { items: (await claims(tenantId)).map(claim => ({ ...claim, ...statusOf(tenantId, claim, decisions) })) }

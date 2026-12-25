@@ -79,10 +79,10 @@ export const stillDecided = (decisions: readonly NumberDecisionRecord[], declare
 
 /**
  * The numbers an organisation asks for, trunk by trunk: its blocks, and the direct numbers and the number its trunks
- * present, which reach the SIP server whether a block has them or not.
+ * present, which reach the SIP server whether a block has them or not. A freed trunk asks for none.
  */
-export const claimsOf = (trunks: readonly Pick<Trunk, 'id' | 'defaultNumber' | 'numbers'>[], dids: readonly Pick<DidRange, 'trunkId' | 'first' | 'last'>[]): (NumberBlock & { trunkId: string })[] =>
-  trunks.flatMap(t =>
+export const claimsOf = (trunks: readonly Pick<Trunk, 'id' | 'defaultNumber' | 'numbers' | 'freed'>[], dids: readonly Pick<DidRange, 'trunkId' | 'first' | 'last'>[]): (NumberBlock & { trunkId: string })[] =>
+  trunks.filter(t => !t.freed).flatMap(t =>
     merged([...(t.numbers ?? []), { first: t.defaultNumber, last: t.defaultNumber }, ...dids.filter(d => d.trunkId === t.id)]).map(range => ({ trunkId: t.id, ...range }))
   )
 
@@ -135,9 +135,10 @@ export interface NumbersConflict extends NumberBlock {
  * organisation uses.
  */
 export const claimsInUse = (
-  trunks: readonly (Pick<Trunk, 'id' | 'defaultNumber' | 'numbers'> & { tenantId: string })[],
+  all: readonly (Pick<Trunk, 'id' | 'defaultNumber' | 'numbers' | 'freed'> & { tenantId: string })[],
   dids: readonly (Pick<DidRange, 'trunkId' | 'first' | 'last'> & { tenantId: string })[]
 ): (NumberBlock & { tenantId: string })[] => {
+  const trunks = all.filter(t => !t.freed)
   const claimed = (tenantId: string, ranges: readonly NumberBlock[]) => ranges.map(({ first, last }) => ({ tenantId, first, last }))
   const used = trunks.flatMap(({ tenantId, id, defaultNumber }) => claimed(tenantId, claimsOf([{ id, defaultNumber }], dids.filter(d => d.tenantId === tenantId))))
   const listed = trunks.flatMap(({ tenantId, numbers }) =>

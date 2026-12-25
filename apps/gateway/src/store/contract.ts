@@ -414,6 +414,12 @@ export const storeContract = (name: string, make: () => Promise<Store>, replica:
       await expect(s.upsertTrunks([trunk('B', 'main')])).rejects.toMatchObject(taken)
       await s.deleteTrunk('A', 'second')
       await s.upsertTrunks([trunk('B', 'main')])
+      // Free too once its trunk is freed, which stays kept. Freed or not, it cannot be taken back from the one that has it now.
+      await s.upsertTrunks([trunk('B', 'main', { freed: true })])
+      await s.upsertTrunks([trunk('A', 'main')])
+      expect((await s.listTrunks('B')).find(t => t.id === 'main')?.config).toMatchObject({ username: 'acme-line', freed: true })
+      await s.upsertTrunks([trunk('B', 'main', { freed: true, name: 'Kept' })])
+      await expect(s.upsertTrunks([trunk('B', 'main')])).rejects.toMatchObject(taken)
       await s.close()
     })
 
@@ -1031,6 +1037,8 @@ export const storeContract = (name: string, make: () => Promise<Store>, replica:
       const by = { decidedAt: '2026-12-25T08:00:00.000Z', decidedBy: 'migration' }
       const trunk = (tenantId: string, defaultNumber: string, numbers?: { first: string; last: string }[]) =>
         s.upsertTrunk({ tenantId, id: 'main', config: { auth: 'ip', domain: 'operator.example', codecs: ['PCMA'], numberFormat: 'e164', defaultNumber, ...(numbers ? { numbers } : {}) } })
+      // The oldest, of a deleted organisation: its numbers are free.
+      await s.upsertTrunk({ tenantId: 'E', id: 'main', config: { auth: 'ip', domain: 'operator.example', codecs: ['PCMA'], numberFormat: 'e164', defaultNumber: '+33199000250', freed: true } })
       // B comes first in time, A first by its id: the time decides.
       await trunk('B', '+33199000100', [{ first: '+33199000100', last: '+33199000199' }])
       await trunk('A', '+33199000250', [{ first: '+33199000190', last: '+33199000209' }])

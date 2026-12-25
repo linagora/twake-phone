@@ -319,10 +319,13 @@ const mapLimit = async <T, R>(items: readonly T[], parallel: number, run: (item:
   return out
 }
 
-/** The lines of a tenant's trunks, each once: the trunks that name it, and the fallbacks they ask there (by askKey). */
+/**
+ * The lines of a tenant's trunks, each once: the trunks that name it, and the fallbacks they ask there (by askKey). Not
+ * those of a freed trunk: another organisation may have them.
+ */
 const linesOf = (trunks: readonly TrunkRecord[]) => {
   const lines = new Map<string, { trunks: string[]; asks: Map<string, OperatorFallback> }>()
-  for (const t of trunks)
+  for (const t of trunks.filter(t => !t.config.freed))
     for (const line of t.config.operator?.lines ?? []) {
       const l = lines.get(line) ?? { trunks: [], asks: new Map<string, OperatorFallback>() }
       l.trunks.push(t.id)

@@ -509,6 +509,7 @@ const GENERAL: Record<string, Key> = {
   NUMBER_OTHER_TENANT: 'admin.err.numberOtherTenant',
   REGISTRATION_OTHER_TENANT: 'admin.err.registrationOtherTenant',
   NUMBERS_REFUSED: 'admin.trunk.numberRefused',
+  TRUNK_FREED: 'admin.err.trunkFreed',
   TRUNK_RELOAD_FAILED: 'admin.err.reloadFailed',
   OUTBOUND_RELOAD_FAILED: 'admin.err.reloadFailed',
   TRUNK_LIMIT: 'admin.err.trunkLimit',
