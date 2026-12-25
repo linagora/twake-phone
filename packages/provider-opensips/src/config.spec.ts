@@ -119,6 +119,18 @@ describe.skipIf(!hasEnvsubst)('docker/opensips', () => {
     }
   })
 
+  it('removes the window whose connection closed after the time it has to come back, never one registered on another connection', () => {
+    const { cfg } = render()
+    expect(cfg).toContain('modparam("cfgutils", "shvset", "gone_wait=i:30")')
+    expect(cfg).toContain('cache_store("local", "conn:$si:$sp", "$tU@$td", 3600);')
+    const timer = cfg.slice(cfg.indexOf('\ntimer_route[gone, 5] {'), cfg.indexOf('\ntimer_route[default_trunk, 15] {'))
+    expect(timer.indexOf('$var(due) <= $Ts')).toBeGreaterThan(0)
+    expect(timer.indexOf('$var(due) <= $Ts')).toBeLessThan(timer.indexOf('remove_ip_port('))
+    // By the closed connection's address, port and address of record: by its Contact, one that came back would go too.
+    expect(timer).toContain('remove_ip_port("$var(gone_ip)", $var(gone_port), "location", "$var(gone_aor)");')
+    expect(cfg.match(/remove_ip_port\(/g)).toHaveLength(1)
+  })
+
   it("registers an extension at Wazo only with the lines on, a line for it, and Wazo answering, and never lets Wazo's requests anywhere else than a call to a window (step 11c-1)", () => {
     const { cfg } = renderWhole({ WAZO_SIP: '127.0.0.1:5100', WAZO_LINES: '1', WAZO_LINE_KEY: 'twake-wazo-line-test-key-0123456789abcdef' })
     const register = cfg.slice(cfg.indexOf('if (is_method("REGISTER")) {'), cfg.indexOf('if (!route(tenant, $rd) && !is_myself("$rd")) {'))
