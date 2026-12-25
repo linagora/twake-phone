@@ -10,7 +10,7 @@ import type { VoicemailBoxes } from './voicemail-boxes.js'
 import type { WazoLines } from './wazo-lines.js'
 import type { CallFlows } from './call-flows.js'
 import { trunkStatusFrom, type TrunkTables } from './trunks.js'
-import { OpensipsEvents, parseDlgContext, parseDlgList, parseUlDump, registrantOf, type EventsLogger } from './events.js'
+import { OpensipsEvents, dialogParties, parseDlgContext, parseDlgList, parseUlDump, registrantOf, type EventsLogger } from './events.js'
 import { classify } from './numbering.js'
 import { AsyncQueue } from './queue.js'
 import { CallTracker } from './tracker.js'
@@ -296,15 +296,19 @@ export class OpensipsProvider implements TelephonyProvider, MediaProvider {
     const registrations = parseUlDump(await this.events.call('ul_dump'))
     this.tracker.seedRegistrations(tenantId === undefined ? registrations : registrations.filter(r => eventOfTenant({ aor: r.aor }, tenantId, this.config.domain)), contacts)
     const calls = this.tracker.knownCalls()
-    const dialogs = parseDlgList(await this.events.call('dlg_list'))
-    this.tracker.seedDialogs(tenantId === undefined ? dialogs : await this.ownDialogs(dialogs, calls), calls)
+    this.tracker.seedDialogs(await this.ownDialogs(parseDlgList(await this.events.call('dlg_list')), calls), calls)
   }
 
-  /** Those of `dialogs` that are of this tenant. `dlg_list` does not say whose a dialog is: asked for each one not `known`. */
+  /** Those of `dialogs` that are of this tenant, with their parties. `dlg_list` says neither: asked for each one not `known`. */
   private async ownDialogs(dialogs: ReturnType<typeof parseDlgList>, known: Set<string>) {
-    const own: typeof dialogs = []
-    for (const dialog of dialogs) {
-      if (known.has(dialog.callid) || (await this.dialog(dialog.callid))) own.push(dialog)
+    const own: Parameters<CallTracker['seedDialogs']>[0] = []
+    for (const listed of dialogs) {
+      if (known.has(listed.callid)) {
+        own.push(listed)
+        continue
+      }
+      const dialog = await this.dialog(listed.callid)
+      if (dialog) own.push({ ...listed, ...dialogParties(dialog.values) })
     }
     return own
   }

@@ -467,6 +467,36 @@ describe('OpensipsProvider call rules', () => {
     expect([...b.p.presences()].map(([ext, { status }]) => `${ext}:${status}`)).toEqual(['101:busy', '103:busy'])
   })
 
+  it('names the parties of a call it reads from OpenSIPS as the events do: who it reached, and "anonymous" for a hidden number', async () => {
+    const sips = await fakeOpensips()
+    cleanups.push(sips.close)
+    const fromOperator = (callid: string, state: number, values: Record<string, string>[]) => {
+      const dialog = { callid, state, timestart: state === 4 ? 1792002800 : 0, from_uri: 'sip:0612345678@operator.example.test', to_uri: 'sip:0142000000@operator.example.test', caller_tag: 'tag-a' }
+      sips.state.dialogs.Dialogs.push(dialog)
+      sips.state.dialogContexts.set(callid, { ...dialog, context: { values: [{ tenant: 'a' }, { trunk: 'caller' }, { dialled: '+33142000000' }, ...values] } })
+    }
+    fromOperator('answered', 4, [{ callee: '101' }, { cli: '+33612345678' }])
+    fromOperator('hidden', 4, [{ callee: '102' }])
+    fromOperator('ringing', 2, [{ callee: '103' }])
+    fromOperator('mailbox', 4, [{ callee: '104' }, { voicemail: '1' }])
+    const p = new OpensipsProvider({ websocketUrl: 'wss://sip.example.test', domain: 'a.example.test', tenantId: 'a', sipSecretFor: async () => 's', events: { miUrl: sips.url }, logger: quiet })
+    cleanups.push(() => p.close())
+    const calls: string[] = []
+    void (async () => {
+      for await (const { extension, event } of p.subscribe()) if ('call' in event.payload) calls.push(`${extension}:${event.type}:${event.payload.call.remoteNumber}`)
+    })()
+    await until('the subscription', () => p.getStatus() === 'CONNECTED')
+    await until('the calls', () => calls.length >= 3)
+    expect(calls.splice(0)).toEqual(['101:call.connected:+33612345678', '102:call.connected:anonymous', '103:call.ringing:anonymous'])
+    expect((await p.getPresence({ ...user, extension: '104' })).status).toBe('offline')
+    const event = { callid: 'ringing', caller: 'anonymous', dialled: '+33142000000', tenant_id: 'a' }
+    sips.push('E_TWAKEPHONE_FORWARDED', { ...event, callee: '105', code: '480' })
+    sips.push('E_TWAKEPHONE_WAKE', { ...event, callee: '105', wait: '20' })
+    sips.push('E_TWAKEPHONE_VOICEMAIL', { ...event, callee: '103', code: '480' })
+    await until('the missed calls', () => calls.length >= 3)
+    expect(calls).toEqual(['103:call.ended:anonymous', '105:call.wake:anonymous', '105:call.ended:anonymous'])
+  })
+
   it('answers for a call by its Call-ID only when it is of its own organisation', async () => {
     const sips = await fakeOpensips()
     cleanups.push(sips.close)
