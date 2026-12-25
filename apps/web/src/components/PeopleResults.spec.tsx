@@ -69,6 +69,13 @@ describe('PeopleResults', () => {
     ])
   })
 
+  it('fades at the bottom as far as it can scroll', () => {
+    show({ people: [BOB, ALICE] })
+    const list = [...host.querySelector('ul')!.classList].at(-1)!
+    const css = [...document.querySelectorAll('style')].map(style => style.textContent).join('')
+    expect(css).toMatch(new RegExp(`\\.${list}\\{[^}]*mask-image:linear-gradient[^}]*animation-timeline:scroll\\(self\\)`))
+  })
+
   it('says how the search goes', () => {
     const says = (props: Partial<PeopleResultsProps>) => {
       show(props)
