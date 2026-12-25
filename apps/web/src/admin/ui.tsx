@@ -336,7 +336,8 @@ export const ConfirmDelete = ({
   no?: Key
   /** The button that asks: Delete unless said (a new secret, which also undoes something, asks the same way). */
   action?: Key
-  tone?: 'danger' | 'plain'
+  /** `plain`: only the yes is red. `safe`: nothing is lost, nothing is red. */
+  tone?: 'danger' | 'plain' | 'safe'
 }) => {
   const { t } = useT()
   const [asking, setAsking] = useState(false)
@@ -372,7 +373,7 @@ export const ConfirmDelete = ({
     >
       {question}{' '}
       <Button
-        color="error"
+        color={tone === 'safe' ? 'primary' : 'error'}
         autoFocus
         onClick={() => {
           setAsking(false)

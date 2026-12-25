@@ -398,6 +398,8 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - When both are held, the question names both: the Gateway takes one confirmation for all that is held back.
 - The alert on transcriptions kept has no button. It says to contact the platform team, who must first check the voicemail server.
 - The alerts name no API path, no variable and no component of the platform.
+- The number of an alert is a line of its facts, with a name ("Boîtes vocales : 12 sur 40", "Minutes d'échec : 12"). The sentence says what happened and what to do.
+- Red is for what is lost: the removal and its "Oui". A set-aside is not red, unless its confirmation also covers a removal: then its "Oui" is.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: an administrator of an organisation has the right to confirm, but has no way to call the API or to read the settings of the platform.
 - Scope: `apps/web` (`pages/admin/Alerts.tsx`, `admin/heldBack.ts`), `packages/telephony-client`.

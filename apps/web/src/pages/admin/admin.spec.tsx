@@ -478,12 +478,33 @@ describe('the administration screens (step 7)', () => {
     }))
     admin({ listAlerts, getHeldBackMailboxes: vi.fn(async () => ({})) })
     await render('/admin/alerts', <Alerts />)
-    expect(text()).toContain('Des boîtes vocales que le serveur de messagerie vocale refuse toujours de créer ou de modifier (combien) : 2')
+    const facts = [...host.querySelectorAll('dl')].map(dl => Object.fromEntries([...dl.querySelectorAll('dt')].map(dt => [dt.textContent, dt.nextElementSibling?.textContent])))
+    expect(facts[0]).toMatchObject({ 'Boîtes vocales': '2' })
     expect(text()).toContain("Les appelants sans numéro ont atteint leur plafond d'appels simultanés vers cette boîte : 5 pour 5")
     // A set-aside held back: who waits for a mailbox, and the voicemail off for everyone, said.
-    expect(text()).toContain("qu'après votre confirmation (combien, sur combien) : 6 sur 6 ; personnes avec un nouveau poste, sans boîte vocale d'ici là : 6 ; messagerie vocale coupée d'ici là pour toute l'organisation")
+    expect(facts[2]).toMatchObject({ 'Boîtes vocales': '6 sur 6', "Personnes sans boîte d'ici là": '6', 'Messagerie vocale': "coupée d'ici là pour toute l'organisation" })
     const causes = [...host.querySelectorAll('option')].map(o => o.value)
     for (const param of ['sync-failing', 'flows-failing', 'sync-fenced', 'boxes-refused', 'hidden-calls', 'hidden-hour', 'hidden-all', 'calls-all', 'held-back', 'held-back-remove']) expect(causes).toContain(param)
+  })
+
+  it.each([
+    ['sync-failing', "Minutes d'échec"],
+    ['flows-failing', "Minutes d'échec"],
+    ['boxes-refused', 'Boîtes vocales'],
+    ['held-back-remove', 'Boîtes vocales'],
+    ['transcription-busy', 'Messages en attente au plus'],
+    ['transcription-backlog', 'Messages'],
+    ['transcription-held', 'Messages'],
+    ['transcription-unreadable', 'Boîtes vocales'],
+    ['notice-not-withdrawn', 'Avis'],
+    ['notice-no-account', 'Depuis le démarrage']
+  ])('gives the number of the alert %s a name of its own, out of the sentence', async (param, term) => {
+    const alert = { id: '8', kind: 'voicemail', param, scope: 'tenant', value: 9, at: '2026-10-18T08:00:00.000Z', lastAt: '2026-10-18T08:05:00.000Z', count: 1, first: {} }
+    admin({ listAlerts: vi.fn(async () => ({ items: [alert] as unknown as AdminAlert[] })), getHeldBackMailboxes: vi.fn(async () => ({})) })
+    await render('/admin/alerts', <Alerts />)
+    const named = [...host.querySelectorAll('dt')].find(dt => dt.textContent === term)
+    expect(named?.nextElementSibling?.textContent).toBe('9')
+    expect(text()).not.toMatch(/\(combien|\(minutes| : 9/)
   })
 
   describe('the mailboxes held back', () => {
@@ -517,6 +538,18 @@ describe('the administration screens (step 7)', () => {
       expect(question()).not.toContain('perdus')
       click(button(host, 'Non, attendre'))
       expect(release).not.toHaveBeenCalled()
+    })
+
+    it.each<[string, object, HeldBackMailboxes['heldBack'], string, boolean, boolean]>([
+      ['a set-aside', park, { park: 6, of: 20 }, 'Confirmer la mise de côté', false, false],
+      ['a removal', remove, { remove: 4, of: 20 }, 'Confirmer la suppression', true, true],
+      ['a set-aside confirmed with a removal', park, { park: 6, remove: 4, of: 20 }, 'Confirmer la mise de côté', false, true]
+    ])('keeps red for what is lost: %s', async (_, alert, heldBack, action, asksRed, yesRed) => {
+      await shown(alert, async () => ({ heldBack }))
+      const red = (name: string) => button(host, name)!.className.includes('rror')
+      expect(red(action)).toBe(asksRed)
+      click(button(host, action))
+      expect(red('Oui, confirmer')).toBe(yesRed)
     })
 
     it('names both counts when both are held: one confirmation covers them', async () => {
