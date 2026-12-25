@@ -522,3 +522,11 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Why: a touch screen shows no scrollbar, and in the call window of a small screen the second person looked hidden under the buttons.
 - Limit: a browser without scroll-driven animations shows the list as before.
 - Scope: `apps/web` (`ResultList.tsx`).
+
+## 2026-12-25, [UX] The calls in the bar of another app move to a new version by themselves
+
+- Decision: the page of the calls in the bar of another app reloads by itself once a newer build is served, between two calls. It looks when the page is shown or hidden and when the event stream opens, then waits one to ten minutes, drawn by each page. Just before, it checks the build again and renews the sign-in without a word: if the person would have to sign in, the page stays as it is until the next look. Once per build.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: this page shows nothing between two calls, so nobody can be told to reload it, and nothing is lost when it does. The wait spreads the registrations of everyone who has the page open when a version is deployed. The frame keeps the right to ring that a click in the app around it gave.
+- Scope: `apps/web/src/quietReload.ts`, `apps/web/src/components/NewVersion.tsx`.
+- Limit: not in Safari, where the sound after such a reload was not measured. This window does not ring while it reloads.

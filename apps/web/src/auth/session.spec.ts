@@ -96,6 +96,20 @@ describe('createSession', () => {
     expect(onLoginRequired).not.toHaveBeenCalled()
   })
 
+  it('tells whether it can renew now, and a failure changes nothing', async () => {
+    const { session, onLoginRequired } = start()
+    silent.mockRejectedValue(new LoginRequiredError('/'))
+    await expect(session.renewNow()).resolves.toBe(false)
+    expect(onLoginRequired).not.toHaveBeenCalled()
+    await expect(session.getToken()).resolves.toBe('first')
+    silent.mockImplementation(answers(login('second')))
+    await expect(session.renewNow()).resolves.toBe(true)
+    await expect(session.getToken()).resolves.toBe('second')
+    session.end(vi.fn())
+    await expect(session.renewNow()).resolves.toBe(false)
+    expect(silent).toHaveBeenCalledTimes(2)
+  })
+
   it('says when the identity provider needs the person, and not when it cannot be reached', async () => {
     const { session, onLoginRequired } = start()
     silent.mockRejectedValue(new Error('no answer from the SSO'))

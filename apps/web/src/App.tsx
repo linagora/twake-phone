@@ -11,6 +11,7 @@ import { I18nProvider, useT } from './i18n/useT.js'
 import { CenteredPage } from './components/CenteredPage.js'
 import { ActiveOnly } from './components/Inactive.js'
 import { Layout } from './components/Layout.js'
+import { BarNewVersion } from './components/NewVersion.js'
 import { Admin } from './pages/admin/Admin.js'
 import { Alerts } from './pages/admin/Alerts.js'
 import { Limits } from './pages/admin/Limits.js'
@@ -45,6 +46,7 @@ const Gate = ({ config }: { config: AppConfig }) => {
         <PlatformTheme />
         <SoftphoneProvider>
           <BarCalls allowed={config.barOrigins ?? []} />
+          <BarNewVersion />
         </SoftphoneProvider>
       </GatewayProvider>
     )

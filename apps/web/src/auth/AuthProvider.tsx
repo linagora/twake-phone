@@ -8,7 +8,7 @@ import { createSession, type Session } from './session.js'
 
 export type AuthState = { status: 'loading' } | { status: 'anonymous'; error?: string } | { status: 'signed-in'; user: Profile; platform: Sdk | null }
 
-interface Auth extends Pick<Session, 'getToken' | 'setInCall'> {
+interface Auth extends Pick<Session, 'getToken' | 'renewNow' | 'setInCall'> {
   state: AuthState
   signIn: () => Promise<void>
   signOut: () => Promise<void>
@@ -68,7 +68,7 @@ export const AuthProvider = ({ platformOrigins, children }: { platformOrigins?: 
     enter(await signInWithPopup())
   }, [enter])
 
-  const value = useMemo(() => ({ state, signIn, signOut: logOut, getToken: session.getToken, setInCall: session.setInCall }), [state, signIn, session])
+  const value = useMemo(() => ({ state, signIn, signOut: logOut, getToken: session.getToken, renewNow: session.renewNow, setInCall: session.setInCall }), [state, signIn, session])
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }
 
