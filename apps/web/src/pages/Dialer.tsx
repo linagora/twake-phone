@@ -65,9 +65,11 @@ export const Dialer = () => {
   // The Gateway places the call when the browser cannot. A click-to-call (ADR 0033) rings the person's own phone: only
   // when this browser has no phone at all; one whose phone is connecting or failed has its own button for it.
   const gatewayCallsNow = !!gatewayCalls && (!onPhone || phone.state === 'off')
-  const canCall = (phone.state === 'registered' && !phone.calls.length) || (phone.state !== 'registered' && gatewayCallsNow && !ringing)
+  // The phone of the organisation is suspended: no call leaves, whoever would place it.
+  const suspended = me?.phone === 'suspended'
+  const canCall = !suspended && ((phone.state === 'registered' && !phone.calls.length) || (phone.state !== 'registered' && gatewayCallsNow && !ringing))
   // Said as soon as the number is there: the Call button is off, and nothing else would answer the person.
-  const emergencyElsewhere = isEmergencyNumber(number.trim()) && !canCall && phone.state !== 'connecting' && phone.state !== 'registered' && !ringing
+  const emergencyElsewhere = isEmergencyNumber(number.trim()) && !canCall && (suspended || (phone.state !== 'connecting' && phone.state !== 'registered')) && !ringing
   const noCalls = gatewayCalls === false && phone.state === 'off'
   const [status, setStatus] = useState<{ kind: 'info' | 'error'; text: string } | null>(null)
   const callButton = useRef<HTMLButtonElement>(null)
@@ -131,7 +133,7 @@ export const Dialer = () => {
   }
   const submitOnPhone = async () => {
     const target = toDialTarget(number)
-    if (!target || ringing) return
+    if (!target || ringing || suspended) return
     setRinging(true)
     try {
       await callOnPhone(target, number)
@@ -143,7 +145,7 @@ export const Dialer = () => {
   }
   const place = async (dialled: string) => {
     const target = toDialTarget(dialled)
-    if (!target || placing) return
+    if (!target || placing || suspended) return
     setPlacing(true)
     setStatus({ kind: 'info', text: t('dialer.placing', { number: formatNumber(dialled) }) })
     try {
@@ -184,6 +186,8 @@ export const Dialer = () => {
       </FirstPanelTitle>
       {emergencyElsewhere ? (
         <Alert severity="error" role="alert" className="u-mb-1">{t('call.endedRefusedEmergency', { who: number.trim() })}</Alert>
+      ) : suspended ? (
+        <Alert severity="warning" role="status" className="u-mb-1">{t('dialer.suspended')}</Alert>
       ) : dialed === null ? (
         <Alert severity="error" role="alert" className="u-mb-1">{t('dialer.invalidDial')}</Alert>
       ) : noCalls ? (
@@ -244,7 +248,7 @@ export const Dialer = () => {
               </IconButton>
             </CallRow>
             {/* This browser has a phone: the person may still ring their own phone instead. Never from a link alone (ADR 0031). */}
-            {onPhone && phone.state !== 'off' ? (
+            {onPhone && phone.state !== 'off' && !suspended ? (
               <Button type="button" variant="text" fullWidth className="u-mt-1" onClick={() => void submitOnPhone()} disabled={ringing || !toDialTarget(number)}>
                 {t('dialer.callOnPhone')}
               </Button>
@@ -252,7 +256,7 @@ export const Dialer = () => {
           </>
         )}
       </form>
-      {status && !emergencyElsewhere && dialed !== null && !noCalls ? (
+      {status && !emergencyElsewhere && !suspended && dialed !== null && !noCalls ? (
         <Alert severity={status.kind} className="u-mt-1" role={status.kind === 'error' ? 'alert' : 'status'}>
           {status.text}
         </Alert>

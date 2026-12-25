@@ -145,8 +145,9 @@ export const SoftphoneProvider = ({ children }: { children: ReactNode }) => {
   }, [inCall])
 
   // A member the platform deleted or disabled: the softphone stops for good, once no call is under way. Stopping
-  // it sooner would hang the call up.
-  const gone = !!inactive && !inCall
+  // it sooner would hang the call up. The same while the phone of the organisation is suspended: it starts again when
+  // /me no longer says so.
+  const gone = (!!inactive || me?.phone === 'suspended') && !inCall
   useEffect(() => {
     if (!extension || gone || !audioHost.current) {
       setState('off')

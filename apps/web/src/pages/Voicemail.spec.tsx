@@ -44,7 +44,7 @@ describe('the Messagerie vocale', () => {
 })
 
 type Gateway = ReturnType<typeof useGateway>
-let gateway: Pick<Gateway, 'client' | 'onEvent' | 'onConnected'>
+let gateway: Pick<Gateway, 'client' | 'onEvent' | 'onConnected'> & { me?: Gateway['me'] }
 let phone: Pick<ReturnType<typeof usePhone>, 'state' | 'calls' | 'call'>
 vi.mock('../gateway.js', () => ({ useGateway: () => gateway }))
 vi.mock('../softphone.js', () => ({ usePhone: () => phone }))
@@ -285,5 +285,19 @@ describe('the Messagerie vocale page', () => {
     expect(audio).toHaveLength(1)
     expect(audio[0]!.closest('[data-id]')!.getAttribute('data-id')).toBe('a')
     expect(made).toHaveLength(1)
+  })
+
+  it('says the phone is suspended where the messages cannot be read, and reads them again when it is back', async () => {
+    const alice = { id: 'alice', displayName: 'Alice' }
+    listVoicemails.mockRejectedValueOnce(Object.assign(new Error('Gateway 404 on /voicemails'), { status: 404 }))
+    gateway.me = { ...alice, phone: 'suspended' }
+    await render()
+    expect(host.querySelector('.MuiAlert-message')?.textContent).toBe('dialer.suspended')
+    expect(host.querySelector('button')).toBeNull()
+    lists = [[v('a', at)]]
+    gateway.me = alice
+    send({ type: 'phone.changed', timestamp: at, payload: {} })
+    await flush()
+    expect(ids()).toEqual(['a'])
   })
 })

@@ -144,4 +144,17 @@ describe('the status menu', () => {
     expect(state()?.querySelector('button')).toBeNull()
     expect(host.querySelector('#availability')).toBeNull()
   })
+
+  it('says the phone is suspended in place of its state, with nothing to choose', async () => {
+    gateway.client.getPresence.mockResolvedValue(free)
+    Object.assign(gateway.me, { phone: 'suspended' })
+    for (const s of ['off', 'failed', 'registered']) {
+      phone.state = s
+      await mount()
+      expect(state()?.textContent).toBe('Téléphone suspendu')
+      expect(state()?.querySelector('button')).toBeNull()
+    }
+    delete (gateway.me as { phone?: string }).phone
+    phone.state = 'registered'
+  })
 })

@@ -146,6 +146,25 @@ describe('the search of the dialer', () => {
     vi.restoreAllMocks()
   })
 
+  it('says the phone of the organisation is suspended, with the call button off, and an emergency number first', async () => {
+    const alerts = () => [...host.querySelectorAll('.MuiAlert-message')].map(a => a.textContent)
+    const callButton = () => host.querySelector<HTMLButtonElement>('button[type="submit"]')!
+    phone.state = 'off'
+    // Even where the Gateway would place the call itself.
+    vi.spyOn(gateway.client, 'getCapabilities').mockResolvedValue({ calling: { outbound: true } })
+    vi.spyOn(gateway, 'me', 'get').mockReturnValue({ ...gateway.me, phone: 'suspended' } as typeof gateway.me)
+    await render()
+    expect(alerts()).toEqual(['dialer.suspended'])
+    await type('201')
+    expect(callButton().disabled).toBe(true)
+    await submit()
+    expect(call).not.toHaveBeenCalled()
+    expect(alerts()).toEqual(['dialer.suspended'])
+    await type('112')
+    expect(alerts()).toEqual(['call.endedRefusedEmergency 112'])
+    vi.restoreAllMocks()
+  })
+
   it('shows the people found in place of the keys', async () => {
     await render()
     expect(host.querySelector('label')?.textContent).toBe('dialer.nameOrNumber')

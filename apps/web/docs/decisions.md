@@ -440,3 +440,15 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: a confirmation is applied later, and in parts. The person who gave it needs to know which part was done, without reading the page again.
 - Scope: `apps/web` (`pages/admin/Alerts.tsx`, `admin/heldBack.ts`, `admin/ui.tsx`), `packages/telephony-client`.
+
+## 2026-12-25, [UX] A suspended organisation is said in one sentence
+
+- Decision: while an organisation is suspended no call is possible, emergency numbers included, and the app says it is suspended.
+- Decided by: Quentin Valmori (CTO), 2026-12-25, for the line above only. What follows is a default choice made while implementing, not yet confirmed by Quentin Valmori.
+- The dialer says "Le téléphone de votre organisation est suspendu. Contactez votre administrateur." / "Your organisation's phone is suspended. Contact your administrator.", and its call button is off. The state in the top bar reads "Téléphone suspendu" / "Phone suspended", with no status to choose. An administrator reads the same sentence.
+- An emergency number typed in the dialer says first to call it from another phone.
+- It is a sentence, not a screen: the rest of the app stays. Recents and the settings kept in the browser stay readable. The voicemail page says the same sentence, because the Gateway does not read the mailbox of a suspended organisation.
+- The page learns it from `/me`, read again at the event `phone.changed` and each time the event stream comes back. The softphone stops while it is suspended, once no call is under way, and starts again by itself. This replaces the endless retry of "A page follows its organisation losing the phone, and getting it back" (2026-12-24) whenever `/me` says suspended.
+- A member who is no longer active still gets their own screen, whatever `/me` said before.
+- Why: "not connected" reads as a breakdown that will pass. A suspension only ends when the organisation has seats again.
+- Scope: `apps/web` (`gateway.tsx`, `softphone.tsx`, `pages/Dialer.tsx`, `pages/Voicemail.tsx`, `components/StatusMenu.tsx`, the texts).

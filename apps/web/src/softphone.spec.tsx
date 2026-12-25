@@ -205,4 +205,29 @@ describe('SoftphoneProvider, the conferences this window made (third review of t
     expect(stops).toBe(stopped + 1)
     expect(phone.state).toBe('off')
   })
+
+  it('stops while the phone of the organisation is suspended, and starts again by itself when it is back', async () => {
+    const [started, stopped] = [starts, stops]
+    const me = gateway.me!
+    gateway = { ...gateway, me: { ...me, phone: 'suspended' } }
+    await show()
+    expect(stops).toBe(stopped + 1)
+    expect(phone.state).toBe('off')
+    expect(starts).toBe(started)
+    gateway = { ...gateway, me }
+    await show()
+    expect(starts).toBe(started + 1)
+  })
+
+  it('keeps a call under way when the phone is suspended, and stops when it ends', async () => {
+    const stopped = stops
+    activeCalls = [first]
+    act(() => softphoneOptions!.onCallChange(first))
+    gateway = { ...gateway, me: { ...gateway.me!, phone: 'suspended' } }
+    await show()
+    expect(stops).toBe(stopped)
+    activeCalls = []
+    await act(async () => softphoneOptions!.onCallChange({ ...first, state: 'ended' }))
+    expect(stops).toBe(stopped + 1)
+  })
 })
