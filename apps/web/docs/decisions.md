@@ -336,3 +336,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: the label sits in the field while it is empty, and a cut label does not say what to write.
 - Scope: `apps/web` (`i18n/fr.json`, `i18n/en.json`): call forwarding, status message, delay of the operator's forward.
+
+## 2026-12-25, [UI] The administration's menu is a select on a small screen
+
+- Decision: below 769 px the nine sections are in one select, labelled as the navigation and showing the current section. From 769 px they are buttons, 44 px high. A section picked in the select opens as a link does (address, back button) and the focus stays on the select.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: at 360 px the buttons took four rows, and one scrolling row would hide most sections. Someone who changes the select with the arrow keys would lose their place if the focus moved to the page.
+- Scope: `apps/web` (`ds/SectionNav`, `pages/admin/Admin.tsx`, `components/Layout.tsx`).

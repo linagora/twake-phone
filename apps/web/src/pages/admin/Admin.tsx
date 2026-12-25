@@ -1,19 +1,10 @@
-import { Alert, Button, Stack, Typography } from '@linagora/twake-mui'
-import { NavLink, Outlet, useMatch } from 'react-router-dom'
+import { Alert, Typography } from '@linagora/twake-mui'
+import { Outlet, useLocation } from 'react-router-dom'
 import { ADMIN_SECTIONS } from '../../admin/sections.js'
 import { describeReason } from '../../components/callErrors.js'
+import { SectionNav } from '../../ds/SectionNav/SectionNav.js'
 import { useGateway } from '../../gateway.js'
 import { useT } from '../../i18n/useT.js'
-
-/**
- * The administration (steps 2c, 4c and 7): its parts behind a navigation of their own, for administrators only. The
- * Gateway decides who is one, and refuses the others whatever they send (403); this screen only says so.
- */
-const SectionLink = ({ to, children }: { to: string; children: string }) => (
-  <Button component={NavLink} to={to} end size="small" variant={useMatch({ path: to, end: true }) ? 'contained' : 'outlined'}>
-    {children}
-  </Button>
-)
 
 const Title = ({ children }: { children: string }) => (
   <Typography variant="h4" component="h1" className="u-mb-1">
@@ -21,9 +12,14 @@ const Title = ({ children }: { children: string }) => (
   </Typography>
 )
 
+/**
+ * The administration (steps 2c, 4c and 7): its parts behind a navigation of their own, for administrators only. The
+ * Gateway decides who is one, and refuses the others whatever they send (403); this screen only says so.
+ */
 export const Admin = () => {
   const { t } = useT()
   const { me, meError } = useGateway()
+  const { pathname } = useLocation()
   if (!me) {
     return (
       <>
@@ -50,18 +46,11 @@ export const Admin = () => {
       </>
     )
   }
+  const sections = ADMIN_SECTIONS.map(([path, key]) => ({ to: `/admin/${path}`, name: t(key) }))
   return (
     <>
       <Title>{t('admin.title')}</Title>
-      <nav aria-label={t('admin.nav.label')} className="u-mb-1">
-        <Stack component="ul" direction="row" spacing={1} useFlexGap className="u-flex-wrap u-m-0 u-p-0">
-          {ADMIN_SECTIONS.map(([path, key]) => (
-            <li key={path} className="u-dib">
-              <SectionLink to={`/admin/${path}`}>{t(key)}</SectionLink>
-            </li>
-          ))}
-        </Stack>
-      </nav>
+      <SectionNav id="admin-section" label={t('admin.nav.label')} sections={sections} current={sections.find(s => s.to === pathname.replace(/\/$/, ''))?.to} />
       <Outlet />
     </>
   )
