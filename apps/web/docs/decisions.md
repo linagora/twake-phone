@@ -350,3 +350,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: the list is what an administrator comes to read, and an open form under it takes most of a small screen.
 - Scope: `apps/web` (`admin/itemForm.tsx`, the six pages in `pages/admin`). Without a trunk, the pages of direct numbers and sites say to add one first and have no button. A new webhook gives the focus to its secret, shown once.
+
+## 2026-12-25, [UI] Escape closes a form of the administration only when nothing in it changed
+
+- Decision: Escape closes the form of a new or an existing item when its fields hold what they held when it opened. Otherwise it does nothing, and "Annuler" gives up the changes. This replaces what the entry on the "Ajouter" button says of Escape.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: a trunk has some twenty fields, a password among them, and one key would empty them without a word.
+- Scope: `apps/web` (`admin/itemForm.tsx`, the six pages in `pages/admin` that use it).

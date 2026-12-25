@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { formatNumber, type DidRange, type HeldDid, type Trunk } from '@twake/telephony-client'
 import { TargetList } from '../../admin/TargetList.js'
 import { targetLabel, useTargets } from '../../admin/targets.js'
-import { AddButton, onEscape, useItemForm } from '../../admin/itemForm.js'
+import { AddButton, useItemForm } from '../../admin/itemForm.js'
 import { ConfirmDelete, NoteLine, ProblemSummary, ReadState, Section, SelectField, TextField, useFocusLater, useProblem, type Note } from '../../admin/ui.js'
 import { DID_FIELDS, checkDid, didForm, didRefusal, emptyDid, readProblem, refusalStatus, type DidField, type DidForm, type Problem, type Problems } from '../../admin/validate.js'
 import { EntityRow, Fact, Facts } from '../../ds/EntityRow/EntityRow.js'
@@ -33,7 +33,7 @@ export const Numbers = () => {
   const [problems, setProblems] = useState<Problems<DidField>>({})
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<Note>(null)
-  const panel = useItemForm('did')
+  const panel = useItemForm('did', form)
 
   const load = useCallback(() => {
     Promise.all([client.listDids(), client.listTrunks()]).then(
@@ -208,7 +208,7 @@ export const Numbers = () => {
         {!trunks.length ? (
           <Alert severity="info" role="status">{t('admin.did.noTrunk')}</Alert>
         ) : (
-          <form onSubmit={e => void save(e)} onKeyDown={onEscape(busy, cancel)} noValidate aria-labelledby="did-form">
+          <form onSubmit={e => void save(e)} onKeyDown={panel.onEscape(busy, cancel)} noValidate aria-labelledby="did-form">
             <ProblemSummary count={count} />
             <TextField id="did-id" label={t('admin.did.id')} hint={t('admin.slugHint')} value={form.id} onChange={set('id')} error={field('id')} required disabled={busy || !!editing} maxLength={32} />
             <SelectField

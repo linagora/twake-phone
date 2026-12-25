@@ -1,7 +1,7 @@
 import { Alert, Button, CardContent, Chip, FormHelperText, List, Stack, TextField as MuiTextField, Typography } from '@linagora/twake-mui'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { WEBHOOK_EVENT_TYPES, type WebhookDelivery, type WebhookSubscription } from '@twake/telephony-client'
-import { AddButton, onEscape, useItemForm } from '../../admin/itemForm.js'
+import { AddButton, useItemForm } from '../../admin/itemForm.js'
 import { CheckBox, CheckGroup, ConfirmDelete, FieldError, NoteLine, ProblemSummary, ReadState, Section, TextField, useFocusLater, useProblem, type Note } from '../../admin/ui.js'
 import { WEBHOOK_FIELDS, checkWebhook, checkWebhookDomains, emptyWebhook, readProblem, refusalOf, refusalStatus, webhookRefusal, type Problem, type Problems, type WebhookField, type WebhookForm } from '../../admin/validate.js'
 import { EntityRow, Fact, Facts } from '../../ds/EntityRow/EntityRow.js'
@@ -54,7 +54,7 @@ export const Webhooks = () => {
   const [next, setNext] = useState<string | undefined>()
   const [logNote, setLogNote] = useState<Note>(null)
   const logHeading = useRef<HTMLHeadingElement>(null)
-  const panel = useItemForm('webhook')
+  const panel = useItemForm('webhook', form)
 
   const unreadable = useCallback((err: unknown) => {
     // 501: no SECRETS_KEY on this platform, no webhooks.
@@ -499,7 +499,7 @@ export const Webhooks = () => {
       </Section>
 
       <Section id="webhook-form" ready={panel.open} title={editing ? t('admin.webhooks.editTitle') : t('admin.webhooks.new')}>
-        <form onSubmit={e => void save(e)} onKeyDown={onEscape(busy, cancel)} noValidate aria-labelledby="webhook-form">
+        <form onSubmit={e => void save(e)} onKeyDown={panel.onEscape(busy, cancel)} noValidate aria-labelledby="webhook-form">
           <ProblemSummary count={count} />
           <TextField id="webhook-url" label={t('admin.webhooks.url')} hint={t('admin.webhooks.urlHint')} value={form.url} onChange={v => setForm(f => ({ ...f, url: v }))} error={say(problems.url)} required disabled={busy} maxLength={2048} placeholder="https://crm.example.org/twakephone" />
           <CheckGroup id="webhook-events" legend={t('admin.webhooks.events')} values={WEBHOOK_EVENT_TYPES} chosen={form.events} label={eventName} onChange={events => setForm(f => ({ ...f, events }))} error={say(problems.events)} disabled={busy} />

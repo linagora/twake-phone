@@ -1,7 +1,7 @@
 import { Alert, Button, List, Stack, Typography } from '@linagora/twake-mui'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import type { AdminUser, EmergencySite, Trunk } from '@twake/telephony-client'
-import { AddButton, onEscape, useItemForm } from '../../admin/itemForm.js'
+import { AddButton, useItemForm } from '../../admin/itemForm.js'
 import { CheckGroup, ConfirmDelete, NoteLine, ProblemSummary, ReadState, Section, SelectField, TextField, useFocusLater, useProblem, type Note } from '../../admin/ui.js'
 import { SITE_FIELDS, checkSite, emptySite, readProblem, refusalStatus, siteForm, siteRefusal, type Problem, type Problems, type SiteField, type SiteForm } from '../../admin/validate.js'
 import { EntityRow, Fact, Facts } from '../../ds/EntityRow/EntityRow.js'
@@ -32,7 +32,7 @@ export const Sites = () => {
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<Note>(null)
   const [search, setSearch] = useState('')
-  const panel = useItemForm('site')
+  const panel = useItemForm('site', form)
 
   const load = useCallback(() => {
     Promise.all([client.listSites(), client.listTrunks(), client.listAdminUsers()]).then(
@@ -213,7 +213,7 @@ export const Sites = () => {
         {!trunks.length ? (
           <Alert severity="info" role="status">{t('admin.site.noTrunk')}</Alert>
         ) : (
-          <form onSubmit={e => void save(e)} onKeyDown={onEscape(busy, cancel)} noValidate aria-labelledby="site-form">
+          <form onSubmit={e => void save(e)} onKeyDown={panel.onEscape(busy, cancel)} noValidate aria-labelledby="site-form">
             <ProblemSummary count={count} />
             <TextField
               id="site-id"

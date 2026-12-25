@@ -19,7 +19,7 @@ import {
 } from '@twake/telephony-client'
 import { TargetList } from '../../admin/TargetList.js'
 import { targetLabel, useTargets } from '../../admin/targets.js'
-import { AddButton, onEscape, useItemForm } from '../../admin/itemForm.js'
+import { AddButton, useItemForm } from '../../admin/itemForm.js'
 import { CheckBox, CheckGroup, ConfirmDelete, NoteLine, ProblemSummary, ReadState, Section, SelectField, TextField, useFocusLater, useProblem, useRefresh, type Note } from '../../admin/ui.js'
 import { TRUNK_FIELDS, checkTrunk, droppedOperatorLines, emptyTrunk, newOperatorLines, passwordNeededAgain, readProblem, refusalStatus, refusalWords, trunkForm, trunkRefusal, type Problem, type Problems, type TrunkField, type TrunkForm } from '../../admin/validate.js'
 import { EntityRow, Fact, Facts } from '../../ds/EntityRow/EntityRow.js'
@@ -318,7 +318,7 @@ const OperatorRecords = ({ status, onSync, onAbandon, busy }: { status: Operator
         </Lines>
       ) : null}
       {stats ? (
-        <Typography component="p" variant="body2" color="textSecondary">
+        <Typography component="p" variant="body2" color="textSecondary" className="u-mb-1">
           {t('admin.operator.statRateHint')}
         </Typography>
       ) : null}
@@ -335,7 +335,7 @@ const OperatorRecords = ({ status, onSync, onAbandon, busy }: { status: Operator
           ))}
         </Facts>
       ) : null}
-      <Button variant="outlined" onClick={onSync} disabled={busy} aria-busy={busy}>
+      <Button variant="outlined" onClick={onSync} disabled={busy} aria-busy={busy} className="u-mt-1">
         {t('admin.operator.sync')}
       </Button>
     </>
@@ -371,7 +371,7 @@ export const Trunks = () => {
     items: OperatorLineRead[]
   } | null>(null)
   const [reading, setReading] = useState(false)
-  const panel = useItemForm('trunk')
+  const panel = useItemForm('trunk', form)
 
   // Only the answer to the last read is shown: one asked by the button never comes after a later one.
   const asked = useRef(0)
@@ -746,7 +746,7 @@ export const Trunks = () => {
         ) : null}
       </Section>
       <Section id="trunk-form" ready={panel.open} title={editing ? t('admin.trunk.edit', { id: editing.id }) : t('admin.trunk.new')}>
-        <form onSubmit={e => void save(e)} onKeyDown={onEscape(busy, cancel)} noValidate aria-labelledby="trunk-form">
+        <form onSubmit={e => void save(e)} onKeyDown={panel.onEscape(busy, cancel)} noValidate aria-labelledby="trunk-form">
           <ProblemSummary count={count} />
           <TextField id="trunk-id" label={t('admin.trunk.id')} hint={t('admin.slugHint')} value={form.id} onChange={set('id')} error={field('id')} required disabled={busy || !!editing} maxLength={32} />
           <TextField id="trunk-name" label={t('admin.trunk.name')} value={form.name} onChange={set('name')} error={field('name')} disabled={busy} maxLength={64} />
