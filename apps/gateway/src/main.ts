@@ -188,7 +188,27 @@ const reserved = async (t: string) => [...(await groupNumbers(t)), ...(conferenc
 // The member events of the platform (RABBITMQ_URL) give the extensions.
 const memberAccounts = env.RABBITMQ_URL ? new MemberAccounts({ store, reserved, serves: t => registry.serves(t), log }) : undefined
 if (!memberAccounts) log.warn('no RABBITMQ_URL: nobody is given an extension')
-const languages = env.RABBITMQ_URL && env.USER_SETTINGS_EXCHANGE ? new UserLanguages(store, () => registry.tenants(), env.PLATFORM_DO_NOT_DISTURB === '1' ? {} : undefined) : undefined
+// A "do not disturb" chosen in Phone goes to the common settings on a connection of its own, opened at the first one.
+const settingsUpdates = env.RABBITMQ_URL && env.USER_SETTINGS_EXCHANGE && env.PLATFORM_DO_NOT_DISTURB === '1' ? { client: new RabbitMQClient({ url: env.RABBITMQ_URL, logger: log }), exchange: env.USER_SETTINGS_EXCHANGE } : undefined
+// Opened once: after that the client comes back by itself, and a second opening would cross its own.
+let settingsUpdatesOpen: Promise<void> | undefined
+const languages =
+  env.RABBITMQ_URL && env.USER_SETTINGS_EXCHANGE
+    ? new UserLanguages(
+        store,
+        () => registry.tenants(),
+        settingsUpdates && {
+          log,
+          publish: async update => {
+            await (settingsUpdatesOpen ??= settingsUpdates.client.init().catch((err: unknown) => {
+              settingsUpdatesOpen = undefined
+              throw err
+            }))
+            await settingsUpdates.client.publish(settingsUpdates.exchange, 'user.settings.update', { ...update }, { maxAttempts: 3 })
+          }
+        }
+      )
+    : undefined
 // Webhooks (step 10a, ADR 0020), with SECRETS_KEY: deliveries in https only, on port 443 (80 in http; WEBHOOK_PORTS:
 // others), never to this host or the private networks, unless the operator opens some to one organisation
 // (WEBHOOK_PRIVATE_NETWORKS, `acme=10.20.0.0/16;beta=192.0.2.10`, a bare list for DEFAULT_TENANT: the CRM of that
@@ -276,6 +296,7 @@ if (memberAccounts) {
 if (languages) {
   const userSettings = consumeUserSettings(new RabbitMQClient({ url: need('RABBITMQ_URL'), logger: log }), need('USER_SETTINGS_EXCHANGE'), languages, { log })
   app.addHook('onClose', userSettings.close)
+  if (settingsUpdates) app.addHook('onClose', () => settingsUpdates.client.close())
 }
 // With one SIP server for every organisation (MULTI_TENANT), the organisation events of the platform say who has the
 // phone: seats give an organisation the deployment's settings on a SIP domain of its own, their loss suspends it.
