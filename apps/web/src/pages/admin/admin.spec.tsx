@@ -3,7 +3,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { AdminAlert, DidRange, EmergencySite, OutboundSettings, Trunk, WebhookDelivery, WebhookSubscription } from '@twake/telephony-client'
+import type { AdminAlert, DidRange, EmergencySite, HeldBackMailboxes, OutboundSettings, Trunk, WebhookDelivery, WebhookSubscription } from '@twake/telephony-client'
 import type { useGateway } from '../../gateway.js'
 import { I18nProvider, useT } from '../../i18n/useT.js'
 import { Admin } from './Admin.js'
@@ -476,14 +476,84 @@ describe('the administration screens (step 7)', () => {
         { id: '10', kind: 'voicemail', param: 'held-back', scope: 'tenant', value: 6, threshold: 6, waiting: 6, noneReached: true, ...at, first: { value: 6 } }
       ] as AdminAlert[]
     }))
-    admin({ listAlerts })
+    admin({ listAlerts, getHeldBackMailboxes: vi.fn(async () => ({})) })
     await render('/admin/alerts', <Alerts />)
     expect(text()).toContain('Des boîtes vocales que le serveur de messagerie vocale refuse toujours de créer ou de modifier (combien) : 2')
     expect(text()).toContain("Les appelants sans numéro ont atteint leur plafond d'appels simultanés vers cette boîte : 5 pour 5")
     // A set-aside held back: who waits for a mailbox, and the voicemail off for everyone, said.
-    expect(text()).toContain("(le temps de la retenue ne compte pas) : 6 pour 6 ; 6 nouveau(x) titulaire(s) sans boîte jusqu'à la levée ; messagerie vocale coupée pour tout le tenant : aucun poste ne joint de boîte")
+    expect(text()).toContain("qu'après votre confirmation (combien, sur combien) : 6 sur 6 ; personnes avec un nouveau poste, sans boîte vocale d'ici là : 6 ; messagerie vocale coupée d'ici là pour toute l'organisation")
     const causes = [...host.querySelectorAll('option')].map(o => o.value)
     for (const param of ['sync-failing', 'flows-failing', 'sync-fenced', 'boxes-refused', 'hidden-calls', 'hidden-hour', 'hidden-all', 'calls-all', 'held-back', 'held-back-remove']) expect(causes).toContain(param)
+  })
+
+  describe('the mailboxes held back', () => {
+    const at = { kind: 'voicemail', scope: 'tenant', at: '2026-10-18T08:00:00.000Z', lastAt: '2026-10-18T08:05:00.000Z', count: 1, first: {} }
+    const park = { id: '10', param: 'held-back', value: 6, threshold: 20, ...at }
+    const remove = { id: '11', param: 'held-back-remove', value: 4, ...at }
+    const shown = async (alert: object, getHeldBackMailboxes: () => Promise<HeldBackMailboxes>, releaseHeldBackMailboxes = vi.fn(async () => ({ release: 'asked' }))) => {
+      const read = vi.fn(getHeldBackMailboxes)
+      admin({ listAlerts: vi.fn(async () => ({ items: [alert] as unknown as AdminAlert[] })), getHeldBackMailboxes: read, releaseHeldBackMailboxes })
+      await render('/admin/alerts', <Alerts />)
+      await flush()
+      return { read, release: releaseHeldBackMailboxes }
+    }
+    const question = () => $('[role="group"][aria-label^="Boîtes"]')?.textContent
+
+    it('asks with the counts of now, not those of the alert, then confirms them', async () => {
+      const { release } = await shown(remove, async () => ({ heldBack: { remove: 7, of: 30 } }))
+      click(button(host, 'Confirmer la suppression'))
+      expect(question()).toContain('Boîtes vocales à supprimer : 7. Les messages qui y restent sont perdus pour de bon.')
+      expect(release).not.toHaveBeenCalled()
+      click(button(host, 'Oui, confirmer'))
+      await flush()
+      expect(release).toHaveBeenCalledWith({ remove: 7, of: 30 })
+      expect(text()).toContain('Confirmé : ce sera fait à la prochaine synchronisation')
+    })
+
+    it('says the messages of a mailbox set aside are kept, and confirms nothing when told no', async () => {
+      const { release } = await shown(park, async () => ({ heldBack: { park: 6, of: 20 } }))
+      click(button(host, 'Confirmer la mise de côté'))
+      expect(question()).toContain('Boîtes vocales à mettre de côté : 6 sur 20. Leurs messages sont gardés')
+      expect(question()).not.toContain('perdus')
+      click(button(host, 'Non, attendre'))
+      expect(release).not.toHaveBeenCalled()
+    })
+
+    it('names both counts when both are held: one confirmation covers them', async () => {
+      await shown(park, async () => ({ heldBack: { park: 6, remove: 4, of: 20 } }))
+      click(button(host, 'Confirmer la mise de côté'))
+      expect(question()).toContain('à mettre de côté : 6 sur 20')
+      expect(question()).toContain('à supprimer : 4')
+    })
+
+    it('reads the counts again when they changed since', async () => {
+      const refused = Object.assign(new Error('409'), { status: 409, code: 'VOICEMAIL_HELD_CHANGED' })
+      let of = 20
+      const { read } = await shown(
+        park,
+        async () => ({ heldBack: { park: 6, of: of++ } }),
+        vi.fn(async () => {
+          throw refused
+        })
+      )
+      click(button(host, 'Confirmer la mise de côté'))
+      click(button(host, 'Oui, confirmer'))
+      await flush()
+      expect(text()).toContain("a changé depuis son affichage : rien n'a été confirmé")
+      expect(read).toHaveBeenCalledTimes(2)
+      click(button(host, 'Confirmer la mise de côté'))
+      expect(question()).toContain('6 sur 21')
+    })
+
+    it.each<[string, () => Promise<HeldBackMailboxes>, string]>([
+      ['nothing is held any more', async () => ({}), "Plus aucune boîte vocale n'attend"],
+      ['it is confirmed already', async () => ({ heldBack: { park: 6, of: 20 }, release: { by: 'bob', at: at.at } }), 'Confirmé : ce sera fait'],
+      ['it could not be read', async () => Promise.reject(new Error('down')), "n'a pas pu être lu"]
+    ])('says so and offers no button when %s', async (_, answer, said) => {
+      await shown(park, answer)
+      expect(text()).toContain(said)
+      expect(button(host, 'Confirmer la mise de côté')).toBeUndefined()
+    })
   })
 
   it('calls the number of an alert of the operator a line, and the number of another alert a number called', async () => {

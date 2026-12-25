@@ -391,3 +391,13 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
 - Why: a rate of 100 % next to calls not matched reads as a mistake, and hides that some are to look at.
 - Scope: `apps/web` (`pages/Voicemail.tsx`, `pages/Supervision.tsx`, `pages/admin/Trunks.tsx`).
+
+## 2026-12-25, [UI] An administrator confirms the mailboxes held back from the alert
+
+- Decision: the alert on mailboxes held back has a button. Its question gives the counts read at that moment, not those of the alert. For a removal it says that the messages left are lost for good. For a set-aside it says that they are kept.
+- When both are held, the question names both: the Gateway takes one confirmation for all that is held back.
+- The alert on transcriptions kept has no button. It says to contact the platform team, who must first check the voicemail server.
+- The alerts name no API path, no variable and no component of the platform.
+- Decided by: default choice made while implementing, not yet confirmed by Quentin Valmori.
+- Why: an administrator of an organisation has the right to confirm, but has no way to call the API or to read the settings of the platform.
+- Scope: `apps/web` (`pages/admin/Alerts.tsx`, `admin/heldBack.ts`), `packages/telephony-client`.

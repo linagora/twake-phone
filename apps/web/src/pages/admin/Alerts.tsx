@@ -1,7 +1,8 @@
 import { Button, List, Stack, Typography } from '@linagora/twake-mui'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
-import { FRAUD_PARAMS, OUTBOUND_CAPS, TRUNK_OUTBOUND_CLASSES, formatNumber, type AdminAlert, type AdminUser, type AlertFilter } from '@twake/telephony-client'
-import { CheckBox, NoteLine, ReadState, Section, SelectField, useProblem, useRefresh, type Note } from '../../admin/ui.js'
+import { FRAUD_PARAMS, OUTBOUND_CAPS, TRUNK_OUTBOUND_CLASSES, formatNumber, type AdminAlert, type AdminUser, type AlertFilter, type HeldBackMailboxes } from '@twake/telephony-client'
+import { isHeldBack, useHeldBack } from '../../admin/heldBack.js'
+import { CheckBox, ConfirmDelete, NoteLine, ReadState, Section, SelectField, useProblem, useRefresh, type Note } from '../../admin/ui.js'
 import { readProblem, refusalCode, refusalOf, refusalStatus, type Problem } from '../../admin/validate.js'
 import { EntityRow, Fact, Facts } from '../../ds/EntityRow/EntityRow.js'
 import { useGateway } from '../../gateway.js'
@@ -41,6 +42,7 @@ const PAGE = 25
 /** How long after an answer the first page is read again while shown: a repeat counted meanwhile is seen (review 7 n°2). */
 export const ALERTS_REFRESH_MS = 30_000
 const ALL = ''
+type HeldBackCounts = NonNullable<HeldBackMailboxes['heldBack']>
 /** What the screen shows first: the alerts not yet looked at. */
 const INITIAL = { kind: ALL, param: ALL, state: 'open' }
 
@@ -116,6 +118,7 @@ export const Alerts = () => {
   }>(INITIAL)
   const [shown, setShown] = useState(filter)
   const [items, setItems] = useState<AdminAlert[] | null>(null)
+  const { held, read: readHeld } = useHeldBack(items)
   // The read that failed, with the filter it was for: "try again" asks the same.
   const [unread, setUnread] = useState<{ problem: Problem; of: typeof filter } | null>(null)
   const [next, setNext] = useState<string | undefined>()
@@ -259,6 +262,36 @@ export const Alerts = () => {
     }
   }
 
+  const release = (counts: HeldBackCounts) => {
+    setNote(null)
+    void asking(async () => {
+      try {
+        await client.releaseHeldBackMailboxes(counts)
+        setNote({ kind: 'ok', text: t('admin.held.asked'), focus: true })
+      } catch (err) {
+        const code = refusalCode(err)
+        setNote({
+          kind: 'error',
+          text: code === 'VOICEMAIL_HELD_CHANGED' ? t('admin.held.changed') : code === 'VOICEMAIL_NOTHING_HELD' ? t('admin.held.nothing') : say(refusalOf(err, () => undefined).problem)!,
+          focus: true
+        })
+      }
+      await readHeld()
+    })
+  }
+  /** Both counts when both are held: a confirmation covers all that is held back. */
+  const heldQuestion = ({ park, remove, of }: HeldBackCounts) =>
+    [remove === undefined ? '' : t('admin.held.removeQuestion', { count: remove }), park === undefined ? '' : t('admin.held.parkQuestion', { count: park, of }), t('admin.held.check')].filter(Boolean).join(' ')
+  const heldState = (a: AdminAlert) => {
+    if (!held || !isHeldBack(a)) return null
+    if (held === 'unread') return { said: t('admin.held.unread') }
+    const counts = held.heldBack
+    const removing = a.param === 'held-back-remove'
+    if (!counts || (removing ? counts.remove : counts.park) === undefined) return { said: t('admin.held.nothing') }
+    if (held.release) return { said: t('admin.held.asked') }
+    return { counts, action: removing ? ('admin.held.remove' as const) : ('admin.held.park' as const) }
+  }
+
   const when = new Intl.DateTimeFormat(lang === 'fr' ? 'fr-FR' : 'en-GB', {
     dateStyle: 'short',
     timeStyle: 'medium'
@@ -277,7 +310,7 @@ export const Alerts = () => {
     const name = key ? t(key) : a.param
     const scope = a.kind === 'limit' && a.scope ? ` (${t(a.scope === 'tenant' ? 'admin.alert.scopeTenant' : 'admin.alert.scopeUser')})` : ''
     // A value with no threshold said as it is (the minutes a synchronisation fails, the mailboxes refused).
-    const value = a.value === undefined ? '' : a.threshold !== undefined ? ` : ${t('admin.alert.valueOf', { value: a.value, threshold: a.threshold })}` : ` : ${a.value}`
+    const value = a.value === undefined ? '' : a.threshold !== undefined ? ` : ${t(a.param === 'held-back' ? 'admin.held.of' : 'admin.alert.valueOf', { value: a.value, threshold: a.threshold })}` : ` : ${a.value}`
     // A set-aside held back: the new holders left without a mailbox meanwhile, and the voicemail off for everyone.
     const held = `${a.waiting ? ` ; ${t('admin.alert.voicemailWaiting', { waiting: a.waiting })}` : ''}${a.noneReached ? ` ; ${t('admin.alert.voicemailOff')}` : ''}`
     return `${name}${scope}${value}${held}`
@@ -319,16 +352,32 @@ export const Alerts = () => {
       <ReadState ready={items !== null} problem={unread?.problem ?? null} onRetry={() => void asking(() => read(unread?.of ?? shown))} />
       {items === null ? null : items.length ? (
         <List aria-label={t('admin.alert.list')} ref={list}>
-          {items.map((a, i) => (
+          {items.map(a => ({ a, waiting: heldState(a) })).map(({ a, waiting }, i) => (
             <EntityRow
               key={a.id}
               rowRef={i === focusAt?.at ? firstNew : undefined}
               title={cause(a)}
               actions={
-                a.acknowledgedAt ? null : (
-                  <Button variant="outlined" onClick={() => void acknowledge(a)} disabled={busy} aria-label={t('admin.alert.acknowledgeOf', { cause: cause(a), when: when.format(new Date(a.lastAt)) })}>
-                    {t('admin.alert.acknowledge')}
-                  </Button>
+                a.acknowledgedAt && !waiting?.counts ? null : (
+                  <>
+                    {waiting?.counts ? (
+                      <ConfirmDelete
+                        label={t(waiting.action)}
+                        question={heldQuestion(waiting.counts)}
+                        action={waiting.action}
+                        yes="admin.held.yes"
+                        no="admin.held.no"
+                        tone={waiting.counts.remove === undefined ? 'plain' : 'danger'}
+                        onConfirm={() => release(waiting.counts)}
+                        disabled={busy}
+                      />
+                    ) : null}
+                    {a.acknowledgedAt ? null : (
+                      <Button variant="outlined" onClick={() => void acknowledge(a)} disabled={busy} aria-label={t('admin.alert.acknowledgeOf', { cause: cause(a), when: when.format(new Date(a.lastAt)) })}>
+                        {t('admin.alert.acknowledge')}
+                      </Button>
+                    )}
+                  </>
                 )
               }
             >
@@ -345,6 +394,7 @@ export const Alerts = () => {
                 {a.number ? <Fact term={t(a.kind === 'operator' ? 'admin.alert.line' : 'admin.alert.number')}>{formatNumber(a.number)}</Fact> : null}
                 {a.count > 1 ? <Fact term={t('admin.alert.count')}>{t('admin.alert.repeated', { count: a.count, first: when.format(new Date(a.at)) })}</Fact> : null}
                 {a.acknowledgedAt ? <Fact term={t('admin.alert.state')}>{t('admin.alert.acknowledgedBy', { date: when.format(new Date(a.acknowledgedAt)), by: byName(a.acknowledgedBy) })}</Fact> : null}
+                {waiting?.said ? <Fact term={t('admin.held.term')}>{waiting.said}</Fact> : null}
               </Facts>
             </EntityRow>
           ))}
