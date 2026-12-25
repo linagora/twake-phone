@@ -335,7 +335,7 @@ export const Rights = () => {
             {t('admin.rights.none')}
           </Typography>
         )}
-        <form onSubmit={e => void saveDefault(e)}>
+        <form onSubmit={e => void saveDefault(e)} className="u-mt-1">
           <SelectField
             id="rights-default"
             label={t('admin.rights.default')}

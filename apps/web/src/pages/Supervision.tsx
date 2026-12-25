@@ -321,16 +321,16 @@ export const SupervisionPage = () => {
                 />
                 <Stack direction="row" spacing={1} useFlexGap className="u-flex-wrap">
                   {c.recording ? (
-                    <Button variant="outlined" size="small" aria-label={t('supervision.stopFor', { who })} aria-disabled={busy.has(c.id) || undefined} onClick={() => void stop(c)}>
+                    <Button variant="outlined" aria-label={t('supervision.stopFor', { who })} aria-disabled={busy.has(c.id) || undefined} onClick={() => void stop(c)}>
                       {t('supervision.stopRecord')}
                     </Button>
                   ) : (
-                    <Button size="small" aria-label={t('supervision.recordFor', { who })} aria-disabled={busy.has(c.id) || undefined} onClick={() => void record(c)}>
+                    <Button aria-label={t('supervision.recordFor', { who })} aria-disabled={busy.has(c.id) || undefined} onClick={() => void record(c)}>
                       {t('supervision.record')}
                     </Button>
                   )}
                   {MODES.map(m => (
-                    <Button key={m.mode} variant="outlined" size="small" aria-label={t(m.named, { who })} aria-disabled={busy.has(c.id) || undefined} onClick={() => void join(c, m.mode)}>
+                    <Button key={m.mode} variant="outlined"aria-label={t(m.named, { who })} aria-disabled={busy.has(c.id) || undefined} onClick={() => void join(c, m.mode)}>
                       {t(m.label)}
                     </Button>
                   ))}
@@ -363,7 +363,7 @@ export const SupervisionPage = () => {
                 />
                 <Stack direction="row" spacing={1} useFlexGap className="u-flex-wrap u-flex-items-center">
                   {r.state === 'ready' ? (
-                    <Button variant="outlined" size="small" aria-label={t('supervision.playFor', named)} onClick={() => void play(r)}>
+                    <Button variant="outlined" aria-label={t('supervision.playFor', named)} onClick={() => void play(r)}>
                       {t('supervision.play')}
                     </Button>
                   ) : null}
@@ -381,15 +381,15 @@ export const SupervisionPage = () => {
                         <Typography variant="body2" role="alert">
                           {t('supervision.confirmDelete', named)}
                         </Typography>
-                        <Button size="small" color="error" ref={el => void (el ? confirmButtons.current.set(r.id, el) : confirmButtons.current.delete(r.id))} onClick={() => void remove(r)}>
+                        <Button color="error" ref={el => void (el ? confirmButtons.current.set(r.id, el) : confirmButtons.current.delete(r.id))} onClick={() => void remove(r)}>
                           {t('supervision.confirm')}
                         </Button>
-                        <Button size="small" variant="outlined" onClick={() => keep(r)}>
+                        <Button variant="outlined" onClick={() => keep(r)}>
                           {t('supervision.keep')}
                         </Button>
                       </Stack>
                     ) : (
-                      <Button size="small" variant="outlined" ref={el => void (el ? removeButtons.current.set(r.id, el) : removeButtons.current.delete(r.id))} aria-label={t('supervision.deleteFor', named)} onClick={() => askRemove(r)}>
+                      <Button variant="outlined" color="error" ref={el => void (el ? removeButtons.current.set(r.id, el) : removeButtons.current.delete(r.id))} aria-label={t('supervision.deleteFor', named)} onClick={() => askRemove(r)}>
                         {t('supervision.delete')}
                       </Button>
                     )

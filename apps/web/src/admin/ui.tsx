@@ -1,5 +1,6 @@
-import { Alert, Button, CardContent, Checkbox, FormControl, FormControlLabel, FormGroup, FormHelperText, FormLabel, Stack, TextField as MuiTextField, Typography } from '@linagora/twake-mui'
+import { Alert, Button, CardContent, Checkbox, FormControl, FormControlLabel, FormGroup, FormHelperText, Stack, TextField as MuiTextField, Typography } from '@linagora/twake-mui'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Legend } from '../ds/Legend/Legend.js'
 import { OpenCard } from '../ds/OpenCard/OpenCard.js'
 import type { Key } from '../i18n/index.js'
 import { useT } from '../i18n/useT.js'
@@ -20,7 +21,7 @@ export const useProblem = () => {
  */
 export const FieldError = ({ id, error }: { id: string; error?: string | undefined }) =>
   error ? (
-    <FormHelperText id={`${id}-error`} component="span" error className="u-fw-bold">
+    <FormHelperText id={`${id}-error`} component="span" error className="u-fw-bold u-mh-0">
       <span aria-hidden="true">⚠ </span>
       {error}
     </FormHelperText>
@@ -43,7 +44,7 @@ const describedBy = (...ids: (string | false | undefined)[]) => ids.filter(Boole
 /** The hint under a field, named `${id}-hint` (its aria-describedby). */
 const Hint = ({ id, hint }: { id: string; hint?: string | undefined }) =>
   hint ? (
-    <FormHelperText id={`${id}-hint`} component="div">
+    <FormHelperText id={`${id}-hint`} component="div" className="u-mh-0">
       {hint}
     </FormHelperText>
   ) : null
@@ -137,7 +138,7 @@ export const SelectField = ({ id, label, value, onChange, options, hint, error, 
 /** Several boxes under one legend; the first box carries `id` (the focus goes there when the group is in error). */
 export const CheckGroup = <V extends string>({ id, legend, values, chosen, label, onChange, hint, error, disabled }: { id: string; legend: string; values: readonly V[]; chosen: readonly V[]; label: (v: V) => string; onChange: (next: V[]) => void; hint?: string; error?: string; disabled?: boolean }) => (
   <FormControl component="fieldset" error={Boolean(error)} fullWidth className="u-mb-1" aria-describedby={describedBy(hint && `${id}-hint`, error && `${id}-error`)} aria-invalid={error ? true : undefined}>
-    <FormLabel component="legend">{legend}</FormLabel>
+    <Legend>{legend}</Legend>
     <FormGroup row>
       {values.map((v, i) => (
         <FormControlLabel

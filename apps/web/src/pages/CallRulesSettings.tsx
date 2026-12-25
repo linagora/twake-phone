@@ -1,7 +1,8 @@
-import { Alert, Button, FormControl, FormLabel, Stack, TextField, Typography } from '@linagora/twake-mui'
+import { Alert, Button, FormControl, Stack, TextField, Typography } from '@linagora/twake-mui'
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { chosenStatus, DEFAULT_DELAY_SEC, DELAY_SEC, delayValid, formFromRules, fromLocalInput, refusalKey, rulesFromForm, statusOptions, timedStatus, toLocalInput, type ChosenStatus, type ForwardingForm } from '../callRules.js'
 import { formatNumber } from '../format.js'
+import { Legend } from '../ds/Legend/Legend.js'
 import { SettingsSection } from '../ds/SettingsSection/SettingsSection.js'
 import { useGateway } from '../gateway.js'
 import { useT } from '../i18n/useT.js'
@@ -223,7 +224,7 @@ export const ForwardingSettings = () => {
           {field('always', 'settings.forwardAlways')}
           {field('busy', 'settings.forwardBusy')}
           <FormControl component="fieldset" className="u-mb-1 u-w-100">
-            <FormLabel component="legend" className="u-mb-1">{t('settings.forwardNoAnswerGroup')}</FormLabel>
+            <Legend className="u-mb-1">{t('settings.forwardNoAnswerGroup')}</Legend>
             {field('noAnswer', 'settings.forwardNoAnswer')}
             <TextField
               id="forward-delay"

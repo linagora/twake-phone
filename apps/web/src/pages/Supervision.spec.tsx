@@ -191,6 +191,7 @@ describe('the supervision page', () => {
   it('moves the focus where the person is: the confirmation, then back to « Supprimer » if they keep the recording (or press Escape), the title once it is deleted', async () => {
     await render({ supervision: true, admin: true })
     const active = () => document.activeElement?.textContent
+    expect(button('supervision.deleteFor')!.className).toContain('colorError')
     await click('supervision.deleteFor')
     expect(active()).toBe('supervision.confirm')
     await act(async () => {

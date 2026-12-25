@@ -466,7 +466,7 @@ try {
     await list.getByText('enregistré (jamais affiché)').waitFor()
     // How it is doing, as the platform says: registered, both servers reachable.
     await list.getByText('Enregistré', { exact: true }).waitFor()
-    await list.getByText('Serveur 192.0.2.10:5060 : Joignable').waitFor()
+    await list.locator('dl > div', { hasText: 'Serveur 192.0.2.10:5060' }).getByText('Joignable', { exact: true }).waitFor()
     // The platform got the password; neither the page nor the API ever shows it again.
     expectEqual(platform.trunks[0]?.password, TRUNK_PASSWORD, 'password handed to the platform')
     expectEqual(JSON.stringify(platform.trunks[0]?.proxies), JSON.stringify(['sip1.operator.example', '192.0.2.10:5060']), 'servers')
@@ -514,7 +514,7 @@ try {
     await page.getByRole('button', { name: 'Enregistrer les numéros directs' }).click()
     await page.getByRole('status').getByText('Numéros directs accueil enregistrés.').waitFor()
     const list = page.getByRole('list', { name: 'Numéros directs existants' })
-    await list.getByText('+33199000100 à +33199000109').waitFor()
+    await list.getByText('+33 1 99 00 01 00 à +33 1 99 00 01 09').waitFor()
     await list.getByText('101 (Alice Martin)').waitFor()
     // What the SIP server is handed: the exit of step 7, without a console.
     expectEqual(
@@ -565,7 +565,7 @@ try {
     const list = page.getByRole('list', { name: 'Alertes' })
     await list.getByText('Hors des droits, appel refusé').waitFor()
     await list.getByText('101 (Alice Martin)').waitFor()
-    await list.getByText('+442079460123').waitFor()
+    await list.getByText('+44 20 7946 0123').waitFor()
     await page.getByRole('button', { name: /^Acquitter l'alerte International/ }).click()
     await page.getByText('Alerte acquittée.').waitFor()
     await page.getByText('Aucune alerte.').waitFor()

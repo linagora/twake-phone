@@ -371,7 +371,7 @@ export const Webhooks = () => {
                 }
               }}
             />
-            <FormHelperText id="webhook-domains-hint" component="span">
+            <FormHelperText id="webhook-domains-hint" component="span" className="u-mh-0">
               {t('admin.webhooks.domainsHint')}
             </FormHelperText>
             <FieldError id="webhook-domains" error={say(domainsProblem)} />

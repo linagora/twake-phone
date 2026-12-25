@@ -1,6 +1,6 @@
 import { Button, List, Stack, Typography } from '@linagora/twake-mui'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
-import { FRAUD_PARAMS, OUTBOUND_CAPS, TRUNK_OUTBOUND_CLASSES, type AdminAlert, type AdminUser, type AlertFilter } from '@twake/telephony-client'
+import { FRAUD_PARAMS, OUTBOUND_CAPS, TRUNK_OUTBOUND_CLASSES, formatNumber, type AdminAlert, type AdminUser, type AlertFilter } from '@twake/telephony-client'
 import { CheckBox, NoteLine, ReadState, Section, SelectField, useProblem, useRefresh, type Note } from '../../admin/ui.js'
 import { readProblem, refusalCode, refusalOf, refusalStatus, type Problem } from '../../admin/validate.js'
 import { EntityRow, Fact, Facts } from '../../ds/EntityRow/EntityRow.js'
@@ -310,7 +310,7 @@ export const Alerts = () => {
           onChange={v => setFilter(f => ({ ...f, param: v }))}
           options={[opt(ALL, t('admin.alert.all')), ...PARAMS.map(p => opt(p, t(paramKey({ kind: 'limit', param: p })!)))]}
         />
-        <Stack direction="row" spacing={1} useFlexGap className="u-flex-wrap">
+        <Stack direction="row" spacing={1} useFlexGap className="u-flex-wrap u-mb-1">
           <Button type="submit" variant="outlined" disabled={busy}>
             {t('admin.alert.filter')}
           </Button>
@@ -342,7 +342,7 @@ export const Alerts = () => {
                   <time dateTime={a.lastAt}>{when.format(new Date(a.lastAt))}</time>
                 </Fact>
                 {a.extension || a.scope === 'tenant' ? <Fact term={t('admin.alert.who')}>{who(a)}</Fact> : null}
-                {a.number ? <Fact term={t('admin.alert.number')}>{a.number}</Fact> : null}
+                {a.number ? <Fact term={t('admin.alert.number')}>{formatNumber(a.number)}</Fact> : null}
                 {a.count > 1 ? <Fact term={t('admin.alert.count')}>{t('admin.alert.repeated', { count: a.count, first: when.format(new Date(a.at)) })}</Fact> : null}
                 {a.acknowledgedAt ? <Fact term={t('admin.alert.state')}>{t('admin.alert.acknowledgedBy', { date: when.format(new Date(a.acknowledgedAt)), by: byName(a.acknowledgedBy) })}</Fact> : null}
               </Facts>
@@ -350,7 +350,7 @@ export const Alerts = () => {
           ))}
         </List>
       ) : (
-        <Typography component="p" variant="body2" color="textSecondary">
+        <Typography component="p" variant="body2" color="textSecondary" className="u-mb-1">
           {t('admin.alert.none')}
         </Typography>
       )}
