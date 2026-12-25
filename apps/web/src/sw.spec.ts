@@ -30,6 +30,8 @@ const load = (language = 'fr-FR', windows: FakeWindow[] = []) => {
     addEventListener: (type: string, h: Handler) => void handlers.set(type, h),
     skipWaiting: () => undefined,
     registration: {
+      // The worker writes to itself: an event of its own, which the push does not wait for.
+      active: { postMessage: (data: unknown) => void fire('message', { data }) },
       showNotification: async (title: string, options: Record<string, unknown>) => {
         showing.now++
         await new Promise(r => setTimeout(r, 5))
@@ -127,15 +129,47 @@ describe('the service worker (public/sw.js)', () => {
     await sw.push({ type: 'call', callId: 'late', number: '101', until: Date.now() - 1 })
     expect(sw.shown[0]!.options).toMatchObject({ body: 'Appel terminé.', silent: true })
     expect(sw.shown[0]!.options.requireInteraction).toBeUndefined()
-    // Shown while it waited, its end never pushed: the next push drops it.
+    // Left by a worker the browser stopped before the end of the wait: the next push drops it.
     const stale = load()
-    await stale.push({ type: 'call', callId: 'c1', number: '101', until: Date.now() + 20 })
-    await new Promise(r => setTimeout(r, 30))
+    stale.notifications.push({ title: 'Appel de 101', tag: 'call-c1', data: { url: '/?call=c1', until: Date.now() - 1 }, close: () => void stale.notifications.shift() })
     await stale.push({ type: 'missed', callId: 'c2', number: '102' })
     expect(stale.notifications.map(n => n.tag)).toEqual(['call-c2'])
     // Clicked once over: the history, not the call.
     expect(await stale.click('/?call=c1', { until: Date.now() - 1 })).toBe(true)
     expect(stale.opened).toEqual(['https://phone.example.test/recents'])
+  })
+
+  it('ends the notification of a call by itself once the call no longer waits, when no push says how it ended', async () => {
+    const wait = () => Date.now() + 100
+    const passed = () => new Promise(r => setTimeout(r, 200))
+    const sw = load()
+    await sw.push({ type: 'call', callId: 'c1', number: '101', until: wait() })
+    expect(sw.notifications.map(n => n.data?.url)).toEqual(['/?call=c1'])
+    await passed()
+    expect(sw.shown.slice(1)).toEqual([{ title: 'Appel de 101', options: { body: 'Appel terminé.', tag: 'call-c1', silent: true, data: { url: '/recents', over: true } } }])
+    // The push that says it was missed, late: it still says so.
+    await sw.push({ type: 'missed', callId: 'c1', number: '101' })
+    expect(sw.notifications.map(n => n.title)).toEqual(['Appel manqué de 101'])
+    // Its end was pushed in time: that stays.
+    const answered = load()
+    await answered.push({ type: 'call', callId: 'c1', number: '101', until: wait() })
+    await answered.push({ type: 'ended', callId: 'c1', number: '101', reason: 'answered' })
+    await passed()
+    expect(answered.shown.map(s => s.options.body)).toEqual(['Cliquez pour répondre dans TwakePhone.', 'Répondu.'])
+    // Clicked or dismissed: nothing comes back.
+    const dismissed = load()
+    await dismissed.push({ type: 'call', callId: 'c1', number: '101', until: wait() })
+    dismissed.notifications[0]!.close()
+    await passed()
+    expect(dismissed.shown).toHaveLength(1)
+    // A window of the app is on screen by then: the notification just goes.
+    const windows: FakeWindow[] = []
+    const opened = load('fr-FR', windows)
+    await opened.push({ type: 'call', callId: 'c1', number: '101', until: wait() })
+    windows.push({ url: 'https://phone.example.test/', visibilityState: 'visible' })
+    await passed()
+    expect(opened.notifications).toEqual([])
+    expect(opened.shown).toHaveLength(1)
   })
 
   it('never puts back the call to answer once its end was shown: a push of the call that comes late (push services keep no order)', async () => {

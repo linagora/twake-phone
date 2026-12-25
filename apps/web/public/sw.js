@@ -151,6 +151,19 @@ const onPush = async data => {
   await self.registration.showNotification(shown.title, shown.options)
 }
 
+/**
+ * The call no longer waits (`until`) and nothing said how it ended: a notification of it still on screen shows as
+ * over. The browser may stop the worker before: the next push then drops it (dropExpired).
+ */
+const endInTime = async call => {
+  if (!Number.isFinite(call?.until)) return
+  await new Promise(resolve => setTimeout(resolve, call.until - Date.now()))
+  await oneAtATime(async () => {
+    const tagged = (await self.registration.getNotifications?.({ tag: `call-${line(call.callId, 128)}` })) ?? []
+    if (tagged.some(n => n.data?.until)) await onPush({ ...call, type: 'ended', reason: 'over' })
+  })
+}
+
 /** A page of the app rings these calls itself (JsSIP's ids: the Call-ID, then the From tag): their quiet notifications go. */
 const ringingHere = async callIds => {
   for (const n of (await self.registration.getNotifications?.()) ?? []) {
@@ -177,10 +190,16 @@ self.addEventListener('push', event => {
   } catch {
     data = null
   }
-  event.waitUntil(oneAtATime(() => onPush(data)))
+  event.waitUntil(
+    oneAtATime(() => onPush(data)).then(() => {
+      // Waited for in an event of its own: Chromium holds the next push until the event of this one is over.
+      if (data?.type === 'call') self.registration.active?.postMessage({ type: 'twakephone.endInTime', call: data })
+    })
+  )
 })
 
 self.addEventListener('message', event => {
+  if (event.data?.type === 'twakephone.endInTime') return event.waitUntil(endInTime(event.data.call))
   const callIds = event.data?.type === 'twakephone.ringing' && Array.isArray(event.data.callIds) ? event.data.callIds.filter(id => typeof id === 'string').slice(0, 16) : []
   if (callIds.length) event.waitUntil(oneAtATime(() => ringingHere(callIds)))
 })
